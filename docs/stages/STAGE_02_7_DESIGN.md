@@ -1,6 +1,7 @@
 # NeuralWorld — Stage 02.7 Desktop Foundation — Architecture Audit & Design
 
-Версия: 2.0 (cross-compilation/package revision).
+Версия: 2.1 (safe publication, DLL resolver, delay-load, accumulator, CMake
+version corrections).
 Исходная контрольная точка: `bb93a3d3e07a3500d5fa12460b08bb2d2e2b83c2`.
 Ветка: `stage/01-world-physics`.
 Статус: **на ревью**. Исходный код, CMake и тесты не изменялись; реализация не
@@ -15,8 +16,10 @@ MinGW, SDL3 или Visual C++ Redistributable.
 
 - Ветка `stage/01-world-physics`, HEAD `bb93a3d`; в рабочем дереве есть только
   незакоммиченные doc-изменения предыдущего roadmap/design-review (сохранены).
-- CMake minimum 3.16; C++17; цели `nw_core`, `neuralworld_smoke`, `nw_tests`;
-  CTest: `unit_tests`, `smoke_reproducibility`.
+- Текущий CMake minimum 3.16 (сохраняется для native); C++17; цели `nw_core`,
+  `neuralworld_smoke`, `nw_tests`; CTest: `unit_tests`,
+  `smoke_reproducibility`. Windows cross-build требует CMake ≥3.28.6 (4.2.3 в
+  audited окружении), см. 4.2.
 - `desktop/` содержит только smoke executable (`src/main.cpp`); SDL3/ImGui/GUI
   отсутствуют.
 - `CMakePresets.json`, toolchain-файлы, `vcpkg.json`/Conan отсутствуют.
@@ -63,6 +66,7 @@ tests
 cmake/
   toolchains/mingw-w64.cmake
   Dependencies.cmake
+  WindowsSystemDlls.cmake
   PackageWindows.cmake
 ```
 
@@ -79,6 +83,7 @@ CMakeLists.txt
 CMakePresets.json                 (новый)
 cmake/toolchains/mingw-w64.cmake  (новый)
 cmake/Dependencies.cmake          (новый; только GUI ON)
+cmake/WindowsSystemDlls.cmake     (новый; конечный system allowlist)
 cmake/PackageWindows.cmake        (новый)
 core/                             без изменений архитектуры
 desktop/
@@ -129,18 +134,48 @@ set(CMAKE_SYSTEM_PROCESSOR x86_64)
 
 set(CMAKE_C_COMPILER x86_64-w64-mingw32-gcc)
 set(CMAKE_CXX_COMPILER x86_64-w64-mingw32-g++)
-set(CMAKE_RC_COMPILER x86_64-w64-mingw32-windres)
 
-set(CMAKE_FIND_ROOT_PATH /usr/x86_64-w64-mingw32)
+# Sysroot не хардкодится: явный cache path, иначе автоопределение у компилятора.
+set(NW_MINGW_SYSROOT "" CACHE PATH "MinGW-w64 sysroot; auto-detect if empty")
+if(NOT NW_MINGW_SYSROOT)
+  execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-sysroot
+                  OUTPUT_VARIABLE _nw_sysroot
+                  OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(_nw_sysroot)
+    set(NW_MINGW_SYSROOT "${_nw_sysroot}" CACHE PATH "" FORCE)
+  endif()
+endif()
+if(NOT NW_MINGW_SYSROOT)
+  message(FATAL_ERROR
+    "MinGW-w64 sysroot не определён. Укажите NW_MINGW_SYSROOT по фактическому "
+    "toolchain (например, из -print-search-dirs/каталога установки).")
+endif()
+foreach(_nw_dir include lib)
+  if(NOT EXISTS "${NW_MINGW_SYSROOT}/${_nw_dir}")
+    message(FATAL_ERROR "Некорректный MinGW-w64 sysroot: ${NW_MINGW_SYSROOT}")
+  endif()
+endforeach()
+
+set(CMAKE_FIND_ROOT_PATH "${NW_MINGW_SYSROOT}")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 ```
 
-- CMake 3.28+ рекомендуется для Windows presets; project minimum 3.16 можно
-  сохранить, но presets требуют ≥3.19. Решение о повышении minimum — открытый
-  вопрос.
+- Проверять при конфигурации: `-dumpmachine` даёт
+  `x86_64-w64-mingw32`; `-print-sysroot` может быть пустым на части
+  дистрибутивов. Тогда sysroot берётся из `NW_MINGW_SYSROOT` или
+  выводится/проверяется по фактическому `-print-search-dirs` и установленному
+  каталогу компилятора. Жёстко зашитый `/usr/x86_64-w64-mingw32` запрещён; при
+  неоднозначности конфигурация завершается ошибкой с требованием указать путь.
+- Версии CMake: native Linux конфигурации сохраняют project minimum 3.16 и
+  собираются без presets. Windows cross-build Stage 02.7 использует presets и
+  поэтому требует **CMake ≥ 3.28.6**; в audited окружении фиксируется
+  **CMake 4.2.3**. В Windows toolchain/preset добавляется проверка
+  `CMAKE_VERSION VERSION_LESS 3.28.6` → `FATAL_ERROR`. Таким образом, 3.16 —
+  минимум только для native, а Windows workflow 3.16 не поддерживает и не
+  заявляет.
 - Windows target: `-O2 -DNDEBUG` (Release); Debug — `-O0 -g` локально, не
   упаковывается.
 - Host Core/tests собираются отдельно нативным GCC/Clang без toolchain-файла.
@@ -188,7 +223,8 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 
 ### 4.5 Reproducibility
 
-- Pinned dependency SHAs, фиксированный MinGW/CMake/Ninja, Release preset.
+- Pinned dependency SHAs, фиксированные MinGW-w64, CMake 4.2.3 (Windows
+  workflow, minimum 3.28.6) и Ninja, Release preset.
 - `FETCHCONTENT_UPDATES_DISCONNECTED`/`FETCHCONTENT_SOURCE_DIR_*` для offline
   воспроизводимости.
 - Bit-for-bit PE и содержимого каталога пакета не заявляется; проверяется
@@ -228,43 +264,77 @@ PE-импортов**. Проверки только непосредствен�
 
 1. Собрать staging-каталог пакета и скопировать туда `NeuralWorld.exe`,
    `config/` и `assets/` (если предусмотрены).
-2. Начать с импортов `NeuralWorld.exe`:
-   `x86_64-w64-mingw32-objdump -p NeuralWorld.exe`, извлечь все `DLL Name:`.
-3. Для каждой зависимости классифицировать и разрешить её:
-   - Windows system DLLs (`KERNEL32.dll`, `USER32.dll`, `GDI32.dll`,
-     `SHELL32.dll`, `OLE32.dll`, `OLEAUT32.dll`, `ADVAPI32.dll`, `WS2_32.dll`,
-     `IMM32.dll`, `SETUPAPI.dll`, `VERSION.dll`, `WINMM.dll`, `DXGI.dll`,
-     `D3D11.dll`, и т.п.) — не копировать, считать предоставляемыми Windows;
-   - API-set DLL (`api-ms-win-*.dll`, `ext-ms-win-*.dll`) — отдельная
-     категория Windows-provided контрактов; не копировать, но явно
-     фиксировать в отчёте как API-set, а не как неразрешённую зависимость;
-   - `SDL3.dll` — разрешать только из выбранного SDL3 build/install location;
-   - MinGW runtime — разрешать только из выбранного Windows cross-toolchain
-     (включая `x86_64-w64-mingw32-g++ -print-file-name=<dll>` и sysroot);
-   - любая другая DLL — искать только в каталогах выбранного toolchain и SDL3.
-4. Каждую найденную и скопированную DLL поставить в очередь и **рекурсивно**
-   проверить её собственные импорты тем же алгоритмом. Дедуплицировать по
-   каноническому имени/пути и корректно обрабатывать циклы зависимостей.
-5. До копирования проверять архитектуру PE: `PE32+`, machine `0x8664`
+2. Построить граф зависимостей из **обычных и delay-load** импортов
+   `NeuralWorld.exe`. Обычные импорты извлекаются через
+   `x86_64-w64-mingw32-objdump -p` (`DLL Name:`); delay-load — через
+   PE-парсер (5.2.1), а не по неинтерпретированному data directory.
+3. Каждую зависимость отнести ровно к одной категории:
+   - **Windows system DLL** — только точное совпадение имени (case-insensitive,
+     без wildcard) с конечным версионируемым allowlist в
+     `cmake/WindowsSystemDlls.cmake`.
+     Начальный набор: `KERNEL32.dll`, `USER32.dll`, `GDI32.dll`,
+     `SHELL32.dll`, `OLE32.dll`, `OLEAUT32.dll`, `ADVAPI32.dll`,
+     `WS2_32.dll`, `IMM32.dll`, `SETUPAPI.dll`, `VERSION.dll`, `WINMM.dll`,
+     `DXGI.dll`, `D3D11.dll`, `MSVCRT.dll`. Не копировать; любое расширение
+     allowlist — только после проверки фактических импортов и review.
+   - **API-set DLL** — только `api-ms-win-*.dll` и `ext-ms-win-*.dll`.
+     Отдельная категория Windows-provided контрактов; не копировать и явно
+     фиксировать в отчёте как API-set.
+   - **Обычная DLL** — всё остальное. Разрешать только из явно заданных
+     каталогов: SDL3 build/install location и Windows cross-toolchain
+     (sysroot/compiler libexec, полученные из фактического toolchain).
+     Запрещены CWD, `PATH`, `/usr/lib`, `/lib` и прочие Linux host-каталоги.
+     Уже присутствующая в staging DLL используется только для дедупликации
+     после того, как её источник разрешён по этим каталогам; отдельного поиска
+     по staging нет.
+4. Неизвестная DLL **никогда** не считается системной автоматически. Если она
+   не входит в system allowlist, не соответствует API-set и не найдена в
+   разрешённых каталогах — packaging останавливается.
+5. Каждую найденную и скопированную DLL поставить в очередь и **рекурсивно**
+   проверить её обычные и delay-load импорты тем же алгоритмом.
+   Дедуплицировать по каноническому имени/пути и корректно обрабатывать циклы.
+6. До копирования проверять архитектуру PE: `PE32+`, machine `0x8664`
    (x86-64). Отклонять PE32/i386, ARM64 и любые ELF-файлы. Зависимость должна
    быть совместима по архитектуре с EXE.
-6. Не разрешать зависимости из Linux host-каталогов (`/usr/lib`, `/lib` и
-   т.п.) и не записывать в пакет абсолютные Linux-пути. В пакете используются
-   только имена DLL и относительные пути пакета.
-7. После обхода всего графа проверить замыкание: каждый импорт каждого PE в
-   пакете либо Windows system/API-set, либо присутствует в пакете с той же
-   архитектурой. Неизвестная, неразрешённая или несовместимая DLL должна
-   **останавливать packaging** с диагностикой: имя зависимости, кто её
-   импортирует (цепочка), где искали и почему не разрешена. Ненулевой код
-   возврата; итоговый пакет и признак успешного пакета не создаются.
-8. MinGW runtime DLL (`libstdc++-6.dll`, `libgcc_s_seh-1.dll`,
+7. Не записывать в пакет абсолютные Linux-пути; использовать только имена DLL
+   и относительные пути пакета.
+8. После обхода всего графа проверить замыкание: каждый обычный и delay-load
+   импорт каждого PE в пакете либо Windows system/API-set, либо присутствует
+   в пакете с той же архитектурой. Неизвестная, неразрешённая или
+   несовместимая DLL **останавливает packaging** с диагностикой: имя
+   зависимости, тип (`import`/`delay-load`), полная цепочка
+   (`EXE -> SDL3.dll -> ...`), где искали и почему не разрешена. Ненулевой код
+   возврата; итоговый пакет и признак успеха не создаются.
+9. MinGW runtime DLL (`libstdc++-6.dll`, `libgcc_s_seh-1.dll`,
    `libwinpthread-1.dll`) копируются **только на основании фактических
-   импортов**, а не безусловно. Если runtime статически слинкован или
-   соответствующего импорта нет, DLL в пакет не попадает. Список в 5.1 —
-   иллюстративный, а не обязательный.
-9. Результатом packaging является только проверенный каталог
-   `dist/windows-x64`, готовый к непосредственному запуску на Windows x64;
-   архив/ZIP не формируется.
+   обычных или delay-load импортов**, а не безусловно. Если runtime
+   статически слинкован или импорта нет, DLL в пакет не попадает. Список в
+   5.1 — иллюстративный, а не обязательный.
+10. Результатом packaging является только проверенный каталог
+    `dist/windows-x64`, готовый к непосредственному запуску на Windows x64;
+    архив/ZIP не формируется.
+
+#### 5.2.1 Delay-load imports и возможности binutils
+
+- Проверено на host: GNU objdump (GNU Binutils) 2.45.1 поддерживает PE
+  (`pei-x86-64`) и в `-p` печатает строку `Entry d ... Delay Import
+  Directory`, но не гарантирует интерпретацию имён delay-load зависимостей.
+  Отдельного надёжного флага `--delay-import` у audited objdump нет.
+- Поэтому resolver и validator обязаны дополнительно читать PE Data Directory
+  entry 13 (`IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT`). Если entry 13 ненулевой,
+  используется небольшой PE-парсер на Python 3 stdlib (python3 уже входит в
+  bootstrap): разбор DOS/PE headers, optional header, data directories,
+  секций RVA→file offset, descriptor-ов delay-load, RVA/VA-атрибутов и имён
+  DLL. Без `pefile` и без новых зависимостей.
+- Парсер обязан обрабатывать все descriptors до нулевого, проверять границы
+  RVA/файла и падать fail-closed при любой неоднозначности. Ненулевой entry
+  13 при невозможности надёжно извлечь имена — ошибка packaging, а не
+  предположение об отсутствии зависимостей.
+- Если entry 13 равен нулю, delay-load импортов нет; это фиксируется в
+  диагностике. Обычные импорты при этом всё равно проверяются через objdump.
+- Альтернатива при недоступности Python-парсера — не пропускать проверку, а
+  остановить packaging с требованием ручного аудита/обновления инструмента;
+  молчаливое принятие delay-load зависимостей запрещено.
 
 `install(RUNTIME_DEPENDENCIES)`/`file(GET_RUNTIME_DEPENDENCIES)` доступны в
 CMake 4.2.3 (audited help), но разрешение PE-зависимостей при cross-build с
@@ -284,16 +354,22 @@ Linux и поиск MinGW/SDL3 DLL не проверены; поэтому не 
   обязательные `assets/`, если они входят в контракт текущей сборки).
 - Все PE-файлы (`.exe`, `.dll`) имеют архитектуру x86-64 (`PE32+`, machine
   `0x8664`); отсутствуют PE другой архитектуры.
-- Рекурсивно разрешены все внешние DLL-зависимости: для каждого PE каждый
-  импорт либо Windows system/API-set, либо присутствует в пакете; список
-  неразрешённых пуст.
+- Рекурсивно разрешены все внешние DLL-зависимости, включая **delay-load
+  imports**: для каждого PE каждый обычный и delay-load импорт либо Windows
+  system/API-set, либо присутствует в пакете; список неразрешённых пуст.
+- Для каждого PE независимо проверяется entry 13
+  (`IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT`): при ненулевом значении delay-load
+  descriptors разбираются тем же fail-closed PE-парсером (5.2.1), даже если
+  обычные импорты уже разрешены. Ненулевой entry при ошибке разбора —
+  ошибка validator.
 - Отсутствуют Linux ELF-файлы и библиотеки: проверяются ELF magic, имена
   `*.so`, `*.so.*` и отсутствие Linux host-путей.
 - Отсутствуют устаревшие файлы предыдущей сборки: фактический набор файлов
   сверяется с manifest текущей сборки; лишний, неожиданный или отсутствующий
   обязательный файл — ошибка. Это исключает stale DLL и старые артефакты.
 - Диагностика перечисляет все нарушения; при ошибке пакет не считается
-  успешным, итоговый `dist/windows-x64` не создаётся/не публикуется.
+  успешным, новый `dist/windows-x64` не публикуется, а существующий
+  published-пакет не заменяется.
 
 ### 5.4 Конфигурация и пути
 
@@ -307,27 +383,59 @@ Linux и поиск MinGW/SDL3 DLL не проверены; поэтому не 
   Сообщение показывается до/в GUI.
 - Config в Core не добавляется; Core получает уже прочитанный текст/Config.
 
-### 5.5 Target `package-windows` и повторный packaging
+### 5.5 Target `package-windows` и безопасная публикация
 
 - CMake custom target `package-windows` зависит от `neuralworld_desktop`.
-- Собирает Windows Release и формирует пакет только через staging-каталог
-  внутри `dist/` (например, `dist/.windows-x64-staging-<pid>`); итоговый
-  `dist/windows-x64` не должен содержать частично скопированные файлы.
-- Перед сборкой удаляются **только** выделенные генерируемые пути:
-  `dist/windows-x64` и соответствующий staging-каталог. Исходники,
-  конфигурации проекта, кэш сборки и пользовательские данные вне этих путей
-  не затрагиваются.
-- Запрещается следовать symlink/junction при очистке: целевой путь должен
-  физически находиться внутри `dist/`, иначе packaging завершается ошибкой.
-  Это защищает от удаления данных за пределами выделенного каталога.
-- После копирования EXE/DLL/config/assets запускается validator из 5.3 по
-  staging-каталогу. Только при успешной проверке staging атомарно
-  переименовывается в `dist/windows-x64`.
-- При любой ошибке staging удаляется, а `dist/windows-x64` не создаётся
-  (если он существовал от предыдущей сборки, он удалён на шаге очистки).
-  Не остаётся каталога, который выглядит успешно собранным.
-- Повторный запуск идемпотентен: итоговый набор файлов строго соответствует
-  manifest текущей сборки, stale DLL/файлы предыдущей сборки отсутствуют.
+- Все генерируемые пути находятся только внутри `dist/`:
+  `dist/windows-x64` (published), `dist/.windows-x64-staging-<id>` (новая
+  сборка), `dist/.windows-x64-backup-<id>` (предыдущий рабочий пакет).
+  Исходники, конфигурации проекта, кэш сборки и пользовательские данные вне
+  `dist/` не затрагиваются.
+- Перед операциями проверить канонические пути (realpath) и запретить
+  symlink/junction для published/staging/backup. Если путь физически выходит
+  за `dist/` или является ссылкой — packaging завершается ошибкой, ничего не
+  удаляя.
+- Запуски packaging сериализуются lock-файлом внутри `dist/`; при занятом
+  lock новый запуск завершается ошибкой, не трогая staging/published.
+- При старте выполняется recovery: stale staging удаляется только после
+  проверки, что он не является published/backup; незавершённая публикация
+  восстанавливается по правилам ниже до создания нового staging.
+- **Staging:** Windows Release собирается и копируется в новый staging;
+  существующий `dist/windows-x64` не изменяется и не удаляется на этом этапе.
+- **Проверка:** staging проходит полный validator из 5.3. При ошибке staging
+  удаляется, а существующий `dist/windows-x64` остаётся нетронутым.
+- **Резервирование:** только после успешной проверки staging предыдущий
+  `dist/windows-x64` переименовывается в backup внутри `dist/`.
+- **Публикация:** staging переименовывается в `dist/windows-x64`.
+- **Восстановление:** если переименование staging→published не удалось,
+  удаляется только возможный частичный published-путь, затем backup
+  переименовывается обратно в `dist/windows-x64`. Если восстановление тоже
+  не удалось, backup и staging сохраняются, возвращается ошибка с точными
+  путями; backup не удаляется.
+- **Очистка backup:** только после успешной публикации. Если удаление backup
+  не удалось, пакет уже опубликован и валиден; выводится предупреждение, а
+  backup остаётся для ручной очистки.
+- **Атомарность:** staging и backup находятся на том же filesystem под
+  `dist/`, поэтому каждый `rename` в пределах `dist/` атомарен на уровне
+  namespace (POSIX). Пара `published→backup` + `staging→published` не является
+  одной атомарной транзакцией. На POSIX переименование в непустой каталог не
+  заменяет его, поэтому backup-шаг обязателен. На Windows-host семантика
+  rename может отличаться; при ошибке действует восстановление выше.
+- **Аварийное завершение процесса:**
+  - до backup-переименования — published не изменён, staging можно удалить при
+    следующем запуске;
+  - между backup и публикацией — published отсутствует, backup существует;
+    следующий запуск восстанавливает backup в published;
+  - после публикации, но до удаления backup — published существует, backup
+    существует; следующий запуск валидирует published и, если он валиден,
+    удаляет backup; если published невалиден, ничего не удаляет и требует
+    ручного разбора;
+  - при нескольких/неоднозначных backup/staging — fail с диагностикой, без
+    угадывания и без удаления.
+- Повторный запуск идемпотентен: published-набор строго соответствует
+  manifest текущей успешной сборки, stale DLL/файлов нет. Если публикация не
+  удалась и остался предыдущий пакет, отчёт явно помечает его как предыдущую
+  успешную сборку, а не как результат текущего запуска.
 - ZIP/архив не формируется: результат packaging — проверенный каталог
   `dist/windows-x64`, готовый к непосредственному запуску.
 - Debug не упаковывается; при необходимости отдельный `dist/windows-x64-debug`.
@@ -385,18 +493,34 @@ class SimulationRunner {
   константа.
 - `update(wall_dt)`:
   - `!running_` → 0 ticks;
-  - clamp `wall_dt` (например, 0.25 s);
+  - clamp одного `wall_dt` (например, 0.25 s), чтобы кадровый сбой не
+    превращался в лавину ticks;
   - `accumulator_ticks_ += wall_dt * base_rate * speed_`;
-  - `ticks = min(floor(accumulator_ticks_), max_ticks_per_frame)`;
+  - `budget_ticks = floor(accumulator_ticks_)`;
+  - `ticks = min(budget_ticks, max_ticks_per_frame)`;
   - `accumulator_ticks_ -= ticks`;
-  - clamp остаток (например, ≤1 s эквивалент);
-  - выполнить `ticks` полных `sim_.tick(controller_)`;
+  - если `accumulator_ticks_ > max_accumulated_ticks` (например, 1 s
+    эквивалент), ограничить его этим значением и зафиксировать отброшенный
+    избыток как presentation-диагностику;
+  - выполнить ровно `ticks` полных `sim_.tick(controller_)`;
   - `Status` error → остановить run, показать ошибку, не продолжать.
-- `max_ticks_per_frame` (например, 256/512) ограничивает задержку UI; при
-  отставании симуляция замедляется, полные ticks не пропускаются и не
-  сливаются.
-- Start: `running_=true`, без догоняния паузы.
-- Pause: `running_=false`.
+- Политика accumulator:
+  - каждый **выполняемый** биологический tick — полный; внутри пачки ticks
+    не пропускаются и не объединяются, частичных ticks нет;
+  - `max_ticks_per_frame` (например, 256/512) ограничивает задержку UI. Если
+    budget больше лимита, симуляция **отстаёт от wall-clock**, а не догоняет
+    его скачком;
+  - `max_accumulated_ticks` ограничивает backlog. При переполнении
+    отбрасывается только избыточное накопленное wall-time (ещё не начатые
+    ticks), а не выполняется частичный tick. Это явно документированная
+    Desktop-политика; Core не меняется и о ней не знает;
+  - детерминизм: при одинаковых initial state, tuning, Controller и
+    **одинаковом числе фактически выполненных ticks** `state_hash` одинаков,
+    независимо от FPS/speed/разбиения на кадры. Разное число ticks может
+    возникнуть из-за ограничений accumulator; это не нарушение Core-
+    детерминизма.
+- Start: `running_=true`, accumulator=0, без догоняния паузы.
+- Pause: `running_=false`, accumulator=0.
 - Reset: пересоздать Simulation из Config/tuning, повторный детерминированный
   demo spawn; tick_count=0, accumulator=0, Controller reset.
 - Speed presets (0.25×…8×) влияют только на accumulator.
@@ -411,9 +535,11 @@ class SimulationRunner {
 
 ### 6.4 Детерминизм
 
-Одинаковые initial state, tuning, Controller и **число ticks** → одинаковый
-`state_hash`, независимо от FPS/speed/разбиения на кадры. Speed/FPS определяют
-только число ticks к данному wall-clock моменту.
+Одинаковые initial state, tuning, Controller и **фактически выполненное число
+ticks** → одинаковый `state_hash`, независимо от FPS/speed/разбиения на
+кадры. Speed/FPS и политика ограничения accumulator определяют только число
+выполненных ticks к данному wall-clock моменту; при отставании число ticks
+меньше, но каждый выполненный tick остаётся полным.
 
 ## 7. Модель отображения мира
 
@@ -454,15 +580,21 @@ class SimulationRunner {
   `nw_tests` не линкуют Desktop.
 - `test_desktop_runner` (host, fake clock, без окна): paused→0 ticks;
   Start/Pause/Reset; одинаковое число ticks при разных FPS/speed → одинаковый
-  hash; Reset tick0/initial hash; cap/accumulator; tick error stop.
+  hash; Reset tick0/initial hash; cap/accumulator; при превышении лимита
+  выполняется только допустимое число полных ticks, backlog ограничивается,
+  частичных/объединённых ticks нет; tick error stop.
 - GUI smoke с `SDL_VIDEODRIVER=dummy` и `--headless-frames N`/`--exit-after N`.
 - Dependency check: SDL3/ImGui только в desktop target; `nw_core`/`nw_tests`
   не содержат Desktop include/link.
 - Determinism: одинаковый total ticks при разных speed/кадрах → одинаковый hash.
 - Package check: рекурсивный objdump-аудит всех PE и транзитивных импортов,
-  все non-system DLL в dist, PE32+ x86-64 только, нет Linux ELF/`.so`,
-  config/assets на месте; отсутствие stale-файлов по manifest; при ошибке
-  итоговый `dist/windows-x64` не создаётся.
+  включая delay-load (PE data directory 13), все non-system DLL в dist,
+  PE32+ x86-64 только, нет Linux ELF/`.so`, config/assets на месте;
+  отсутствие stale-файлов по manifest; при ошибке новый пакет не публикуется,
+  предыдущий рабочий пакет сохраняется/восстанавливается.
+- Packaging recovery: имитация сбоя после backup-переименования и после
+  публикации; проверка восстановления предыдущего пакета и удаления backup
+  только после успешной публикации.
 
 ### Визуально/вручную
 
@@ -477,11 +609,12 @@ class SimulationRunner {
 
 - Linux→Windows x64 cross-build (MinGW-w64) проходит.
 - `dist/windows-x64` содержит EXE, все non-system DLL, config/assets;
-  package validator подтверждает x86-64 PE, полное замыкание зависимостей,
-  отсутствие ELF/`.so` и stale-файлов.
-- `package-windows` идемпотентен, не оставляет stale DLL, не оставляет
-  «успешный» каталог при ошибке и не удаляет данные вне выделенных путей
-  `dist`.
+  package validator подтверждает x86-64 PE, полное замыкание обычных и
+  delay-load зависимостей, отсутствие ELF/`.so` и stale-файлов.
+- `package-windows` идемпотентен, не оставляет stale DLL, при ошибке не
+  публикует новый пакет, сохраняет или восстанавливает предыдущий рабочий
+  пакет и не удаляет данные вне выделенных путей `dist`; backup удаляется
+  только после успешной публикации.
 - Clean Windows x64: EXE запускается из каталога пакета и из другой рабочей
   директории, без MinGW/SDL3/VC++ Redist; мир отображается; config
   загружается; DLL errors отсутствуют.
@@ -502,15 +635,18 @@ class SimulationRunner {
    SDL3/SDLRenderer3 и фиксация SHA.
 3. **Cross-PE dependency resolution**: надёжность `install(RUNTIME_DEPENDENCIES)`
    на Linux→PE не подтверждена; рекомендуется рекурсивный
-   objdump+`-print-file-name` packager с отдельным validator и явной
-   классификацией system/API-set DLL.
+   objdump+`-print-file-name` packager с отдельным validator, явной
+   классификацией system/API-set/ordinary DLL и fail-closed разбором
+   delay-load imports (objdump 2.45.1 не даёт надёжного готового вывода имён).
 4. **MinGW runtime model**: dynamic vs static; выбран dynamic + bundled DLL;
    надо проверить фактические импорты и наличие `libwinpthread` (posix threads).
 5. **Read-only enumeration API** (`organism_at_slot`) не утверждён.
 6. **Demo initial population/reset** (8 организмов, default tuning) не утверждён.
 7. **Presentation constants** base ticks/sec, max ticks/frame, clamps, speed
    presets — выбрать после UX/измерений; не биологические.
-8. **CMake minimum/presets**: повышать ли project minimum до 3.19/3.24.
+8. **CMake minimum/presets — решено:** native сохраняет 3.16 без presets;
+   Windows Stage 02.7 использует presets и требует 3.28.6+ (pinned 4.2.3).
+   Проверка версии выполняется в Windows toolchain/preset.
 9. **Config missing/corrupt:** предложен явный fail; подтвердить UX.
 10. **Clean Windows verification**: нужен Windows x64 VM с сетевым/offline
     доступом; иначе Stage 02.7 Windows-критерий BLOCKED.
@@ -522,16 +658,18 @@ class SimulationRunner {
 1. **Core read-only API:** `Simulation::organism_at_slot` + tests; tick/physics
    не менять.
 2. **Cross toolchain:** `cmake/toolchains/mingw-w64.cmake`, presets, MinGW
-   packages; проверить `x86_64-w64-mingw32-g++` и PE target.
+   packages; проверить `x86_64-w64-mingw32-g++` и PE target; CMake ≥3.28.6
+   gate; определить/проверить фактический sysroot без хардкода пути.
 3. **Dependencies:** `cmake/Dependencies.cmake`, pinned SDL3/ImGui; SDL3 shared;
    ImGui static + backends; Core/tests остаются dependency-free.
 4. **SimulationRunner + IdleController:** time model, Start/Pause/Reset/speed,
    caps; Desktop runner tests (fake clock).
 5. **GUI shell:** SDL3 window/renderer, ImGui SDL3+SDLRenderer3, main loop.
 6. **WorldView/UI:** texture map, organism overlay, basic panel, controls.
-7. **Packaging:** `cmake/PackageWindows.cmake`, `package-windows`, рекурсивный
-   DLL audit, staging + атомарная публикация только после
-   `validate-windows-package`, config/assets; ZIP не создаётся.
+7. **Packaging:** `cmake/PackageWindows.cmake`, `package-windows`,
+   `cmake/WindowsSystemDlls.cmake`, рекурсивный обычный+delay-load DLL audit,
+   staging + validate + backup/restore публикация, config/assets; ZIP не
+   создаётся.
 8. **Windows validation:** clean Windows x64 run, DLL/config checks, Core tests,
    visual checks; зафиксировать версии/ограничения.
 9. **Docs/report:** `DESKTOP.md`, `STAGE_02_7_REPORT.md`.
@@ -543,4 +681,7 @@ class SimulationRunner {
   на него.
 - Windows cross-build/SDL3/ImGui/clean Windows не выполнялись; toolchain не
   установлен. Это зафиксировано как blocker проверки, не скрывается.
+- Проверка delay-load ограничена host `objdump` 2.45.1 и PE-файлами без
+  ненулевого delay-load directory; cross-toolchain не установлен, поэтому
+  фактический разбор delay-load на артефактах Stage 02.7 ещё не выполнялся.
 - Stage 02.7 не начат; коммит не создавался.
