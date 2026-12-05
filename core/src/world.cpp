@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <utility>
 
 namespace nw {
@@ -181,23 +182,87 @@ Status World::stabilize() {
     return Status::success();
 }
 
-const Body& World::body(std::size_t index) const {
-    return bodies_[index];
+const World::BodySlot* World::find_slot(BodyId id) const {
+    if (!id.is_valid() || id.slot >= nw::kMaxBodies) {
+        return nullptr;
+    }
+    const BodySlot& slot = body_slots_[id.slot];
+    if (slot.state != SlotState::Active || slot.generation != id.generation) {
+        return nullptr;
+    }
+    return &slot;
 }
 
-bool World::body_at(int x, int y, std::size_t ignore_index) const {
+World::BodySlot* World::find_slot(BodyId id) {
+    if (!id.is_valid() || id.slot >= nw::kMaxBodies) {
+        return nullptr;
+    }
+    BodySlot& slot = body_slots_[id.slot];
+    if (slot.state != SlotState::Active || slot.generation != id.generation) {
+        return nullptr;
+    }
+    return &slot;
+}
+
+const Body* World::body(BodyId id) const {
+    const BodySlot* slot = find_slot(id);
+    return slot == nullptr ? nullptr : &slot->body;
+}
+
+bool World::body_at_internal(int x, int y, BodyId ignore, BodyId* out) const {
+    if (out != nullptr) {
+        *out = BodyId{};
+    }
     const std::int64_t px = x;
     const std::int64_t py = y;
-    for (std::size_t i = 0; i < bodies_.size(); ++i) {
-        if (i == ignore_index) {
+    for (std::uint32_t i = 0; i < nw::kMaxBodies; ++i) {
+        const BodySlot& slot = body_slots_[i];
+        if (slot.state != SlotState::Active) {
             continue;
         }
-        const Body& b = bodies_[i];
+        if (ignore.is_valid() && i == ignore.slot &&
+            slot.generation == ignore.generation) {
+            continue;
+        }
+        const Body& b = slot.body;
         const std::int64_t x0 = b.x;
         const std::int64_t y0 = b.y;
         const std::int64_t x1 = x0 + static_cast<std::int64_t>(b.width);
         const std::int64_t y1 = y0 + static_cast<std::int64_t>(b.height);
         if (px >= x0 && px < x1 && py >= y0 && py < y1) {
+            if (out != nullptr) {
+                *out = BodyId{i, slot.generation};
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+bool World::body_at(int x, int y, BodyId* out) const {
+    return body_at_internal(x, y, BodyId{}, out);
+}
+
+bool World::bodies_overlap(const Body& candidate, BodyId ignore) const {
+    const std::int64_t cx0 = candidate.x;
+    const std::int64_t cy0 = candidate.y;
+    const std::int64_t cx1 = cx0 + static_cast<std::int64_t>(candidate.width);
+    const std::int64_t cy1 = cy0 + static_cast<std::int64_t>(candidate.height);
+    for (std::uint32_t i = 0; i < nw::kMaxBodies; ++i) {
+        const BodySlot& slot = body_slots_[i];
+        if (slot.state != SlotState::Active) {
+            continue;
+        }
+        if (ignore.is_valid() && i == ignore.slot &&
+            slot.generation == ignore.generation) {
+            continue;
+        }
+        const Body& other = slot.body;
+        const std::int64_t ox0 = other.x;
+        const std::int64_t oy0 = other.y;
+        const std::int64_t ox1 = ox0 + static_cast<std::int64_t>(other.width);
+        const std::int64_t oy1 = oy0 + static_cast<std::int64_t>(other.height);
+        if (cx0 < ox1 && ox0 < cx1 && cy0 < oy1 && oy0 < cy1) {
             return true;
         }
     }
@@ -211,12 +276,14 @@ bool World::blocks_soil(int x, int y) const {
     if (cells_[index_of(x, y)] != CellType::Empty) {
         return true;
     }
-    return body_at(x, y);
+    return body_at_internal(x, y, BodyId{}, nullptr);
 }
 
-bool World::can_place_body(const Body& b,
-                           std::size_t ignore_index) const {
+bool World::can_place_body(const Body& b, BodyId ignore) const {
     if (b.width <= 0 || b.height <= 0) {
+        return false;
+    }
+    if (ignore.is_valid() && find_slot(ignore) == nullptr) {
         return false;
     }
     // Compute the far edges in int64 to avoid signed overflow, then require
@@ -238,45 +305,53 @@ bool World::can_place_body(const Body& b,
             }
         }
     }
-    for (std::size_t i = 0; i < bodies_.size(); ++i) {
-        if (i == ignore_index) {
-            continue;
-        }
-        const Body& other = bodies_[i];
-        const std::int64_t ox0 = other.x;
-        const std::int64_t oy0 = other.y;
-        const std::int64_t ox1 = ox0 + static_cast<std::int64_t>(other.width);
-        const std::int64_t oy1 = oy0 + static_cast<std::int64_t>(other.height);
-        if (x0 < ox1 && ox0 < x1 && y0 < oy1 && oy0 < y1) {
-            return false;
-        }
-    }
-    return true;
+    return !bodies_overlap(b, ignore);
 }
 
-Status World::add_body(const Body& b) {
+Status World::add_body(const Body& b, BodyId& out) {
+    out = BodyId{};
     if (!can_place_body(b)) {
         return Status::error(ErrorCode::InvalidArgument, "cannot place body");
     }
-    bodies_.push_back(b);
-    return Status::success();
+    for (std::uint32_t i = 0; i < nw::kMaxBodies; ++i) {
+        BodySlot& slot = body_slots_[i];
+        if (slot.state != SlotState::Free) {
+            continue;
+        }
+        if (slot.generation == std::numeric_limits<std::uint32_t>::max()) {
+            slot.state = SlotState::Retired;
+            slot.body = Body{};
+            continue;
+        }
+        slot.generation += 1;
+        slot.body = b;
+        slot.state = SlotState::Active;
+        ++active_bodies_;
+        out = BodyId{i, slot.generation};
+        return Status::success();
+    }
+    return Status::error(ErrorCode::CapacityExhausted, "body capacity exhausted");
 }
 
-Status World::remove_body(std::size_t index) {
-    if (index >= bodies_.size()) {
-        return Status::error(ErrorCode::InvalidArgument, "body index out of range");
+Status World::remove_body(BodyId id) {
+    BodySlot* slot = find_slot(id);
+    if (slot == nullptr) {
+        return Status::error(ErrorCode::InvalidArgument, "invalid or stale body id");
     }
-    bodies_.erase(bodies_.begin() + static_cast<std::ptrdiff_t>(index));
+    slot->state = SlotState::Free;
+    slot->body = Body{};
+    --active_bodies_;
     // Freed cells may remove support from soil above; settle via the
     // full-map stability pass.
     return stabilize();
 }
 
-Status World::move_body(std::size_t index, int new_x, int new_y) {
-    if (index >= bodies_.size()) {
-        return Status::error(ErrorCode::InvalidArgument, "body index out of range");
+Status World::move_body(BodyId id, int new_x, int new_y) {
+    BodySlot* slot = find_slot(id);
+    if (slot == nullptr) {
+        return Status::error(ErrorCode::InvalidArgument, "invalid or stale body id");
     }
-    const Body& current = bodies_[index];
+    const Body& current = slot->body;
     const std::int64_t dx = static_cast<std::int64_t>(new_x) -
                             static_cast<std::int64_t>(current.x);
     const std::int64_t dy = static_cast<std::int64_t>(new_y) -
@@ -288,11 +363,10 @@ Status World::move_body(std::size_t index, int new_x, int new_y) {
     Body candidate = current;
     candidate.x = new_x;
     candidate.y = new_y;
-    if (!can_place_body(candidate, index)) {
+    if (!can_place_body(candidate, id)) {
         return Status::error(ErrorCode::InvalidArgument, "cannot move body");
     }
-    bodies_[index].x = new_x;
-    bodies_[index].y = new_y;
+    slot->body = candidate;
     // The vacated area may lose support; the newly occupied area blocks soil.
     return stabilize();
 }
@@ -315,12 +389,15 @@ std::uint64_t World::state_hash() const {
     for (CellType c : cells_) {
         mix_byte(static_cast<std::uint8_t>(c));
     }
-    mix_u32(static_cast<std::uint32_t>(bodies_.size()));
-    for (const Body& b : bodies_) {
-        mix_u32(static_cast<std::uint32_t>(b.x));
-        mix_u32(static_cast<std::uint32_t>(b.y));
-        mix_u32(static_cast<std::uint32_t>(b.width));
-        mix_u32(static_cast<std::uint32_t>(b.height));
+    for (const BodySlot& slot : body_slots_) {
+        mix_byte(static_cast<std::uint8_t>(slot.state));
+        mix_u32(slot.generation);
+        if (slot.state == SlotState::Active) {
+            mix_u32(static_cast<std::uint32_t>(slot.body.x));
+            mix_u32(static_cast<std::uint32_t>(slot.body.y));
+            mix_u32(static_cast<std::uint32_t>(slot.body.width));
+            mix_u32(static_cast<std::uint32_t>(slot.body.height));
+        }
     }
     return hash;
 }

@@ -10,7 +10,8 @@ enum class ErrorCode {
     Ok = 0,
     InvalidArgument,
     InvalidConfig,
-    IoError
+    IoError,
+    CapacityExhausted
 };
 
 struct Status {

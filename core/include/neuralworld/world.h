@@ -1,6 +1,7 @@
 #ifndef NEURALWORLD_WORLD_H
 #define NEURALWORLD_WORLD_H
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -25,8 +26,21 @@ struct Body {
     int height = 1;
 };
 
+// Stable physical-body handle. A slot may be reused after removal, but the
+// generation changes so old handles can never address the new body.
+struct BodyId {
+    static constexpr std::uint32_t kInvalidSlot = 0xFFFFFFFFu;
+
+    std::uint32_t slot = kInvalidSlot;
+    std::uint32_t generation = 0;
+
+    bool is_valid() const { return slot != kInvalidSlot; }
+};
+
 class World {
 public:
+    using BodyId = nw::BodyId;
+
     World() = default;
 
     // Factories. Dimensions are validated (non-zero, no overflow, sane upper
@@ -62,40 +76,62 @@ public:
     // Run a full-map stability pass to fixpoint.
     Status stabilize();
 
-    // Physical bodies.
-    std::size_t body_count() const { return bodies_.size(); }
-    const Body& body(std::size_t index) const;
-    bool can_place_body(const Body& body,
-                        std::size_t ignore_index = static_cast<std::size_t>(-1)) const;
-    Status add_body(const Body& body);
-    Status remove_body(std::size_t index);
-    Status move_body(std::size_t index, int new_x, int new_y);
+    // Fixed-capacity physical bodies addressed by stable BodyId.
+    std::uint32_t body_capacity() const { return nw::kMaxBodies; }
+    std::size_t body_count() const { return active_bodies_; }
+
+    Status add_body(const Body& body, BodyId& out);
+    bool can_place_body(const Body& body, BodyId ignore = BodyId{}) const;
+    Status move_body(BodyId id, int new_x, int new_y);
+    Status remove_body(BodyId id);
+
+    const Body* body(BodyId id) const; // nullptr for invalid or stale id
+    bool body_at(int x, int y, BodyId* out = nullptr) const;
 
     // Deterministic 64-bit byte-wise FNV-1a hash of the whole world state
-    // (dimensions, cells, bodies) in fixed little-endian byte order. No
-    // pointers or addresses are used. Diagnostic/test aid only, not a save
+    // (dimensions, cells, body registry) in fixed little-endian byte order.
+    // No pointers or addresses are used. Diagnostic/test aid only, not a save
     // format.
     std::uint64_t state_hash() const;
 
 private:
+    enum class SlotState : std::uint8_t {
+        Free = 0,
+        Active = 1,
+        Retired = 2,
+    };
+
+    struct BodySlot {
+        Body body{};
+        std::uint32_t generation = 0;
+        SlotState state = SlotState::Free;
+    };
+
     std::uint32_t width_ = 0;
     std::uint32_t height_ = 0;
     std::vector<CellType> cells_;
-    std::vector<Body> bodies_;
+    std::array<BodySlot, nw::kMaxBodies> body_slots_{};
+    std::uint32_t active_bodies_ = 0;
 
     static bool dimensions_valid(std::uint32_t width, std::uint32_t height);
     static void generate(World& world, Rng& rng);
 
-    // True if (x, y) is covered by a registered body (optionally ignoring one
-    // body index, used when validating a move of that body).
-    bool body_at(int x, int y,
-                 std::size_t ignore_index = static_cast<std::size_t>(-1)) const;
+    const BodySlot* find_slot(BodyId id) const;
+    BodySlot* find_slot(BodyId id);
 
-    // True if falling soil cannot enter (x, y): out of bounds, Soil, or a
-    // registered body. Used by the stability pass.
+    // True if (x, y) is covered by an active body, optionally ignoring one id.
+    bool body_at_internal(int x, int y, BodyId ignore, BodyId* out) const;
+
+    bool bodies_overlap(const Body& candidate, BodyId ignore) const;
+
+    // True if falling soil cannot enter (x, y): out of bounds, Soil, or an
+    // active body. Used by the stability pass.
     bool blocks_soil(int x, int y) const;
 
     bool unstable(int x, int y) const;
+
+    // Test-only access seam for generation-wrap retirement. Not public API.
+    friend struct WorldTestAccess;
 };
 
 } // namespace nw
