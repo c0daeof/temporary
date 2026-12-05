@@ -107,7 +107,7 @@ Fixed-point helpers (`milli.h`): `Milli`, `kMilliPerUnit`,
 
 ## 6. Тесты
 
-21 новый тест (`tests/test_organism.cpp`); всего **103** теста.
+25 новых тестов (`tests/test_organism.cpp`); всего **107** тестов.
 
 Покрыто: Milli (масштаб, клампы, насыщение, умножение/деление, int64,
 невалидные входы), tuning (default/невалидные значения), инициализация
@@ -119,9 +119,9 @@ Fixed-point helpers (`milli.h`): `Milli`, `kMilliPerUnit`,
 
 1. GCC 15.2.0 Release: `cmake -S . -B build -G Ninja
    -DCMAKE_BUILD_TYPE=Release && cmake --build build` — 0 warnings/errors.
-   `ctest --test-dir build` — 2/2 passed, 103 unit tests.
-2. Clang 22.1.3 Release: 0 warnings/errors; CTest 2/2; 103 tests.
-3. ASan+UBSan Debug: 0 warnings/errors; CTest 2/2; 103 tests; без находок.
+   `ctest --test-dir build` — 2/2 passed, 107 unit tests.
+2. Clang 22.1.3 Release: 0 warnings/errors; CTest 2/2; 107 tests.
+3. ASan+UBSan Debug: 0 warnings/errors; CTest 2/2; 107 tests; без находок.
 4. ESP32-C6 compile-only (`riscv32-esp-elf-g++` 14.2.0): 5/5 Core sources
    OK, 0 warnings; `organism.o` 4 132 B.
 5. ESP32-S3 compile-only (`xtensa-esp32s3-elf-g++` 14.2.0): 5/5 OK,
@@ -129,6 +129,17 @@ Fixed-point helpers (`milli.h`): `Milli`, `kMilliPerUnit`,
 6. Детерминизм: одинаковый 500-тиковый сценарий физиологии дал идентичный
    вывод GCC/Clang (`energy=72500 health=90145 age=500 alive=1 hunger=27500`);
    `diff` пуст. World-детерминизм не затронут.
+
+### 7.1. Пост-аудит consistency correction
+
+- Документация приведена к фактической семантике: regen только здоровье и только
+  при энергии > 0; starvation только при энергии == 0; взаимоисключающие;
+  activity cost явный; `move_cost_per_tick` зарезервирован.
+- Диапазоны в design-документе приведены к реализации:
+  `default_max_energy`/`default_max_health` — `[1, 1 000 000]`,
+  `starvation_damage_per_tick` — `[0, 1 000 000]`.
+- Добавлены 4 независимых регрессионных теста (итого 25 тестов организма,
+  107 тестов проекта). Production-код и tuning не изменялись.
 
 ## 8. Ограничения
 

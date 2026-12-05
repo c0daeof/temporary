@@ -414,3 +414,54 @@ TEST(physiology_hunger_is_derived) {
     full.energy = 1000;
     CHECK_EQ(nw::hunger_milli(full), 0);
 }
+
+TEST(physiology_regeneration_does_not_increase_energy) {
+    const PhysiologyTuning t =
+        make_tuning(100000, 100000, 50000, 1000, 10, 50, 10, 0);
+    Organism o;
+    CHECK(nw::initialize_organism(o, OrganismId{}, nw::BodyId{}, t).ok());
+    const Milli initial_energy = o.phys.energy;
+    nw::advance_physiology(o.phys, t);
+    CHECK_EQ(o.phys.energy, 49990);      // exactly basal loss, no energy gain
+    CHECK(o.phys.energy < initial_energy);
+    CHECK_EQ(o.phys.health, 1010);       // regen applies to health only
+    CHECK_EQ(o.phys.age_ticks, std::uint64_t{1});
+}
+
+TEST(physiology_positive_energy_prevents_health_loss) {
+    // Starvation damage is nonzero, but energy stays positive this tick.
+    const PhysiologyTuning t =
+        make_tuning(100000, 100000, 1000, 1000, 10, 50, 0, 0);
+    Organism o;
+    CHECK(nw::initialize_organism(o, OrganismId{}, nw::BodyId{}, t).ok());
+    nw::advance_physiology(o.phys, t);
+    CHECK_EQ(o.phys.energy, 990);
+    CHECK_EQ(o.phys.health, 1000);       // no starvation, no regen
+    CHECK(o.phys.alive);
+}
+
+TEST(physiology_activity_over_energy_causes_same_tick_starvation) {
+    const PhysiologyTuning t =
+        make_tuning(1000, 1000, 5, 1000, 10, 50, 10, 0);
+    Organism o;
+    CHECK(nw::initialize_organism(o, OrganismId{}, nw::BodyId{}, t).ok());
+    // basal 10 + activity 100 > remaining energy 5
+    nw::advance_physiology(o.phys, t, 100);
+    CHECK_EQ(o.phys.energy, 0);
+    CHECK_EQ(o.phys.health, 950);        // starvation applied in the same tick
+    CHECK_EQ(o.phys.age_ticks, std::uint64_t{1});
+    CHECK(o.phys.alive);
+}
+
+TEST(physiology_zero_starvation_damage_does_not_reduce_health) {
+    const PhysiologyTuning t =
+        make_tuning(1000, 1000, 0, 500, 0, 0, 10, 0);
+    Organism o;
+    CHECK(nw::initialize_organism(o, OrganismId{}, nw::BodyId{}, t).ok());
+    nw::advance_physiology(o.phys, t);
+    CHECK_EQ(o.phys.energy, 0);
+    CHECK_EQ(o.phys.health, 500);        // damage is zero; regen is disabled at 0 energy
+    CHECK(o.phys.alive);
+    nw::advance_physiology(o.phys, t);
+    CHECK_EQ(o.phys.health, 500);
+}

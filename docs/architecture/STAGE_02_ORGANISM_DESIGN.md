@@ -188,9 +188,18 @@ inline constexpr Milli kMaxPhysiologyMilli = 1000000; // provisional safe cap
 ### 6.2. Арифметика, округление, переполнение
 
 - Промежуточные вычисления — `int64_t`; результат клампится в `[0, max]`.
-- `spend = basal_cost + move_cost`; `energy = clamp(energy - spend, 0, max)`.
-- При `energy == 0` начисляется `starvation_damage`.
-- `health = clamp(health - damage + regen, 0, max_health)`.
+- `spend = basal_cost_per_tick + max(0, activity_cost_milli)`;
+  `energy = clamp(energy - spend, 0, max_energy)`.
+- Энергия в текущей модели **никогда не регенерирует**.
+- Регенерация восстанавливает **только здоровье**.
+- `damage = energy == 0 ? starvation_damage_per_tick : 0`
+  `regen = energy > 0 ? regeneration_per_tick : 0`
+  `health = clamp(health - damage + regen, 0, max_health)`.
+- Регенерация и урон голодом взаимоисключающие.
+- Если расход опускает энергию до нуля, урон голодом применяется в том же тике.
+- `move_cost_per_tick` — зарезервированный tuning для будущего этапа движения;
+  он **не** списывается автоматически каждый тик. Этап движения сможет
+  передавать его явно как `activity_cost_milli` за фактическое перемещение.
 - Деление (если нужно) — целочисленное, усечение к нулю для неотрицательных;
   правило фиксируется в коде/тестах.
 - Signed overflow исключён: `int64`-промежутки + клампы; FP в hot path нет.
@@ -198,29 +207,42 @@ inline constexpr Milli kMaxPhysiologyMilli = 1000000; // provisional safe cap
 ### 6.3. Централизация provisional-констант
 
 Все константы физиологии и их значения находятся в одном месте:
-`core/include/neuralworld/physiology_tuning.h` (предлагаемое имя), например
-агрегат `PhysiologyTuning`/набор `constexpr`. Функции физиологии не содержат
+`core/include/neuralworld/physiology_tuning.h`; функции физиологии не содержат
 магических чисел.
 
 Каждая константа обязана иметь метаданные: единица, допустимый диапазон,
-назначение, гипотезу/обоснование, статус `provisional`. Шаблон:
+назначение, гипотезу/обоснование, статус `provisional`. Фактические имена полей
+`PhysiologyTuning`:
 
 | Константа | Единица | Диапазон | Назначение | Гипотеза | Статус |
 |---|---|---|---|---|---|
-| `kMaxPhysiologyMilli` | milli | 1000..1000000 | верхняя граница | безопасные int64-промежутки | provisional cap |
-| `max_energy` | milli | 1000..cap | предел энергии | задаёт масштаб голодания | provisional (значение при реализации) |
-| `max_health` | milli | 1000..cap | предел здоровья | задаёт запас урона | provisional |
-| `basal_cost_per_tick` | milli/tick | 0..cap | базовый расход | задаёт время жизни без пищи | provisional |
-| `move_cost_per_tick` | milli/tick | 0..cap | расход на движение | движение заметно, но не фатально | provisional |
-| `starvation_damage_per_tick` | milli/tick | 1..cap | урон при нуле энергии | ограничивает время до смерти | provisional |
-| `regeneration_per_tick` | milli/tick | 0..cap | восстановление | медленнее урона, без мгновенного лечения | provisional |
-| `initial_energy` | milli | 0..max_energy | старт | — | provisional |
+| `kMaxPhysiologyMilli` | milli | 1..1000000 | верхняя граница | безопасные int64-промежутки | provisional cap |
+| `default_max_energy` | milli | 1..1000000 | предел энергии | задаёт масштаб голодания | provisional |
+| `default_max_health` | milli | 1..1000000 | предел здоровья | задаёт запас урона | provisional |
+| `initial_energy` | milli | 0..default_max_energy | стартовая энергия | стартовый запас | provisional |
+| `initial_health` | milli | 1..default_max_health | стартовое здоровье | не больше default_max_health | provisional |
+| `basal_cost_per_tick` | milli/tick | 0..1000000 | базовый расход | задаёт время жизни без пищи | provisional |
+| `starvation_damage_per_tick` | milli/tick | 0..1000000 | урон при нуле энергии | ограничивает время до смерти | provisional |
+| `regeneration_per_tick` | milli/tick | 0..1000000 | восстановление здоровья при энергии > 0 | медленнее урона, без мгновенного лечения | provisional |
+| `move_cost_per_tick` | milli/tick | 0..1000000 | зарезервировано для движения | явно передаётся как activity cost | provisional |
 
-- Конкретные числовые значения вводятся при реализации с записанной гипотезой,
-  измерением/тестом и пометкой provisional; произвольные константы не
+- Конкретные числовые значения provisional; произвольные константы не
   фиксируются (спецификация §18).
-- Валидация: неотрицательность, `max > 0`, `max <= kMaxPhysiologyMilli`,
-  costs/damage в диапазоне, `initial_energy <= max_energy`.
+- Валидация: `default_max_energy`/`default_max_health` в `[1, 1000000]`;
+  costs/damage в `[0, 1000000]`; `initial_energy <= default_max_energy`;
+  `1 <= initial_health <= default_max_health`.
+
+### 6.4. Тайминг дефолтного idle-сценария
+
+- `initial_energy = 80000`, `basal_cost_per_tick = 10`: энергия достигает нуля
+  на тике **8000**.
+- Урон голодом (`starvation_damage_per_tick = 50`) применяется на том же тике
+  8000; при `initial_health = 100000` здоровье становится `99950`.
+- После истощения требуется 2000 применений урона по 50; первое совпадает с
+  тиком истощения. Поэтому смерть (`health == 0`) наступает на тике **9999**
+  (8000 + 1999), а не 10000. «~2000 тиков после истощения» — округлённая
+  формулировка этого сценария.
+- Это дефолтный idle-сценарий без activity cost; значения provisional.
 
 ## 7. Детерминированное cave-first размещение (утверждено)
 

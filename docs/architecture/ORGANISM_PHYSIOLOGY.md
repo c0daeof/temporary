@@ -97,15 +97,23 @@ kMaxPhysiologyMilli = 1000000; // 1000.0, provisional cap
 
 1. `cost = basal_cost_per_tick + max(0, activity_cost_milli)`;
 2. `energy = clamp(energy - cost, 0, max_energy)`;
-3. если `energy == 0`: `health -= starvation_damage_per_tick` (регенерации нет);
-   иначе `health += regeneration_per_tick`;
-4. `health = clamp(health, 0, max_health)`;
+3. `damage = (energy == 0) ? starvation_damage_per_tick : 0`;
+   `regen = (energy > 0) ? regeneration_per_tick : 0`;
+   `health = clamp(health - damage + regen, 0, max_health)`;
+   (регенерация и starvation взаимоисключающие; если энергия стала нулём из-за
+   расхода, starvation применяется в этом же тике);
 5. `age_ticks++` с насыщением на `UINT64_MAX`;
 6. если `health == 0`: `alive = false`.
 
 - `activity_cost_milli` — явный параметр, который будущий этап движения будет
   передавать (сейчас 0). Отрицательное значение трактуется как 0.
+- `move_cost_per_tick` не списывается автоматически; движение передаст его как
+  `activity_cost_milli` за фактическое перемещение.
 - Мёртвый организм не обновляется: энергия, здоровье и возраст не меняются.
+- Дефолтный idle: `initial_energy=80000`, `basal=10/tick` → энергия 0 на тике
+  8000; starvation 50/tick применяется уже на тике 8000. При
+  `initial_health=100000` смерть наступает на тике 9999 (2000 применений урона,
+  первое совпадает с тиком истощения).
 - `apply_damage(phys, amount)` уменьшает здоровье с клампом; `amount <= 0`
   игнорируется; при нуле здоровья — логическая смерть.
 - Физическое удаление тела не входит в этот этап.
@@ -130,7 +138,8 @@ kMaxPhysiologyMilli = 1000000; // 1000.0, provisional cap
 
 ## 8. Тестовое покрытие
 
-21 новый тест (`tests/test_organism.cpp`):
+25 новых тестов (`tests/test_organism.cpp`), включая 4 регрессионных теста
+после аудита формул:
 
 - Milli: масштаб, преобразования, клампы, насыщение сложения/вычитания,
   усечение умножения/деления, int64-промежутки, невалидный знаменатель.
@@ -140,6 +149,9 @@ kMaxPhysiologyMilli = 1000000; // 1000.0, provisional cap
 - Физиология: расход, activity cost, клампы, голодание/смерть, регенерация,
   мёртвое состояние, насыщение возраста, детерминизм, инварианты,
   неизменность идентификаторов, производный голод.
+- Пост-аудит регрессии: regen не увеличивает энергию; положительная энергия не
+  снижает здоровье; activity cost больше энергии вызывает starvation в том же
+  тике; starvation_damage=0 не уменьшает здоровье.
 
 ## 9. Явно не реализовано
 
