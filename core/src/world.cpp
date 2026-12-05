@@ -17,7 +17,7 @@ bool World::dimensions_valid(std::uint32_t width, std::uint32_t height) {
         return false;
     }
     const std::uint64_t total = static_cast<std::uint64_t>(width) * height;
-    if (total > kMaxCells) {
+    if (total > kMaxWorldCells) {
         return false;
     }
     return true;
@@ -267,7 +267,8 @@ Status World::remove_body(std::size_t index) {
         return Status::error(ErrorCode::InvalidArgument, "body index out of range");
     }
     bodies_.erase(bodies_.begin() + static_cast<std::ptrdiff_t>(index));
-    // Freed cells may remove support from soil above; settle locally.
+    // Freed cells may remove support from soil above; settle via the
+    // full-map stability pass.
     return stabilize();
 }
 

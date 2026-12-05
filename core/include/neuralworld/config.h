@@ -10,7 +10,7 @@
 
 namespace nw {
 
-// Minimal Stage 00 configuration. Biological parameters are intentionally
+// Minimal Stage 00/01 configuration. Biological parameters are intentionally
 // absent and must not be added here before their stages.
 struct Config {
     std::uint64_t seed = 0;

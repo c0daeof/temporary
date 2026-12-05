@@ -1,5 +1,7 @@
 #include "neuralworld/config.h"
 
+#include "neuralworld/limits.h"
+
 #include <cctype>
 #include <optional>
 
@@ -174,6 +176,16 @@ ConfigParseResult parse_config(std::string_view text) {
 
     if (!seen_seed) {
         return make_error(0, "missing required key 'seed'");
+    }
+
+    const std::uint64_t area =
+        static_cast<std::uint64_t>(result.config.world_width) *
+        static_cast<std::uint64_t>(result.config.world_height);
+    if (area > kMaxWorldCells) {
+        return make_error(0,
+                          "world area " + std::to_string(area) +
+                              " cells exceeds limit " +
+                              std::to_string(kMaxWorldCells));
     }
 
     result.ok = true;

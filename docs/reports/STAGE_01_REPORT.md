@@ -38,6 +38,28 @@
 
 Число тестов: **67 → 73** (42 теста мира).
 
+## 0.1. Final polish (GitHub-ревью)
+
+- **Единый лимит клеток.** Добавлен `core/include/neuralworld/limits.h` с
+  `kMaxWorldCells = 1 048 576`. Его используют и `World::create`, и
+  `parse_config`. Конфигурация отклоняет `world_width × world_height` больше
+  лимита с сообщением вида `world area N cells exceeds limit 1048576`.
+- **Тесты конфигурации:** допустимая комбинация, ровно максимум
+  (`1024×1024`), максимальная ширина с допустимой высотой (`65536×16`),
+  превышение лимита (`2048×1024`, `65536×17`) и понятное сообщение об ошибке.
+- **Тесты тел:** реальное перемещение тела `3×3` на соседнюю клетку, блокировка
+  перемещения грунтом с сохранением позиции и хэша, а также `CHECK(sx<16)` и
+  `CHECK(sy<16)` перед использованием найденных координат в
+  `world_body_move_success_and_blocked`.
+- **Документация:** README обновлён (Stage 00 завершён, Stage 01 реализован);
+  комментарии `world.h` больше не называют стабилизацию локальной, так как
+  вызываемый проход сканирует всю карту; ссылки на `WORLD_PHYSICS.md` и
+  `STAGE_01_REPORT.md` добавлены.
+
+Число тестов: **73 → 75** (44 теста мира). Повторные проверки после final
+polish: GCC и Clang — 0 предупреждений/ошибок, CTest 2/2, 75 тестов; ASan+UBSan —
+чисто; ESP32-C6/S3 compile-only — 4/4; хэши GCC и Clang совпадают.
+
 ## 1. Реализованные возможности
 
 - Платформенно-независимый `nw::World` в Core: клеточная карта `Empty`/`Soil`,
@@ -53,7 +75,7 @@
 - Прямоугольные физические тела (`Body`) с атомарным размещением и дискретным
   перемещением; поддержаны `1×1` и `3×3`.
 - `state_hash()` — детерминированный снимок состояния мира.
-- 42 новых unit-теста мира (всего 73), документация физики и отчёт.
+- 44 новых unit-теста мира (всего 75), документация физики и отчёт.
 
 Биология, организмы, нейросети, генетика, растения, грибы, пища, размножение и
 GUI не реализовывались.
@@ -117,7 +139,7 @@ GUI не реализовывались.
 
 ## 5. Результаты тестов
 
-- Модульные тесты: **73 test(s) passed**, `0` failed.
+- Модульные тесты: **75 test(s) passed**, `0` failed.
 - CTest: **2/2 passed** (`unit_tests`, `smoke_reproducibility`).
 - Покрытые группы: размеры/координаты/границы, чтение клеток, детерминированная
   генерация (пещера, полости, «в основном грунт», разные размеры), копание
@@ -140,9 +162,9 @@ ctest --test-dir build --output-on-failure
 ## 7. GCC и Clang
 
 - GCC 15.2.0: сборка `13/13` шагов, `0` предупреждений, `0` ошибок;
-  CTest `2/2`, 73 unit-теста.
+  CTest `2/2`, 75 unit-тестов.
 - Clang 22.1.3: сборка `13/13` шагов, `0` предупреждений, `0` ошибок;
-  CTest `2/2`, 73 unit-теста.
+  CTest `2/2`, 75 unit-тестов.
 - Хэши мира совпадают между GCC- и Clang-сборками (побайтовый FNV-1a 64).
   Примеры: `32×32` seed `65` → `18387380806055161177`; `256×128` seed `42` →
   `2514018417129394127`; тело+`dig` сценарий → `3293900233486499861`.
@@ -159,7 +181,7 @@ UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
   ctest --test-dir build-san --output-on-failure
 ```
 
-Результат: сборка `0` предупреждений/ошибок; CTest `2/2`; 73 unit-теста;
+Результат: сборка `0` предупреждений/ошибок; CTest `2/2`; 75 unit-тестов;
 AddressSanitizer и UndefinedBehaviorSanitizer ошибок не обнаружили (включая
 регрессии переполнения `Body`).
 
@@ -248,7 +270,7 @@ data 8 B, bss 0; `nw_tests` 127 624 B; smoke 30 472 B. Выводы о
 | D2 | Последовательность операций воспроизводима | MET | Тесты + GCC/Clang |
 | D3 | Обрушение воспроизводимо | MET | Идемпотентность/детерминизм |
 | D4 | Снимок состояния стабилен | MET | FNV-1a `state_hash` |
-| C1 | Unit tests проходят | MET | 73/73 |
+| C1 | Unit tests проходят | MET | 75/75 |
 | C2 | GCC build проходит | MET | 0 warnings/errors |
 | C3 | Clang build проходит | MET | 0 warnings/errors |
 | C4 | Sanitizer tests проходят | MET | ASan+UBSan 2/2 |
@@ -290,5 +312,5 @@ stage01: add deterministic cell world and basic physics
 - add dig, 8-neighbour soil move, and local soil stability/collapse
 - add rectangular bodies with atomic placement/movement collision checks
 - block soil/body intersections, harden body geometry and adjacency limits
-- add state_hash snapshot, 42 world tests, and Stage 01 docs
+- add state_hash snapshot, 44 world tests, and Stage 01 docs
 ```

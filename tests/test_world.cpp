@@ -420,17 +420,70 @@ TEST(world_body_move_success_and_blocked) {
     CHECK(w.move_body(0, 5, 4).ok());
     CHECK_EQ(w.body(0).x, 5);
     CHECK_EQ(w.body(0).y, 4);
-    // move into soil (blocked): use a cell that is soil
-    int sx = 0, sy = 0;
-    while (sy < 16 && w.cell(sx, sy) != nw::CellType::Soil) {
-        ++sx;
-        if (sx >= 16) { sx = 0; ++sy; }
+    // Prefer an adjacent soil cell (real collision); otherwise fall back to
+    // any soil cell so the failure path is still exercised safely.
+    int sx = -1, sy = -1;
+    for (int dy = -1; dy <= 1 && sx < 0; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            const int tx = 5 + dx;
+            const int ty = 4 + dy;
+            if (!w.in_bounds(tx, ty)) continue;
+            if (w.cell(tx, ty) == nw::CellType::Soil) { sx = tx; sy = ty; break; }
+        }
     }
+    if (sx < 0) {
+        for (int y = 0; y < 16 && sx < 0; ++y)
+            for (int x = 0; x < 16; ++x)
+                if (w.cell(x, y) == nw::CellType::Soil) { sx = x; sy = y; break; }
+    }
+    CHECK(sx >= 0);
+    CHECK(sx < 16);
+    CHECK(sy < 16); // coordinates are safe to use
     const std::uint64_t before = w.state_hash();
     CHECK(!w.move_body(0, sx, sy).ok());
     CHECK_EQ(w.body(0).x, 5);
     CHECK_EQ(w.body(0).y, 4);
     CHECK_EQ(w.state_hash(), before); // body unchanged, world unchanged
+}
+
+TEST(world_body_3x3_moves_and_blocks_on_soil) {
+    World w;
+    CHECK(nw::World::create(32, 32, 0, w).ok());
+    // Verified 4x4 empty region at (7,4) in this deterministic world.
+    for (int y = 4; y < 8; ++y)
+        for (int x = 7; x < 11; ++x) CHECK_EQ(w.cell(x, y), nw::CellType::Empty);
+
+    nw::Body body{7, 4, 3, 3};
+    CHECK(w.can_place_body(body));
+    CHECK(w.add_body(body).ok());
+    CHECK_EQ(w.body_count(), 1u);
+    CHECK(no_body_soil_overlap(w));
+
+    // Real 3x3 move by one cell (east), staying inside the empty region.
+    CHECK(w.move_body(0, 8, 4).ok());
+    CHECK_EQ(w.body(0).x, 8);
+    CHECK_EQ(w.body(0).y, 4);
+    CHECK(no_body_soil_overlap(w));
+    expect_stable(w);
+
+    // Find an adjacent 3x3 position that collides with soil; movement fails
+    // and the body position/hash are unchanged.
+    int bx = -1, by = -1;
+    const int dx[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+    const int dy[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
+    for (int d = 0; d < 8; ++d) {
+        const int nx = 8 + dx[d];
+        const int ny = 4 + dy[d];
+        if (!w.can_place_body(nw::Body{nx, ny, 3, 3}, 0)) { bx = nx; by = ny; break; }
+    }
+    CHECK(bx != -1);
+    const std::uint64_t before = w.state_hash();
+    CHECK(!w.move_body(0, bx, by).ok());
+    CHECK_EQ(w.body(0).x, 8);
+    CHECK_EQ(w.body(0).y, 4);
+    CHECK_EQ(w.state_hash(), before);
+    CHECK(no_body_soil_overlap(w));
 }
 
 TEST(world_body_remove) {
@@ -766,4 +819,31 @@ TEST(world_move_body_all_directions_and_teleport) {
     CHECK_EQ(w.body(0).x, cx);
     CHECK_EQ(w.body(0).y, cy);
     CHECK_EQ(w.state_hash(), before);
+}
+
+TEST(config_world_area_limit) {
+    // Allowed combination and exactly the maximum area.
+    CHECK(nw::parse_config("seed=1\nworld_width=256\nworld_height=128\n").ok);
+    const nw::ConfigParseResult at_limit =
+        nw::parse_config("seed=1\nworld_width=1024\nworld_height=1024\n");
+    CHECK(at_limit.ok);
+    CHECK_EQ(at_limit.config.world_width, 1024u);
+    CHECK_EQ(at_limit.config.world_height, 1024u);
+
+    // Maximum width with an allowed height: 65536 * 16 == kMaxWorldCells.
+    CHECK(nw::parse_config("seed=1\nworld_width=65536\nworld_height=16\n").ok);
+
+    // Exceeds the shared total-cell limit.
+    const nw::ConfigParseResult over =
+        nw::parse_config("seed=1\nworld_width=2048\nworld_height=1024\n");
+    CHECK(!over.ok);
+    CHECK(!over.error.empty());
+    CHECK(over.error.find("exceeds") != std::string::npos);
+    CHECK(over.error.find("2097152") != std::string::npos);
+    CHECK(over.error.find("1048576") != std::string::npos);
+
+    const nw::ConfigParseResult over2 =
+        nw::parse_config("seed=1\nworld_width=65536\nworld_height=17\n");
+    CHECK(!over2.ok);
+    CHECK(over2.error.find("exceeds") != std::string::npos);
 }

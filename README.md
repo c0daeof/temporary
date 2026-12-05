@@ -11,9 +11,12 @@ NeuralWorld — автономная эволюционирующая экоси
 План этапов — [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md).
 Правила работы агента — [`docs/AGENT_RULES.md`](docs/AGENT_RULES.md).
 
-**Текущий статус: Stage 00 (технический фундамент).** Симуляции, организмов,
-физики, нейросетей, генетики и поведения пока нет. Реализованы только
-платформенно-независимое ядро и воспроизводимая техническая обвязка.
+**Текущий статус: Stage 00 завершён; Stage 01 (физический мир) реализован и
+находится на приёмке.** Реализованы платформенно-независимое ядро, конфигурация,
+детерминированный RNG, тесты, а также клеточный мир с грунтом, детерминированной
+генерацией, копанием, перемещением грунта, прямоугольными телами и
+упрощённой устойчивостью/обрушением грунта. Организмов, нейросетей, генетики, растений, грибов и
+поведения пока нет. Stage 02 не начат.
 
 ## Структура
 
@@ -130,8 +133,10 @@ xtensa-esp32s3-elf-g++ -std=c++17 -Os -fno-exceptions -fno-rtti -mlongcalls \
 
 ## Документы
 
-- [`docs/architecture/TECHNICAL_BASELINE.md`](docs/architecture/TECHNICAL_BASELINE.md) — технические решения Stage 00.
+- [`docs/architecture/TECHNICAL_BASELINE.md`](docs/architecture/TECHNICAL_BASELINE.md) — технические решения Stage 00–01.
+- [`docs/architecture/WORLD_PHYSICS.md`](docs/architecture/WORLD_PHYSICS.md) — модель мира и физики Stage 01.
 - [`docs/reports/STAGE_00_REPORT.md`](docs/reports/STAGE_00_REPORT.md) — фактические результаты Stage 00.
+- [`docs/reports/STAGE_01_REPORT.md`](docs/reports/STAGE_01_REPORT.md) — фактические результаты Stage 01.
 - [`docs/PROJECT_SPECIFICATION.md`](docs/PROJECT_SPECIFICATION.md) — спецификация.
 - [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md) — дорожная карта.
 - [`docs/AGENT_RULES.md`](docs/AGENT_RULES.md) — правила работы агента.

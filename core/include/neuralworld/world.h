@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "neuralworld/limits.h"
 #include "neuralworld/rng.h"
 #include "neuralworld/status.h"
 
@@ -50,11 +51,12 @@ public:
     bool is_empty(int x, int y) const;
     bool is_solid(int x, int y) const; // Soil or out of bounds (wall)
 
-    // Remove soil at (x, y). Triggers a local stability pass.
+    // Remove soil at (x, y). Triggers a full-map stability pass.
     Status dig(int x, int y);
 
     // Move soil from an adjacent source cell into an empty target cell.
-    // The target must be one of the 8 neighbours. Triggers a stability pass.
+    // The target must be one of the 8 neighbours. Triggers a full-map
+    // stability pass.
     Status move_soil(int from_x, int from_y, int to_x, int to_y);
 
     // Run a full-map stability pass to fixpoint.
@@ -76,8 +78,6 @@ public:
     std::uint64_t state_hash() const;
 
 private:
-    static constexpr std::size_t kMaxCells = 1ULL << 20; // 1,048,576
-
     std::uint32_t width_ = 0;
     std::uint32_t height_ = 0;
     std::vector<CellType> cells_;
