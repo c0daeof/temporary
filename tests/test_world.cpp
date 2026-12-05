@@ -9,16 +9,7 @@
 
 #include "neuralworld/config.h"
 #include "neuralworld/world.h"
-
-namespace nw {
-// Test-only access seam declared as a friend in World; used solely to force
-// the generation-wrap retirement path without billions of allocations.
-struct WorldTestAccess {
-    static void set_generation(World& w, std::uint32_t slot, std::uint32_t generation) {
-        w.body_slots_[slot].generation = generation;
-    }
-};
-} // namespace nw
+#include "world_test_access.h"
 
 namespace {
 

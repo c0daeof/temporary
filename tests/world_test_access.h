@@ -1,0 +1,32 @@
+#ifndef NEURALWORLD_TESTS_WORLD_TEST_ACCESS_H
+#define NEURALWORLD_TESTS_WORLD_TEST_ACCESS_H
+
+#include <cstdint>
+
+#include "neuralworld/world.h"
+
+namespace nw {
+
+// Test-only access seam declared as a friend in World. It is intentionally
+// defined in this shared header so multiple test translation units can use it
+// without ODR conflicts. It is not part of the public API.
+struct WorldTestAccess {
+    static void set_generation(World& world, std::uint32_t slot,
+                               std::uint32_t generation) {
+        if (slot < nw::kMaxBodies) {
+            world.body_slots_[slot].generation = generation;
+        }
+    }
+
+    static bool set_cell(World& world, int x, int y, CellType type) {
+        if (!world.in_bounds(x, y)) {
+            return false;
+        }
+        world.cells_[world.index_of(x, y)] = type;
+        return true;
+    }
+};
+
+} // namespace nw
+
+#endif // NEURALWORLD_TESTS_WORLD_TEST_ACCESS_H

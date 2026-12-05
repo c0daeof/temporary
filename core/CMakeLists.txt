@@ -3,6 +3,7 @@ add_library(nw_core STATIC
     src/log.cpp
     src/organism.cpp
     src/rng.cpp
+    src/sensors.cpp
     src/simulation.cpp
     src/world.cpp
 )

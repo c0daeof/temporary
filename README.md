@@ -14,10 +14,10 @@ NeuralWorld — автономная эволюционирующая экоси
 **Текущий статус: Stage 01 завершён; Stage 02 выполняется.**
 Реализованы платформенно-независимое ядро, конфигурация, детерминированный RNG,
 тесты, клеточный мир, stable `BodyId` (Stage 02.1), модель организма и
-fixed-point физиология (Stage 02.2), а также `Simulation` с реестром организмов,
-cave-first спавном и state hashing (Stage 02.3). Движение, tick, сенсоры,
-контроллеры, смерть, нейросети, генетика, растения и поведение пока не
-реализованы.
+fixed-point физиология (Stage 02.2), `Simulation` с реестром организмов,
+cave-first спавном и state hashing (Stage 02.3), а также read-only сенсоры
+(Stage 02.4a). Контроллер, движение, tick, смерть, нейросети, генетика,
+растения и поведение пока не реализованы.
 
 ## Структура
 
@@ -139,11 +139,13 @@ xtensa-esp32s3-elf-g++ -std=c++17 -Os -fno-exceptions -fno-rtti -mlongcalls \
 - [`docs/architecture/STAGE_02_ORGANISM_DESIGN.md`](docs/architecture/STAGE_02_ORGANISM_DESIGN.md) — утверждённая архитектура Stage 02.
 - [`docs/architecture/ORGANISM_PHYSIOLOGY.md`](docs/architecture/ORGANISM_PHYSIOLOGY.md) — организм и fixed-point физиология.
 - [`docs/architecture/SIMULATION.md`](docs/architecture/SIMULATION.md) — Simulation, реестр, спавн, атомарность.
+- [`docs/architecture/SENSORS.md`](docs/architecture/SENSORS.md) — сенсорные пробы и семантика.
 - [`docs/reports/STAGE_00_REPORT.md`](docs/reports/STAGE_00_REPORT.md) — фактические результаты Stage 00.
 - [`docs/reports/STAGE_01_REPORT.md`](docs/reports/STAGE_01_REPORT.md) — фактические результаты Stage 01.
 - [`docs/reports/STAGE_02_1_REPORT.md`](docs/reports/STAGE_02_1_REPORT.md) — Stage 02.1 BodyId.
 - [`docs/reports/STAGE_02_2_REPORT.md`](docs/reports/STAGE_02_2_REPORT.md) — Stage 02.2 организм/физиология.
 - [`docs/reports/STAGE_02_3_REPORT.md`](docs/reports/STAGE_02_3_REPORT.md) — Stage 02.3 Simulation/спавн.
+- [`docs/reports/STAGE_02_4A_REPORT.md`](docs/reports/STAGE_02_4A_REPORT.md) — Stage 02.4a сенсоры.
 - [`docs/PROJECT_SPECIFICATION.md`](docs/PROJECT_SPECIFICATION.md) — спецификация.
 - [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md) — дорожная карта.
 - [`docs/AGENT_RULES.md`](docs/AGENT_RULES.md) — правила работы агента.

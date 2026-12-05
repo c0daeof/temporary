@@ -217,6 +217,19 @@ ESP-проверка является **compile-only**: полная линко�
 - Нет tick, контроллеров, сенсоров, движения и физиология-апдейтов.
   Подробности — [`SIMULATION.md`](SIMULATION.md).
 
+## 9.4. Сенсоры (Stage 02.4a)
+
+- `nw::Sensors` и `gather_sensors(const World&, const Organism&, Sensors&)` —
+  чистое read-only чтение; без аллокаций, FP, RNG и шума.
+- 8 направлений в фиксированном порядке `{N,NE,E,SE,S,SW,W,NW}`; проба —
+  `center + 2*direction` для тела 3×3; диагонали вне footprint.
+- `terrain`: -1 OOB / 0 Empty / 1 Soil; `neighbour_body` — отличие BodyId
+  (slot+generation); `supported` — `is_solid` под нижним рядом (тела не опора).
+- Интероцепция: energy/max, health/max, age, alive; плюс body_x/y и
+  last_intent.
+- Невалидный/stale BodyId или не-3×3 тело → `false` и `Sensors{}`.
+- Подробности — [`SENSORS.md`](SENSORS.md). Контроллер/tick не реализованы.
+
 ## 10. Открытые риски и технический долг
 
 1. Полная интеграция Core в ESP-IDF-приложение (CMake-компонент, линковка,
