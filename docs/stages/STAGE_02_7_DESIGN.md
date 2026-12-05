@@ -1,7 +1,7 @@
 # NeuralWorld — Stage 02.7 Desktop Foundation — Architecture Audit & Design
 
-Версия: 2.1 (safe publication, DLL resolver, delay-load, accumulator, CMake
-version corrections).
+Версия: 2.2 (initial package state, parser/resolver test split, lock/recovery
+tests).
 Исходная контрольная точка: `bb93a3d3e07a3500d5fa12460b08bb2d2e2b83c2`.
 Ветка: `stage/01-world-physics`.
 Статус: **на ревью**. Исходный код, CMake и тесты не изменялись; реализация не
@@ -466,6 +466,10 @@ Linux и поиск MinGW/SDL3 DLL не проверены; поэтому не 
   старта процесса, boot id, hostname, token). Они нужны только для
   сообщения об ошибке и никогда не используются для принудительного
   снятия чужого lock.
+- Начальное состояние первой упаковки: `dist/` существует и содержит только
+  постоянный `.package-windows.lock`, а published/staging/backup отсутствуют.
+  Это допустимое состояние, а не неоднозначность: recovery — no-op, после
+  чего создаётся новый staging.
 - Только владелец lock выполняет recovery и любые изменения в `dist/`.
   Recovery не удаляет и не переименовывает данные, если состояние
   неоднозначно. Допустимые однозначные состояния:
@@ -650,13 +654,26 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 - Packaging recovery: имитация сбоя после backup-переименования и после
   публикации; проверка восстановления предыдущего пакета и удаления backup
   только после успешной публикации.
+- `test_packaging_lock_recovery` (host, temp `dist/`, без реальной Windows
+  сборки):
+  - конкурентный процесс не получает занятый lock и не изменяет `dist/`;
+  - оставшийся lock-файл после завершения владельца не препятствует новому
+    запуску (`flock` снимается ядром);
+  - symlink вместо lock-файла приводит к безопасному отказу без удаления
+    цели symlink;
+  - неоднозначные состояния recovery (несколько staging/backup, неизвестные
+    элементы, отсутствие manifest) не изменяют данные;
+  - crash-состояния восстанавливаются по правилам §5.5.1: до резервирования,
+    между backup и публикацией, после публикации до очистки backup; backup
+    удаляется только после успешной публикации.
 - `test_pe_delay_parser` (host, Python 3 stdlib, без Windows/MinGW): CTest
   прогоняет PE delay-load parser по checked-in fixtures
-  `tests/fixtures/pe_delay/` и сверяет результат с ожидаемым JSON. Fixtures:
+  `tests/fixtures/pe_delay/` и сверяет результат с ожидаемым JSON. Fixtures
+  проверяют только разбор PE, без графа зависимостей:
   - entry 13 равен нулю — delay-load импортов нет;
   - корректный RVA-based descriptor с одним DLL;
   - корректный VA-based descriptor (проверка преобразования VA/RVA);
-  - несколько descriptors, включая повторяющиеся DLL и циклы;
+  - несколько descriptors и повторяющиеся DLL в них;
   - descriptor/name RVA на границе секции и переход RVA→file offset между
     секциями;
   - повреждённые PE: усечённые DOS/PE/optional headers, неверный data
@@ -667,6 +684,14 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
   Валидные fixtures должны давать точный список DLL; повреждённые — fail
   closed с диагностикой и без падения/зависания. Fixtures генерируются
   воспроизводимо, без сети и без Windows toolchain.
+- `test_dependency_resolver` (host, синтетический граф без реальных PE):
+  - циклическая зависимость `A.dll → B.dll → A.dll`: обход завершается,
+    каждая DLL обрабатывается один раз, цикл не приводит к бесконечности;
+  - общая транзитивная DLL: `EXE → A.dll`, `EXE → B.dll`, `A.dll → Shared.dll`,
+    `B.dll → Shared.dll`; `Shared.dll` копируется/учитывается ровно один раз,
+    цепочки диагностики сохраняются;
+  - смешанные ordinary и delay-load рёбра используют один и тот же resolver
+    и одну и ту же дедупликацию.
 - Package validator fixtures: delay-only зависимость, отсутствующая в
   staging → fail; та же зависимость с совпадающим x86-64 DLL → pass;
   повреждённая delay-load таблица → fail.
@@ -699,6 +724,8 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 - Speed/FPS не меняют state после одинакового total ticks.
 - Host/Windows Core tests проходят; GUI OFF build проходит без SDL/ImGui.
 - `test_pe_delay_parser` проходит на всех валидных и повреждённых fixtures;
+  `test_dependency_resolver` проходит циклы и общие транзитивные DLL;
+  `test_packaging_lock_recovery` подтверждает lock/recovery-сценарии;
   package validator корректно отклоняет неразрешённую delay-load зависимость.
 - Core не содержит Desktop-зависимостей; Stage 03/10/11 не изменены.
 - Визуальные пункты подтверждены вручную/скриншотом.
@@ -746,7 +773,8 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 6. **WorldView/UI:** texture map, organism overlay, basic panel, controls.
 7. **Packaging:** `cmake/PackageWindows.cmake`, `package-windows`,
    `cmake/WindowsSystemDlls.cmake`, рекурсивный обычный+delay-load DLL audit,
-   `test_pe_delay_parser` + fixtures, staging + validate + backup/restore
+   `test_pe_delay_parser` + fixtures, `test_dependency_resolver`,
+   `test_packaging_lock_recovery`, staging + validate + backup/restore
    публикация, lock/recovery, config/assets; ZIP не создаётся.
 8. **Windows validation:** clean Windows x64 run, DLL/config checks, Core tests,
    visual checks; зафиксировать версии/ограничения.
