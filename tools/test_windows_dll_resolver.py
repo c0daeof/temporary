@@ -227,6 +227,7 @@ def test_symlink_published(args: argparse.Namespace, work: Path) -> None:
             marker.write_text("do-not-touch", encoding="utf-8")
         os.symlink(target, published, target_is_directory=not dangling)
         check(published.is_symlink(), f"{case_name} symlink was not created")
+        original_link = os.readlink(published)
 
         result = resolver_cli(
             args,
@@ -240,6 +241,10 @@ def test_symlink_published(args: argparse.Namespace, work: Path) -> None:
             f"{case_name} symlink diagnostic is unclear:\n{result.stderr}",
         )
         check(published.is_symlink(), f"{case_name} symlink was modified or removed")
+        check(
+            os.readlink(published) == original_link,
+            f"{case_name} symlink target string was modified",
+        )
         if dangling:
             check(not target.exists(), "dangling symlink target was created")
         else:

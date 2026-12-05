@@ -16,8 +16,17 @@ MinGW, SDL3 или Visual C++ Redistributable.
 
 ## 1. Фактическое состояние проекта
 
-- Ветка `stage/01-world-physics`, HEAD `bb93a3d`; в рабочем дереве есть только
-  незакоммиченные doc-изменения предыдущего roadmap/design-review (сохранены).
+- Ветка `stage/01-world-physics`, HEAD `bb93a3d`. Незакоммиченные изменения
+  сохранены; commit не создавался:
+  - предыдущий roadmap/design-review: `docs/PROJECT_ROADMAP.md`,
+    `docs/stages/README.md`, `docs/stages/STAGE_02_7_DESIGN.md`;
+  - Stage 02.7.1 изменены: `.gitignore`, `CMakeLists.txt`;
+  - Stage 02.7.1 добавлены: `CMakePresets.json`,
+    `cmake/toolchains/mingw-w64.cmake`, `cmake/windows_system_dlls.txt`,
+    `probe/CMakeLists.txt`, `probe/cycle_a.def`, `probe/cycle_b.def`,
+    `probe/src/{a,b,c,cycle_a,cycle_b,probe_main}.cpp`,
+    `tools/windows_dll_resolver.py`, `tools/test_windows_dll_resolver.py`;
+  - `dist/windows-x64/` — сгенерированный proof-пакет, в git не добавлялся.
 - Текущий CMake minimum 3.16 (сохраняется для native); C++17; цели `nw_core`,
   `neuralworld_smoke`, `nw_tests`; CTest: `unit_tests`,
   `smoke_reproducibility`. Windows cross-build требует CMake ≥3.21 (4.2.3 в
@@ -103,8 +112,10 @@ tests/
 dist/windows-x64/                 (генерируемый package; в .gitignore)
 ```
 
-`dist/` будет добавлен в `.gitignore` при реализации. Исходники зависимостей в
-репозиторий не коммитятся; FetchContent кэшируется в build-каталоге.
+`dist/` уже добавлен в `.gitignore` в рамках Stage 02.7.1; сам
+`dist/windows-x64/` остаётся генерируемым и не коммитится. Исходники
+зависимостей в репозиторий не коммитятся; FetchContent кэшируется в
+build-каталоге.
 
 ## 4. Windows x64: cross-compilation из Linux
 
@@ -790,11 +801,16 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 
 ## 12. Ограничения этого аудита
 
-- Core, публичный API, биологические правила и тесты не изменялись. Для
-  Stage 02.7.1 добавлены opt-in probe, CMake presets/toolchain и resolver;
-  production packaging не реализован.
-- Создан/обновлён только этот документ; `docs/stages/README.md` уже ссылается
-  на него.
+- Core, публичный API, биологические правила, timestep, детерминизм и тесты не
+  изменялись. Фактические изменения Stage 02.7.1: `.gitignore`,
+  `CMakeLists.txt`; добавлены `CMakePresets.json`,
+  `cmake/toolchains/mingw-w64.cmake`, `cmake/windows_system_dlls.txt`,
+  `probe/` (probe executable, A/B/C и cycle fixtures),
+  `tools/windows_dll_resolver.py`, `tools/test_windows_dll_resolver.py`;
+  обновлён этот документ.
+- Production packaging, delay-load parser, lock/recovery, production validator,
+  SDL3/ImGui/GUI не реализованы. `dist/windows-x64/` — только proof-пакет,
+  созданный временным resolver-ом.
 - На момент первоначального дизайн-аудита Windows cross-build/SDL3/ImGui/
   clean Windows не выполнялись. В Stage 02.7.1 Windows x64 cross-build
   Core/probe выполнен, но SDL3/ImGui, GUI и Windows runtime по-прежнему не
