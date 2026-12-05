@@ -78,7 +78,8 @@ inline constexpr std::array<MoveDir, 8> kSensorDirections = {
 - `supported`: все три клетки `(bx,by+3)`, `(bx+1,by+3)`, `(bx+2,by+3)`
   удовлетворяют `World::is_solid` (Soil или OOB). Тела опорой **не** являются.
 - `body_x/body_y`: top-left из `World::body(self.body)`.
-- `last_intent`: `self.intent`.
+- `last_intent`: `Organism::intent` от предыдущей Move-фазы (Sense выполняется
+  до Decide/Move); при spawn — `None`.
 - Интероцепция: energy/max_energy/health/max_health/age_ticks/alive; `alive`
   ровно 0/1.
 - Мёртвые организмы допустимы, пока BodyId зарегистрирован; возвращается
@@ -99,7 +100,10 @@ inline constexpr std::array<MoveDir, 8> kSensorDirections = {
 
 - Все используемые методы World — `const`; функция не меняет World/Organism/
   Simulation и не потребляет RNG (RNG в текущей Simulation отсутствует).
-- Нет `unordered`-контейнеров, указателей или адресной зависимости.
+- `Sensors` не хранит указатели и не зависит от адресов памяти. Внутри
+  `gather_sensors` временно используется `const Body*` из `World::body()`, но он
+  не сохраняется в результате и не влияет на значения. Нет `unordered`-
+  контейнеров и адресной зависимости.
 - Порядок направлений фиксирован; повторные вызовы дают идентичные значения.
 - Порядок вычислений по организмам задаёт вызывающий код; на уровне отдельного
   организма sensing независим.

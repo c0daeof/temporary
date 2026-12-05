@@ -112,11 +112,11 @@ bool gather_sensors(const World& world, const Organism& self, Sensors& out);
 - Нет ambient environment, шума сенсоров и RNG; sensing строго noise-free.
 - `body_at` сканирует до 64 body-слотов на каждую из 8 проб; детерминированно,
   без аллокаций; оптимизация не выполнялась.
-- `last_intent` читает `Organism::intent`; семантика обновления intent в будущем
-  movement-этапе ещё не зафиксирована (существующая неоднозначность Stage 02.4
-  audit).
-- `gather_sensors` не интегрирован в Simulation/tick; Controller/02.4b не
-  реализован.
+- `last_intent` читает `Organism::intent`. Семантика утверждена в Stage 02.4b:
+  intent — последняя команда, обработанная Move-фазой; Sense видит значение
+  предыдущей Move-фазы (см. `CONTROLLER.md`).
+- `gather_sensors` не интегрирован в Simulation/tick; Controller реализован
+  отдельно в Stage 02.4b (без tick/движения).
 - Общий test-only `WorldTestAccess` (`set_cell`/`set_generation`) вынесен в
   `tests/world_test_access.h`; production-код не менялся.
 - Runtime MCU не проверялся (compile-only).

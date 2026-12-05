@@ -230,6 +230,20 @@ ESP-проверка является **compile-only**: полная линко�
 - Невалидный/stale BodyId или не-3×3 тело → `false` и `Sensors{}`.
 - Подробности — [`SENSORS.md`](SENSORS.md). Контроллер/tick не реализованы.
 
+## 9.5. Controller interface (Stage 02.4b)
+
+- `nw::ActionCommand { MoveDir move = MoveDir::None; }` и абстрактный
+  `nw::Controller::decide(const Sensors&, const Organism&) const`.
+- `controller.h` не включает `world.h`/`simulation.h`; Controller не получает
+  mutable-доступ и не хранится в Simulation (инъекция в будущий tick).
+- `Organism::intent` — последняя команда, обработанная Move-фазой; Move
+  записывает её до проверки успеха, blocked movement тоже обновляет, `None`
+  сбрасывает; Sense видит предыдущее значение; death marking сбрасывает в None.
+- `ScriptedController` — test-only, без динамической памяти/глобального
+  состояния, детерминированно выбирает `sequence[age_ticks % N]`.
+- Нет tick, движения, физиология-апдейтов, RNG/шума. Подробности —
+  [`CONTROLLER.md`](CONTROLLER.md).
+
 ## 10. Открытые риски и технический долг
 
 1. Полная интеграция Core в ESP-IDF-приложение (CMake-компонент, линковка,

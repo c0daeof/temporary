@@ -3,12 +3,14 @@
 Версия: 3.0 (approved architecture, final specification).
 Статус: **архитектура утверждена**. Stage 02.1 (stable `BodyId`), Stage 02.2
 (organism + fixed-point physiology), Stage 02.3
-(Simulation/registry/spawning) и Stage 02.4a (Sensors) реализованы. Stage 02.4b
-(Controller) и последующие фазы не начаты. Отчёты:
+(Simulation/registry/spawning), Stage 02.4a (Sensors) и Stage 02.4b
+(Controller interface) реализованы. Move-фаза и последующие этапы не начаты.
+Отчёты:
 [`02.1`](../reports/STAGE_02_1_REPORT.md),
 [`02.2`](../reports/STAGE_02_2_REPORT.md),
 [`02.3`](../reports/STAGE_02_3_REPORT.md),
-[`02.4a`](../reports/STAGE_02_4A_REPORT.md).
+[`02.4a`](../reports/STAGE_02_4A_REPORT.md),
+[`02.4b`](../reports/STAGE_02_4B_REPORT.md).
 Документ фиксирует утверждённые решения по миграции `BodyId`, ёмкостям,
 детерминированному размещению, инъекции контроллера, provisional-константам и
 сенсорным пробам.
@@ -334,6 +336,11 @@ public:
    (`generation++`).
 7. `tick++`.
 
+- `Organism::intent` — последняя movement-команда, обработанная Move-фазой.
+  Move-фаза записывает команду **до** проверки успешности; заблокированное
+  движение всё равно обновляет intent; `MoveDir::None` сбрасывает intent.
+  Sense идёт до Decide/Move, поэтому `Sensors::last_intent` видит значение
+  предыдущей Move-фазы. Death marking сбрасывает intent в `None`.
 - Смерть в тике `T`: организм уже прошёл Sense/Decide/Move и потребил энергию в
   Physiology этого тика; после пометки смерти он не обрабатывается, тело
   удаляется в фазе Removal того же тика. Со следующего тика слот свободен.

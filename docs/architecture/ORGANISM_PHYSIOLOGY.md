@@ -45,12 +45,13 @@ struct Organism {
     OrganismId id;
     BodyId body;
     Physiology phys;
-    MoveDir intent; // данные; движение реализуется позже
+    MoveDir intent; // последняя команда, обработанная Move-фазой
 };
 ```
 
-- `MoveDir`/`intent` — только данные для будущего этапа движения; логика
-  движения, `ActionCommand` и `Controller` отсутствуют.
+- `MoveDir`/`intent` — данные; `intent` обновляется Move-фазой (записывается до
+  проверки успеха, blocked movement тоже обновляет, `None` сбрасывает).
+  Движение в этом этапе не реализовано.
 - Голод не хранится: `hunger_milli(phys)` возвращает `max_energy - energy`
   (0..max_energy).
 - Организм не дублирует геометрию тела: только `BodyId`.
@@ -153,9 +154,11 @@ kMaxPhysiologyMilli = 1000000; // 1000.0, provisional cap
   снижает здоровье; activity cost больше энергии вызывает starvation в том же
   тике; starvation_damage=0 не уменьшает здоровье.
 
-## 9. Явно не реализовано
+## 9. Состояние после Stage 02.4b
 
-Simulation, реестр организмов, спавн/размещение, движение, `ActionCommand`,
-`Controller`, `ScriptedController`, сенсоры, коллизии, удаление тела, среда,
-нейросети, обучение/эволюция. `World` не изменялся по поведению; `BodyId`
-вынесен в отдельный заголовок без изменения семантики.
+В последующих этапах реализованы Simulation/реестр/спавн (02.3), Sensors
+(02.4a) и Controller interface + test-only ScriptedController (02.4b).
+Движение, tick pipeline, обновление физиологии в тике, смерть/удаление по
+здоровью, среда, нейросети, обучение/эволюция не реализованы. `World` не
+изменялся по поведению; `BodyId` вынесен в отдельный заголовок без изменения
+семантики.
