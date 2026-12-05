@@ -66,7 +66,7 @@ nw_core (C++17, без Desktop)
 
 desktop (Desktop)
   neuralworld_smoke     — существующий, без SDL/ImGui
-  neuralworld_desktop   — SDL3 + Dear ImGui GUI (Windows target)
+  neuralworld_desktop   — будущая SDL3 + Dear ImGui GUI-цель (не реализована)
     app/main loop       — SDL3 window, renderer, ImGui backends
     SimulationRunner    — Simulation ownership, time accumulator, controls
     IdleController      — noexcept no-op Controller
@@ -90,8 +90,9 @@ desktop_deps_probe/
 
 - Desktop читает Core только через const-интерфейсы и передаёт `Controller&` в
   `Simulation::tick()`.
-- Core не знает о SDL3/ImGui/Windows/timers; GUI-библиотеки линкуются только в
-  `neuralworld_desktop`.
+- Core не знает о SDL3/ImGui/Windows/timers; GUI-библиотеки будут линковаться
+  только в будущий `neuralworld_desktop`, а текущая проверенная dependency-цель
+  — `neuralworld_desktop_deps_probe`.
 - smoke и Core/tests должны собираться без SDL3/ImGui.
 
 ## 3. Структура каталогов (минимальные изменения)
@@ -105,7 +106,7 @@ cmake/WindowsSystemDlls.cmake     (новый; конечный system allowlist
 cmake/PackageWindows.cmake        (новый)
 core/                             без изменений архитектуры
 desktop/
-  CMakeLists.txt                  + conditional GUI target
+  CMakeLists.txt                  + будущий conditional GUI target
   src/main.cpp                    smoke (без изменений)
   src/gui_main.cpp
   src/sim_runner.h/.cpp
@@ -238,8 +239,12 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 
 - Native host: `nw_core`, `nw_tests`, `neuralworld_smoke`; все 227 Core-тестов
   запускаются на Linux.
-- Windows cross: `nw_core`, `neuralworld_desktop`; `nw_tests.exe` может быть
-  собран отдельно для запуска на чистой Windows (не входит в dist).
+- Windows cross: `nw_core` уже собирается для Windows x64. Целевая будущая
+  GUI-сборочная цель — `neuralworld_desktop`; она пока не реализована.
+  Текущая реально проверенная Desktop-зависимостная цель —
+  `neuralworld_desktop_deps_probe`.
+- `nw_tests.exe` может быть собран отдельно для запуска на чистой Windows (не
+  входит в dist).
 - Opt-in `neuralworld_desktop_deps_probe` линкует SDL3, ImGui и оба backend;
   при выключенной опции target отсутствует.
 - GUI/dependency presets по умолчанию выключены; Core/tests не получают
@@ -428,7 +433,8 @@ Linux и поиск MinGW/SDL3 DLL не проверены; поэтому не 
 
 ### 5.5 Target `package-windows` и безопасная публикация
 
-- CMake custom target `package-windows` зависит от `neuralworld_desktop`.
+- Будущий CMake custom target `package-windows` будет зависеть от будущей
+  `neuralworld_desktop`; сейчас этот production target не реализован.
 - Все генерируемые пути находятся только внутри `dist/`:
   `dist/windows-x64` (published), `dist/.windows-x64-staging-<id>` (новая
   сборка), `dist/.windows-x64-backup-<id>` (предыдущий рабочий пакет).
