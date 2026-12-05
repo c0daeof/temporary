@@ -18,7 +18,7 @@ MinGW, SDL3 или Visual C++ Redistributable.
   незакоммиченные doc-изменения предыдущего roadmap/design-review (сохранены).
 - Текущий CMake minimum 3.16 (сохраняется для native); C++17; цели `nw_core`,
   `neuralworld_smoke`, `nw_tests`; CTest: `unit_tests`,
-  `smoke_reproducibility`. Windows cross-build требует CMake ≥3.28.6 (4.2.3 в
+  `smoke_reproducibility`. Windows cross-build требует CMake ≥3.21 (4.2.3 в
   audited окружении), см. 4.2.
 - `desktop/` содержит только smoke executable (`src/main.cpp`); SDL3/ImGui/GUI
   отсутствуют.
@@ -170,12 +170,15 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
   каталогу компилятора. Жёстко зашитый `/usr/x86_64-w64-mingw32` запрещён; при
   неоднозначности конфигурация завершается ошибкой с требованием указать путь.
 - Версии CMake: native Linux конфигурации сохраняют project minimum 3.16 и
-  собираются без presets. Windows cross-build Stage 02.7 использует presets и
-  поэтому требует **CMake ≥ 3.28.6**; в audited окружении фиксируется
-  **CMake 4.2.3**. В Windows toolchain/preset добавляется проверка
-  `CMAKE_VERSION VERSION_LESS 3.28.6` → `FATAL_ERROR`. Таким образом, 3.16 —
-  минимум только для native, а Windows workflow 3.16 не поддерживает и не
-  заявляет.
+  собираются без presets. Windows cross-build Stage 02.7 использует presets
+  со schema version 3: configure/build/test presets и поле `toolchainFile`.
+  Минимально необходимое сочетание — **CMake 3.21** (version 2 presets с
+  build/test появились в 3.20, а `toolchainFile` — в 3.21). В audited
+  окружении используется и фиксируется **CMake 4.2.3**; более новые
+  возможности (workflow/package presets v6, `$schema` v8, `include`) не
+  используются и минимум не повышают. В Windows toolchain/preset добавляется
+  проверка `CMAKE_VERSION VERSION_LESS 3.21` → `FATAL_ERROR`. Таким образом,
+  3.16 — минимум только для native, а Windows workflow требует ≥3.21.
 - Windows target: `-O2 -DNDEBUG` (Release); Debug — `-O0 -g` локально, не
   упаковывается.
 - Host Core/tests собираются отдельно нативным GCC/Clang без toolchain-файла.
@@ -224,7 +227,7 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 ### 4.5 Reproducibility
 
 - Pinned dependency SHAs, фиксированные MinGW-w64, CMake 4.2.3 (Windows
-  workflow, minimum 3.28.6) и Ninja, Release preset.
+  workflow, minimum 3.21) и Ninja, Release preset.
 - `FETCHCONTENT_UPDATES_DISCONNECTED`/`FETCHCONTENT_SOURCE_DIR_*` для offline
   воспроизводимости.
 - Bit-for-bit PE и содержимого каталога пакета не заявляется; проверяется
@@ -391,15 +394,18 @@ Linux и поиск MinGW/SDL3 DLL не проверены; поэтому не 
   сборка), `dist/.windows-x64-backup-<id>` (предыдущий рабочий пакет).
   Исходники, конфигурации проекта, кэш сборки и пользовательские данные вне
   `dist/` не затрагиваются.
+- Каждый staging и backup содержит manifest сгенерированного пакета; его
+  отсутствие или несовпадение делает состояние неоднозначным (5.5.1).
 - Перед операциями проверить канонические пути (realpath) и запретить
   symlink/junction для published/staging/backup. Если путь физически выходит
   за `dist/` или является ссылкой — packaging завершается ошибкой, ничего не
   удаляя.
-- Запуски packaging сериализуются lock-файлом внутри `dist/`; при занятом
-  lock новый запуск завершается ошибкой, не трогая staging/published.
-- При старте выполняется recovery: stale staging удаляется только после
-  проверки, что он не является published/backup; незавершённая публикация
-  восстанавливается по правилам ниже до создания нового staging.
+- Запуски packaging сериализуются lock-файлом внутри `dist/`; lock берётся
+  **до** recovery и любых изменений, при занятом lock новый запуск
+  завершается ошибкой, не трогая staging/published/backup. Детали — 5.5.1.
+- Recovery выполняется только владельцем lock и только по однозначным
+  состояниям; при неоднозначности — ошибка без удаления потенциально чужих
+  данных (5.5.1).
 - **Staging:** Windows Release собирается и копируется в новый staging;
   существующий `dist/windows-x64` не изменяется и не удаляется на этом этапе.
 - **Проверка:** staging проходит полный validator из 5.3. При ошибке staging
@@ -439,6 +445,55 @@ Linux и поиск MinGW/SDL3 DLL не проверены; поэтому не 
 - ZIP/архив не формируется: результат packaging — проверенный каталог
   `dist/windows-x64`, готовый к непосредственному запуску.
 - Debug не упаковывается; при необходимости отдельный `dist/windows-x64-debug`.
+
+#### 5.5.1 Lock-файл и recovery после аварийного завершения
+
+- Lock — обычный файл `dist/.package-windows.lock`; открывается с
+  `O_CREAT|O_RDWR|O_NOFOLLOW`, права `0600`, затем берётся
+  `flock(fd, LOCK_EX|LOCK_NB)`. Если lock уже удерживается активным
+  процессом (`EWOULDBLOCK`), packaging завершается ошибкой с диагностикой
+  владельца и **не изменяет/не удаляет** staging, published или backup.
+- Lock-файл **никогда не удаляется** packaging-ом. Активное удержание
+  определяется ядром через `flock`, а не PID/временем; освобождение —
+  `flock(LOCK_UN)` + `close`. При аварийном завершении процесса/reboot ядро
+  снимает блокировку автоматически, поэтому оставшийся файл не считается
+  stale-lock и не требует удаления.
+- Перед взятием lock проверяются canonical path внутри `dist/`, отсутствие
+  symlink и обычный тип файла. Если ФС не поддерживает надёжный advisory
+  lock (например, сетевой mount), packaging завершается ошибкой; fallback на
+  удаление lock по PID/возрасту запрещён. `dist/` предполагается локальным.
+- После успешного `flock` в файл пишутся диагностические поля (PID, время
+  старта процесса, boot id, hostname, token). Они нужны только для
+  сообщения об ошибке и никогда не используются для принудительного
+  снятия чужого lock.
+- Только владелец lock выполняет recovery и любые изменения в `dist/`.
+  Recovery не удаляет и не переименовывает данные, если состояние
+  неоднозначно. Допустимые однозначные состояния:
+  - только published — нормальное состояние, ничего не делать;
+  - только staging (published/backup отсутствуют) — прерывание до
+    резервирования; удалить staging и продолжить;
+  - published + staging, backup отсутствует — прерывание до резервирования;
+    удалить staging, published сохранить;
+  - только backup (published/staging отсутствуют) — восстановить backup в
+    published;
+  - backup + staging, published отсутствует — прерывание между backup и
+    публикацией; восстановить backup в published; staging не публиковать и
+    удалить только после успешного восстановления;
+  - published + backup, staging отсутствует — прерывание после публикации до
+    очистки backup; прогнать validator по published; если published валиден —
+    удалить backup, иначе ошибка без удаления;
+  - published + backup + staging, несколько staging/backup, неизвестные
+    элементы с зарезервированными именами, symlink/junction или отсутствие
+    ожидаемого manifest в staging/backup — **неоднозначность**: ошибка,
+    ничего не удалять и не переименовывать.
+- Удаление staging/backup разрешено только при наличии ожидаемого manifest;
+  иначе state неоднозначен и ничего не удаляется.
+- Восстановление выполняется только `rename` внутри `dist/`. Если целевой
+  published уже существует или `rename` не удался, возвращается ошибка;
+  backup и staging сохраняются.
+- Ошибка recovery не должна маскироваться продолжением сборки: target
+  завершается ненулевым кодом, а отчёт содержит состояние путей и путь к
+  lock-файлу.
 
 ### 5.6 Проверка на чистой Windows x64
 
@@ -595,6 +650,26 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 - Packaging recovery: имитация сбоя после backup-переименования и после
   публикации; проверка восстановления предыдущего пакета и удаления backup
   только после успешной публикации.
+- `test_pe_delay_parser` (host, Python 3 stdlib, без Windows/MinGW): CTest
+  прогоняет PE delay-load parser по checked-in fixtures
+  `tests/fixtures/pe_delay/` и сверяет результат с ожидаемым JSON. Fixtures:
+  - entry 13 равен нулю — delay-load импортов нет;
+  - корректный RVA-based descriptor с одним DLL;
+  - корректный VA-based descriptor (проверка преобразования VA/RVA);
+  - несколько descriptors, включая повторяющиеся DLL и циклы;
+  - descriptor/name RVA на границе секции и переход RVA→file offset между
+    секциями;
+  - повреждённые PE: усечённые DOS/PE/optional headers, неверный data
+    directory, RVA descriptor вне файла, name RVA вне файла, незавершённая
+    строка имени, отсутствие нулевого terminator у таблицы descriptors,
+    неверные attributes, 32-bit overflow/усечение VA, entry 13 ненулевой при
+    усечённой таблице.
+  Валидные fixtures должны давать точный список DLL; повреждённые — fail
+  closed с диагностикой и без падения/зависания. Fixtures генерируются
+  воспроизводимо, без сети и без Windows toolchain.
+- Package validator fixtures: delay-only зависимость, отсутствующая в
+  staging → fail; та же зависимость с совпадающим x86-64 DLL → pass;
+  повреждённая delay-load таблица → fail.
 
 ### Визуально/вручную
 
@@ -623,6 +698,8 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 - Start/Pause/Reset и speed работают.
 - Speed/FPS не меняют state после одинакового total ticks.
 - Host/Windows Core tests проходят; GUI OFF build проходит без SDL/ImGui.
+- `test_pe_delay_parser` проходит на всех валидных и повреждённых fixtures;
+  package validator корректно отклоняет неразрешённую delay-load зависимость.
 - Core не содержит Desktop-зависимостей; Stage 03/10/11 не изменены.
 - Визуальные пункты подтверждены вручную/скриншотом.
 
@@ -645,8 +722,9 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 7. **Presentation constants** base ticks/sec, max ticks/frame, clamps, speed
    presets — выбрать после UX/измерений; не биологические.
 8. **CMake minimum/presets — решено:** native сохраняет 3.16 без presets;
-   Windows Stage 02.7 использует presets и требует 3.28.6+ (pinned 4.2.3).
-   Проверка версии выполняется в Windows toolchain/preset.
+   Windows Stage 02.7 использует presets schema v3 (`toolchainFile`,
+   configure/build/test) и требует 3.21+ (pinned 4.2.3). Проверка версии
+   выполняется в Windows toolchain/preset.
 9. **Config missing/corrupt:** предложен явный fail; подтвердить UX.
 10. **Clean Windows verification**: нужен Windows x64 VM с сетевым/offline
     доступом; иначе Stage 02.7 Windows-критерий BLOCKED.
@@ -658,8 +736,8 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 1. **Core read-only API:** `Simulation::organism_at_slot` + tests; tick/physics
    не менять.
 2. **Cross toolchain:** `cmake/toolchains/mingw-w64.cmake`, presets, MinGW
-   packages; проверить `x86_64-w64-mingw32-g++` и PE target; CMake ≥3.28.6
-   gate; определить/проверить фактический sysroot без хардкода пути.
+   packages; проверить `x86_64-w64-mingw32-g++` и PE target; CMake ≥3.21 gate;
+   определить/проверить фактический sysroot без хардкода пути.
 3. **Dependencies:** `cmake/Dependencies.cmake`, pinned SDL3/ImGui; SDL3 shared;
    ImGui static + backends; Core/tests остаются dependency-free.
 4. **SimulationRunner + IdleController:** time model, Start/Pause/Reset/speed,
@@ -668,8 +746,8 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 6. **WorldView/UI:** texture map, organism overlay, basic panel, controls.
 7. **Packaging:** `cmake/PackageWindows.cmake`, `package-windows`,
    `cmake/WindowsSystemDlls.cmake`, рекурсивный обычный+delay-load DLL audit,
-   staging + validate + backup/restore публикация, config/assets; ZIP не
-   создаётся.
+   `test_pe_delay_parser` + fixtures, staging + validate + backup/restore
+   публикация, lock/recovery, config/assets; ZIP не создаётся.
 8. **Windows validation:** clean Windows x64 run, DLL/config checks, Core tests,
    visual checks; зафиксировать версии/ограничения.
 9. **Docs/report:** `DESKTOP.md`, `STAGE_02_7_REPORT.md`.
