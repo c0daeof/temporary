@@ -11,7 +11,8 @@ enum class ErrorCode {
     InvalidArgument,
     InvalidConfig,
     IoError,
-    CapacityExhausted
+    CapacityExhausted,
+    PlacementFailed
 };
 
 struct Status {

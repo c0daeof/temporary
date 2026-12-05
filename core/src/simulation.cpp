@@ -1,0 +1,267 @@
+#include "neuralworld/simulation.h"
+
+#include <cstdint>
+#include <limits>
+
+namespace nw {
+
+namespace {
+
+constexpr std::uint64_t kFnvOffsetBasis = 14695981039346656037ULL;
+constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
+
+void mix_byte(std::uint64_t& hash, std::uint8_t byte) {
+    hash ^= static_cast<std::uint64_t>(byte);
+    hash *= kFnvPrime;
+}
+
+void mix_u32(std::uint64_t& hash, std::uint32_t value) {
+    for (int i = 0; i < 4; ++i) {
+        mix_byte(hash, static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFU));
+    }
+}
+
+void mix_u64(std::uint64_t& hash, std::uint64_t value) {
+    for (int i = 0; i < 8; ++i) {
+        mix_byte(hash, static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFU));
+    }
+}
+
+} // namespace
+
+Status Simulation::create(const Config& config, Simulation& out) {
+    out = Simulation{};
+    return World::create(config.world_width, config.world_height, config.seed,
+                         out.world_);
+}
+
+const Simulation::OrganismSlot* Simulation::find_slot(OrganismId id) const {
+    if (id.slot >= nw::kMaxOrganisms) {
+        return nullptr;
+    }
+    const OrganismSlot& slot = organism_slots_[id.slot];
+    if (slot.state != SlotState::Active || slot.generation != id.generation) {
+        return nullptr;
+    }
+    return &slot;
+}
+
+Simulation::OrganismSlot* Simulation::find_slot(OrganismId id) {
+    if (id.slot >= nw::kMaxOrganisms) {
+        return nullptr;
+    }
+    OrganismSlot& slot = organism_slots_[id.slot];
+    if (slot.state != SlotState::Active || slot.generation != id.generation) {
+        return nullptr;
+    }
+    return &slot;
+}
+
+const Organism* Simulation::organism(OrganismId id) const {
+    const OrganismSlot* slot = find_slot(id);
+    return slot == nullptr ? nullptr : &slot->organism;
+}
+
+std::uint32_t Simulation::usable_organism_slots() const {
+    const std::uint32_t max_generation =
+        std::numeric_limits<std::uint32_t>::max();
+    std::uint32_t count = 0;
+    for (const OrganismSlot& slot : organism_slots_) {
+        if (slot.state == SlotState::Free && slot.generation != max_generation) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+bool Simulation::allocate_slot(OrganismId& out) {
+    const std::uint32_t max_generation =
+        std::numeric_limits<std::uint32_t>::max();
+    for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
+        OrganismSlot& slot = organism_slots_[i];
+        if (slot.state != SlotState::Free) {
+            continue;
+        }
+        if (slot.generation == max_generation) {
+            slot.state = SlotState::Retired;
+            slot.organism = Organism{};
+            continue;
+        }
+        slot.generation += 1;
+        slot.state = SlotState::Active;
+        slot.organism = Organism{};
+        ++active_organisms_;
+        out = OrganismId{i, slot.generation};
+        return true;
+    }
+    return false;
+}
+
+bool Simulation::rects_overlap(const Body& a, const Body& b) {
+    const std::int64_t ax0 = a.x;
+    const std::int64_t ay0 = a.y;
+    const std::int64_t ax1 = ax0 + static_cast<std::int64_t>(a.width);
+    const std::int64_t ay1 = ay0 + static_cast<std::int64_t>(a.height);
+    const std::int64_t bx0 = b.x;
+    const std::int64_t by0 = b.y;
+    const std::int64_t bx1 = bx0 + static_cast<std::int64_t>(b.width);
+    const std::int64_t by1 = by0 + static_cast<std::int64_t>(b.height);
+    return ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
+}
+
+Status Simulation::preflight(
+    const Physiology& initial, std::uint32_t count,
+    std::array<Body, nw::kMaxOrganisms>& positions) const {
+    if (!physiology_is_valid(initial) || !initial.alive) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid or dead initial physiology");
+    }
+    if (count > nw::kMaxOrganisms) {
+        return Status::error(ErrorCode::CapacityExhausted,
+                             "organism capacity exhausted");
+    }
+    if (usable_organism_slots() < count) {
+        return Status::error(ErrorCode::CapacityExhausted,
+                             "organism capacity exhausted");
+    }
+
+    // Body capacity cannot bind: kMaxOrganisms <= kMaxBodies, Simulation is the
+    // only body creator, and no mutable World access is exposed.
+
+    const World::CellRect cave = world_.start_cave();
+    if (cave.width < 3 || cave.height < 3) {
+        return Status::error(ErrorCode::PlacementFailed,
+                             "no cave space for a 3x3 organism");
+    }
+
+    const int max_x = cave.x + cave.width - 3;
+    const int max_y = cave.y + cave.height - 3;
+    std::uint32_t found = 0;
+    for (int y = cave.y; y <= max_y; ++y) {
+        for (int x = cave.x; x <= max_x; ++x) {
+            const Body candidate{x, y, 3, 3};
+            if (!world_.can_place_body(candidate)) {
+                continue;
+            }
+            bool overlaps = false;
+            for (std::uint32_t i = 0; i < found; ++i) {
+                if (rects_overlap(candidate, positions[i])) {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if (overlaps) {
+                continue;
+            }
+            positions[found] = candidate;
+            ++found;
+            if (found == count) {
+                return Status::success();
+            }
+        }
+    }
+    return Status::error(ErrorCode::PlacementFailed,
+                         "insufficient cave space for requested group");
+}
+
+Status Simulation::spawn_in_cave(const Physiology& initial, OrganismId& out) {
+    out = OrganismId{};
+    OrganismId id{};
+    const Status status = spawn_initial_group(initial, 1, &id, 1);
+    if (status.ok()) {
+        out = id;
+    }
+    return status;
+}
+
+Status Simulation::spawn_initial_group(const Physiology& initial,
+                                       std::uint32_t count,
+                                       OrganismId* out_ids,
+                                       std::size_t out_capacity) {
+    if (world_.width() == 0) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "simulation is not initialized");
+    }
+    if (count == 0) {
+        return Status::success();
+    }
+    if (out_ids == nullptr || out_capacity < count) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "output id buffer is too small");
+    }
+
+    std::array<Body, nw::kMaxOrganisms> positions{};
+    const Status preflight_status = preflight(initial, count, positions);
+    if (!preflight_status.ok()) {
+        return preflight_status;
+    }
+
+    // Preflight guarantees body placement, body capacity and organism capacity.
+    std::array<OrganismId, nw::kMaxOrganisms> created{};
+    for (std::uint32_t i = 0; i < count; ++i) {
+        BodyId body_id{};
+        const Status add_status = world_.add_body(positions[i], body_id);
+        if (!add_status.ok()) {
+            return add_status; // invariant violation; unreachable by preflight
+        }
+        OrganismId organism_id{};
+        if (!allocate_slot(organism_id)) {
+            return Status::error(ErrorCode::CapacityExhausted,
+                                 "organism capacity exhausted"); // unreachable
+        }
+        OrganismSlot& slot = organism_slots_[organism_id.slot];
+        slot.organism.id = organism_id;
+        slot.organism.body = body_id;
+        slot.organism.phys = initial;
+        slot.organism.intent = MoveDir::None;
+        created[i] = organism_id;
+    }
+
+    for (std::uint32_t i = 0; i < count; ++i) {
+        out_ids[i] = created[i];
+    }
+    return Status::success();
+}
+
+Status Simulation::remove_organism(OrganismId id) {
+    OrganismSlot* slot = find_slot(id);
+    if (slot == nullptr) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid or stale organism id");
+    }
+    const BodyId body = slot->organism.body;
+    const Status status = world_.remove_body(body);
+    if (!status.ok()) {
+        return status; // keep the organism slot if the body cannot be removed
+    }
+    slot->state = SlotState::Free;
+    slot->organism = Organism{};
+    --active_organisms_;
+    return Status::success();
+}
+
+std::uint64_t Simulation::state_hash() const {
+    std::uint64_t hash = kFnvOffsetBasis;
+    mix_u64(hash, world_.state_hash());
+    for (const OrganismSlot& slot : organism_slots_) {
+        mix_byte(hash, static_cast<std::uint8_t>(slot.state));
+        mix_u32(hash, slot.generation);
+        if (slot.state != SlotState::Active) {
+            continue;
+        }
+        mix_u32(hash, slot.organism.id.slot);
+        mix_u32(hash, slot.organism.id.generation);
+        mix_u32(hash, slot.organism.body.slot);
+        mix_u32(hash, slot.organism.body.generation);
+        mix_u32(hash, static_cast<std::uint32_t>(slot.organism.phys.energy));
+        mix_u32(hash, static_cast<std::uint32_t>(slot.organism.phys.max_energy));
+        mix_u32(hash, static_cast<std::uint32_t>(slot.organism.phys.health));
+        mix_u32(hash, static_cast<std::uint32_t>(slot.organism.phys.max_health));
+        mix_u64(hash, slot.organism.phys.age_ticks);
+        mix_byte(hash, slot.organism.phys.alive ? 1U : 0U);
+        mix_byte(hash, static_cast<std::uint8_t>(slot.organism.intent));
+    }
+    return hash;
+}
+
+} // namespace nw

@@ -10,8 +10,14 @@ namespace nw {
 // Used by both World::create validation and configuration validation.
 inline constexpr std::size_t kMaxWorldCells = 1ULL << 20; // 1,048,576
 
-// Fixed physical-body capacity. Distinct from future organism capacity.
+// Fixed physical-body capacity. Distinct from organism capacity.
 inline constexpr std::uint32_t kMaxBodies = 64;
+
+// Fixed biological-organism capacity.
+inline constexpr std::uint32_t kMaxOrganisms = 32;
+
+static_assert(kMaxOrganisms <= kMaxBodies,
+              "organism capacity must not exceed body capacity");
 
 } // namespace nw
 

@@ -172,9 +172,9 @@ ESP-проверка является **compile-only**: полная линко�
   выступающий грунт падает вниз). Полное описание правила, порядка обхода и
   ограничений — в [`WORLD_PHYSICS.md`](WORLD_PHYSICS.md).
 - `state_hash()` (настоящий побайтовый FNV-1a 64, фиксированный little-endian
-  порядок) даёт детерминированный снимок для тестов и включает полный реестр
-  тел (состояние слота, generation, активный `Body`) в порядке `slot`; хэши
-  совпадают между GCC и Clang. Это диагностический инструмент, не формат
+  порядок) даёт детерминированный снимок для тестов и включает размеры,
+  `start_cave()` и полный реестр тел (состояние слота, generation, активный
+  `Body`) в порядке `slot`; хэши совпадают между GCC и Clang. Это диагностический инструмент, не формат
   сохранения.
 - `World` не зависит от UI, ОС, ФС, времени и ESP-IDF; используется только
   стандартная библиотека C++17.
@@ -196,6 +196,26 @@ ESP-проверка является **compile-only**: полная линко�
   [`ORGANISM_PHYSIOLOGY.md`](ORGANISM_PHYSIOLOGY.md).
 - Нет RNG, среды, сенсоров, движения, реестра, Simulation; физическое удаление
   тела — будущий этап.
+
+## 9.3. Simulation, реестр организмов и спавн (Stage 02.3)
+
+- `nw::Simulation` владеет `World` по значению и fixed-capacity реестром
+  организмов (`kMaxOrganisms = 32`, `kMaxBodies = 64`,
+  `static_assert(kMaxOrganisms <= kMaxBodies)`); mutable World наружу не
+  отдаётся.
+- Реестр организмов: `Free/Active/Retired`, first-fit, generation, retirement
+  при wrap, stale-ID rejection, без аллокаций.
+- Cave-first спавн использует `World::CellRect`/`start_cave()`, полный
+  footprint 3×3, row-major, `can_place_body`, без рандома и fallback вне пещеры.
+- Групповой спавн атомарен: preflight проверяет Physiology, organism capacity и
+  позиции; при ошибке нет изменений World/реестра/generation и нет частичных
+  ID. `count == 0` — no-op. Буфер ID — вызывающего, без динамической памяти.
+- `remove_organism` удаляет тело, затем освобождает слот; при ошибке World слот
+  сохраняется.
+- `Simulation::state_hash()` явно хэширует World-хэш и все слоты (state,
+  generation, active identity/BodyId/Physiology/intent) в порядке `slot`.
+- Нет tick, контроллеров, сенсоров, движения и физиология-апдейтов.
+  Подробности — [`SIMULATION.md`](SIMULATION.md).
 
 ## 10. Открытые риски и технический долг
 

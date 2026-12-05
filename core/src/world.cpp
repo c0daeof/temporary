@@ -386,6 +386,10 @@ std::uint64_t World::state_hash() const {
     };
     mix_u32(width_);
     mix_u32(height_);
+    mix_u32(static_cast<std::uint32_t>(start_cave_.x));
+    mix_u32(static_cast<std::uint32_t>(start_cave_.y));
+    mix_u32(static_cast<std::uint32_t>(start_cave_.width));
+    mix_u32(static_cast<std::uint32_t>(start_cave_.height));
     for (CellType c : cells_) {
         mix_byte(static_cast<std::uint8_t>(c));
     }
@@ -418,6 +422,16 @@ void World::generate(World& world, Rng& rng) {
     if (cave_y < 1) {
         cave_y = 1;
     }
+    const int cave_x0 = std::min(cave_x, static_cast<int>(world.width_));
+    const int cave_y0 = std::min(cave_y, static_cast<int>(world.height_));
+    const int cave_x1 =
+        std::min(cave_x + cave_w, static_cast<int>(world.width_));
+    const int cave_y1 =
+        std::min(cave_y + cave_h, static_cast<int>(world.height_));
+    world.start_cave_ = World::CellRect{
+        cave_x0, cave_y0,
+        cave_x1 > cave_x0 ? cave_x1 - cave_x0 : 0,
+        cave_y1 > cave_y0 ? cave_y1 - cave_y0 : 0};
     for (int y = cave_y; y < cave_y + cave_h && y < static_cast<int>(world.height_); ++y) {
         for (int x = cave_x; x < cave_x + cave_w && x < static_cast<int>(world.width_); ++x) {
             world.cells_[world.index_of(x, y)] = CellType::Empty;

@@ -1,10 +1,12 @@
 # Stage 02 — First Living Organism — Design and Implementation Plan
 
 Версия: 3.0 (approved architecture, final specification).
-Статус: **архитектура утверждена**. Stage 02.1 (stable `BodyId` migration) и
-Stage 02.2 (organism + fixed-point physiology) реализованы и описаны в
-[`../reports/STAGE_02_1_REPORT.md`](../reports/STAGE_02_1_REPORT.md) и
-[`../reports/STAGE_02_2_REPORT.md`](../reports/STAGE_02_2_REPORT.md); остальные
+Статус: **архитектура утверждена**. Stage 02.1 (stable `BodyId`), Stage 02.2
+(organism + fixed-point physiology) и Stage 02.3 (Simulation/registry/spawning)
+реализованы и описаны в
+[`../reports/STAGE_02_1_REPORT.md`](../reports/STAGE_02_1_REPORT.md),
+[`../reports/STAGE_02_2_REPORT.md`](../reports/STAGE_02_2_REPORT.md) и
+[`../reports/STAGE_02_3_REPORT.md`](../reports/STAGE_02_3_REPORT.md); остальные
 фазы Stage 02 не начаты.
 Документ фиксирует утверждённые решения по миграции `BodyId`, ёмкостям,
 детерминированному размещению, инъекции контроллера, provisional-константам и
@@ -259,25 +261,31 @@ inline constexpr Milli kMaxPhysiologyMilli = 1000000; // provisional safe cap
   `ErrorCode::PlacementFailed` с явным сообщением.
 - **Fallback отсутствует:** поиск вне пещеры не выполняется, случайное или
   «первое любое» размещение запрещено. Ошибка возвращается вызывающему.
-- Начальная группа (8–12 основателей) создаётся последовательными вызовами
-  cave-first spawn; каждый следующий видит уже занятые тела. Первый неудачный
-  spawn возвращает ошибку; уже созданные организмы не откатываются
-  (per-spawn атомарность). Это детерминированно.
+- Начальная группа создаётся **атомарно** (`spawn_initial_group`): preflight
+  проверяет Physiology, organism capacity и набор cave-позиций до любых
+  мутаций. При ошибке World/реестр/generation не меняются, частичные ID не
+  выдаются. Snapshot/rollback не используется. Body capacity структурно
+  достаточна (`kMaxOrganisms <= kMaxBodies`, Simulation — единственный создатель
+  тел); отдельная проверка body capacity не вводится. Размер группы задаёт
+  вызывающий код.
 - При стабилизации после `create()` содержимое пещеры могло измениться; поиск
   идёт по фактическим клеткам в границах `C`, а не по предположению о полости.
 
 Интерфейс:
 
 ```cpp
+// Stage 02.3 implemented subset
 class Simulation {
 public:
     Status spawn_in_cave(const Physiology& initial, OrganismId& out);
-    Status spawn_at(int x, int y, const Physiology& initial, OrganismId& out);
+    Status spawn_initial_group(const Physiology& initial, std::uint32_t count,
+                               OrganismId* out_ids, std::size_t out_capacity);
+    Status remove_organism(OrganismId id);
 };
 ```
 
-`spawn_at` — для тестов/явного размещения; `spawn_in_cave` — утверждённый
-детерминированный путь. Оба используют `World::add_body` (атомарно).
+`spawn_in_cave` — одиночный cave-first путь; `spawn_initial_group` — атомарная
+группа с preflight и caller-owned буфером ID. Оба используют `World::add_body`.
 
 ## 8. Инъекция контроллера (утверждено)
 
@@ -462,18 +470,21 @@ struct Organism {
 class Simulation {
 public:
     static Status create(const Config&, Simulation& out);
-    Status spawn_in_cave(const Physiology& initial, OrganismId& out);
-    Status spawn_at(int x, int y, const Physiology& initial, OrganismId& out);
-    Status tick(Controller& controller);
     const World& world() const;
     std::size_t organism_count() const;
     const Organism* organism(OrganismId) const;
+    Status spawn_in_cave(const Physiology& initial, OrganismId& out);
+    Status spawn_initial_group(const Physiology& initial, std::uint32_t count,
+                               OrganismId* out_ids, std::size_t out_capacity);
+    Status remove_organism(OrganismId id);
     std::uint64_t state_hash() const;
+    // tick(Controller&) добавляется на последующем этапе.
 };
 ```
 
 - `organism(id)` валидирует slot+generation; stale → `nullptr`.
-- `spawn_at`/`spawn_in_cave` атомарны: при отказе World/Simulation не меняются.
+- `spawn_in_cave`/`spawn_initial_group` атомарны: при отказе World/реестр/
+  generation не меняются.
 - Simulation не хранит `Controller`.
 
 ## 14. План реализации (обновлён)
@@ -485,8 +496,9 @@ public:
 2. **Fixed-point + Physiology.** `Milli`, централизованный `PhysiologyTuning`,
    клампы/формулы, тесты границ/overflow.
 3. **Controller/ActionCommand.** Интерфейс; `ScriptedController` только тесты.
-4. **Simulation + registry.** `kMaxOrganisms`, `spawn_at`/`spawn_in_cave`,
-   инварианты «тело/грунт не пересекаются».
+4. **Simulation + registry.** `kMaxOrganisms`, `spawn_in_cave`,
+   `spawn_initial_group`, `remove_organism`, инварианты «тело/грунт не
+   пересекаются».
 5. **Sensors.** Точная 8-пробная карта, `supported`, body_at; read-only,
    noise-free.
 6. **Move phase.** 8 направлений, атомарность, конфликты по slot order.

@@ -66,6 +66,17 @@ public:
     // Run a full-map stability pass to fixpoint.
     Status stabilize();
 
+    // Rectangle in cell coordinates (x, y, width, height).
+    struct CellRect {
+        int x = 0;
+        int y = 0;
+        int width = 0;
+        int height = 0;
+    };
+
+    // Bounds of the cave carved during generation, clamped to the world.
+    CellRect start_cave() const { return start_cave_; }
+
     // Fixed-capacity physical bodies addressed by stable BodyId.
     std::uint32_t body_capacity() const { return nw::kMaxBodies; }
     std::size_t body_count() const { return active_bodies_; }
@@ -79,7 +90,8 @@ public:
     bool body_at(int x, int y, BodyId* out = nullptr) const;
 
     // Deterministic 64-bit byte-wise FNV-1a hash of the whole world state
-    // (dimensions, cells, body registry) in fixed little-endian byte order.
+    // (dimensions, start cave, cells, body registry) in fixed little-endian
+    // byte order.
     // No pointers or addresses are used. Diagnostic/test aid only, not a save
     // format.
     std::uint64_t state_hash() const;
@@ -102,6 +114,7 @@ private:
     std::vector<CellType> cells_;
     std::array<BodySlot, nw::kMaxBodies> body_slots_{};
     std::uint32_t active_bodies_ = 0;
+    CellRect start_cave_{};
 
     static bool dimensions_valid(std::uint32_t width, std::uint32_t height);
     static void generate(World& world, Rng& rng);

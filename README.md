@@ -11,12 +11,12 @@ NeuralWorld — автономная эволюционирующая экоси
 План этапов — [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md).
 Правила работы агента — [`docs/AGENT_RULES.md`](docs/AGENT_RULES.md).
 
-**Текущий статус: Stage 01 завершён; Stage 02 выполняется.** Реализованы
-платформенно-независимое ядро, конфигурация, детерминированный RNG, тесты,
-клеточный мир с грунтом/генерацией/копанием/перемещением/устойчивостью и
-прямоугольными телами, stable `BodyId` (Stage 02.1), а также модель организма и
-fixed-point физиология (Stage 02.2). Реестр организмов, Simulation, движение,
-сенсоры, контроллеры, нейросети, генетика, растения и поведение пока не
+**Текущий статус: Stage 01 завершён; Stage 02 выполняется.**
+Реализованы платформенно-независимое ядро, конфигурация, детерминированный RNG,
+тесты, клеточный мир, stable `BodyId` (Stage 02.1), модель организма и
+fixed-point физиология (Stage 02.2), а также `Simulation` с реестром организмов,
+cave-first спавном и state hashing (Stage 02.3). Движение, tick, сенсоры,
+контроллеры, смерть, нейросети, генетика, растения и поведение пока не
 реализованы.
 
 ## Структура
@@ -138,10 +138,12 @@ xtensa-esp32s3-elf-g++ -std=c++17 -Os -fno-exceptions -fno-rtti -mlongcalls \
 - [`docs/architecture/WORLD_PHYSICS.md`](docs/architecture/WORLD_PHYSICS.md) — модель мира и физики Stage 01.
 - [`docs/architecture/STAGE_02_ORGANISM_DESIGN.md`](docs/architecture/STAGE_02_ORGANISM_DESIGN.md) — утверждённая архитектура Stage 02.
 - [`docs/architecture/ORGANISM_PHYSIOLOGY.md`](docs/architecture/ORGANISM_PHYSIOLOGY.md) — организм и fixed-point физиология.
+- [`docs/architecture/SIMULATION.md`](docs/architecture/SIMULATION.md) — Simulation, реестр, спавн, атомарность.
 - [`docs/reports/STAGE_00_REPORT.md`](docs/reports/STAGE_00_REPORT.md) — фактические результаты Stage 00.
 - [`docs/reports/STAGE_01_REPORT.md`](docs/reports/STAGE_01_REPORT.md) — фактические результаты Stage 01.
 - [`docs/reports/STAGE_02_1_REPORT.md`](docs/reports/STAGE_02_1_REPORT.md) — Stage 02.1 BodyId.
 - [`docs/reports/STAGE_02_2_REPORT.md`](docs/reports/STAGE_02_2_REPORT.md) — Stage 02.2 организм/физиология.
+- [`docs/reports/STAGE_02_3_REPORT.md`](docs/reports/STAGE_02_3_REPORT.md) — Stage 02.3 Simulation/спавн.
 - [`docs/PROJECT_SPECIFICATION.md`](docs/PROJECT_SPECIFICATION.md) — спецификация.
 - [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md) — дорожная карта.
 - [`docs/AGENT_RULES.md`](docs/AGENT_RULES.md) — правила работы агента.

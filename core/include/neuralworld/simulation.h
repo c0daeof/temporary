@@ -1,0 +1,82 @@
+#ifndef NEURALWORLD_SIMULATION_H
+#define NEURALWORLD_SIMULATION_H
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+#include "neuralworld/config.h"
+#include "neuralworld/limits.h"
+#include "neuralworld/organism.h"
+#include "neuralworld/world.h"
+
+namespace nw {
+
+// Owns the physical world and a fixed-capacity biological registry. Simulation
+// is the only bridge between World and organisms; it never exposes a mutable
+// World reference. Stage 02.3 has no tick/controller/sensor/movement behavior.
+class Simulation {
+public:
+    Simulation() = default;
+
+    // Creates the world from config. On failure `out` is left invalid
+    // (world width 0, no organisms).
+    static Status create(const Config& config, Simulation& out);
+
+    const World& world() const { return world_; }
+    std::size_t organism_count() const {
+        return static_cast<std::size_t>(active_organisms_);
+    }
+
+    const Organism* organism(OrganismId id) const;
+
+    // Deterministic cave-first single spawn.
+    Status spawn_in_cave(const Physiology& initial, OrganismId& out);
+
+    // Atomic cave-first group spawn. On success writes all IDs in creation
+    // order. On failure writes nothing to `out_ids`.
+    Status spawn_initial_group(const Physiology& initial, std::uint32_t count,
+                               OrganismId* out_ids, std::size_t out_capacity);
+
+    // Removes the associated physical body first, then frees the organism slot.
+    Status remove_organism(OrganismId id);
+
+    std::uint64_t state_hash() const;
+
+private:
+    enum class SlotState : std::uint8_t {
+        Free = 0,
+        Active = 1,
+        Retired = 2,
+    };
+
+    struct OrganismSlot {
+        Organism organism{};
+        std::uint32_t generation = 0;
+        SlotState state = SlotState::Free;
+    };
+
+    World world_{};
+    std::array<OrganismSlot, nw::kMaxOrganisms> organism_slots_{};
+    std::uint32_t active_organisms_ = 0;
+
+    const OrganismSlot* find_slot(OrganismId id) const;
+    OrganismSlot* find_slot(OrganismId id);
+
+    std::uint32_t usable_organism_slots() const;
+    bool allocate_slot(OrganismId& out);
+
+    static bool rects_overlap(const Body& a, const Body& b);
+
+    // Preflight only: validates physiology/capacity and fills `positions`
+    // without changing World or the registry.
+    Status preflight(const Physiology& initial, std::uint32_t count,
+                     std::array<Body, nw::kMaxOrganisms>& positions) const;
+
+    // Test-only access seam for generation-wrap retirement. Not public API.
+    friend struct SimulationTestAccess;
+};
+
+} // namespace nw
+
+#endif // NEURALWORLD_SIMULATION_H

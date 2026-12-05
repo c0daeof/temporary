@@ -1,0 +1,516 @@
+#include "test_framework.h"
+
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <utility>
+#include <vector>
+
+#include "neuralworld/config.h"
+#include "neuralworld/physiology_tuning.h"
+#include "neuralworld/simulation.h"
+#include "neuralworld/world.h"
+
+namespace nw {
+// Test-only access seam declared as a friend in Simulation.
+struct SimulationTestAccess {
+    static void set_generation(Simulation& sim, std::uint32_t slot,
+                               std::uint32_t generation) {
+        sim.organism_slots_[slot].generation = generation;
+    }
+};
+} // namespace nw
+
+namespace {
+
+using nw::Simulation;
+
+nw::Config make_config(std::uint32_t width, std::uint32_t height,
+                       std::uint64_t seed) {
+    nw::Config c;
+    c.world_width = width;
+    c.world_height = height;
+    c.seed = seed;
+    return c;
+}
+
+nw::Physiology make_physiology(nw::Milli energy, nw::Milli health) {
+    nw::Physiology p;
+    p.max_energy = nw::kDefaultPhysiologyTuning.default_max_energy;
+    p.max_health = nw::kDefaultPhysiologyTuning.default_max_health;
+    p.energy = energy;
+    p.health = health;
+    p.age_ticks = 0;
+    p.alive = true;
+    return p;
+}
+
+bool rects_overlap(const nw::Body& a, const nw::Body& b) {
+    const std::int64_t ax0 = a.x;
+    const std::int64_t ay0 = a.y;
+    const std::int64_t ax1 = ax0 + a.width;
+    const std::int64_t ay1 = ay0 + a.height;
+    const std::int64_t bx0 = b.x;
+    const std::int64_t by0 = b.y;
+    const std::int64_t bx1 = bx0 + b.width;
+    const std::int64_t by1 = by0 + b.height;
+    return ax0 < bx1 && bx0 < ax1 && ay0 < by1 && by0 < ay1;
+}
+
+// Independent cave-first expected sequence for the current world state.
+std::vector<nw::Body> expected_cave_positions(const nw::World& world,
+                                              std::uint32_t limit) {
+    std::vector<nw::Body> out;
+    const nw::World::CellRect cave = world.start_cave();
+    if (cave.width < 3 || cave.height < 3) {
+        return out;
+    }
+    const int max_x = cave.x + cave.width - 3;
+    const int max_y = cave.y + cave.height - 3;
+    for (int y = cave.y; y <= max_y; ++y) {
+        for (int x = cave.x; x <= max_x; ++x) {
+            const nw::Body candidate{x, y, 3, 3};
+            if (!world.can_place_body(candidate)) {
+                continue;
+            }
+            bool overlaps = false;
+            for (const nw::Body& accepted : out) {
+                if (rects_overlap(candidate, accepted)) {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if (overlaps) {
+                continue;
+            }
+            out.push_back(candidate);
+            if (out.size() >= limit) {
+                return out;
+            }
+        }
+    }
+    return out;
+}
+
+std::uint32_t cave_capacity(const nw::World& world) {
+    return static_cast<std::uint32_t>(
+        expected_cave_positions(world, nw::kMaxOrganisms).size());
+}
+
+bool find_outside_cave_position(const nw::World& world, nw::Body& out) {
+    const nw::World::CellRect cave = world.start_cave();
+    const nw::Body cave_rect{cave.x, cave.y, cave.width, cave.height};
+    for (int y = 0; y + 3 <= static_cast<int>(world.height()); ++y) {
+        for (int x = 0; x + 3 <= static_cast<int>(world.width()); ++x) {
+            const nw::Body candidate{x, y, 3, 3};
+            if (rects_overlap(candidate, cave_rect)) {
+                continue;
+            }
+            if (world.can_place_body(candidate)) {
+                out = candidate;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST(simulation_create_and_invalid_config) {
+    Simulation a, b;
+    const nw::Config cfg = make_config(64, 32, 7);
+    CHECK(Simulation::create(cfg, a).ok());
+    CHECK(Simulation::create(cfg, b).ok());
+    CHECK_EQ(a.world().width(), 64u);
+    CHECK_EQ(a.world().height(), 32u);
+    CHECK_EQ(a.organism_count(), std::size_t{0});
+    CHECK_EQ(a.state_hash(), b.state_hash());
+
+    nw::Config bad;
+    bad.world_width = 0;
+    bad.world_height = 32;
+    bad.seed = 1;
+    Simulation invalid;
+    CHECK(!Simulation::create(bad, invalid).ok());
+    CHECK_EQ(invalid.world().width(), 0u);
+    CHECK_EQ(invalid.organism_count(), std::size_t{0});
+    nw::OrganismId id{};
+    CHECK(!invalid.spawn_in_cave(make_physiology(1000, 1000), id).ok());
+}
+
+TEST(simulation_start_cave_bounds) {
+    Simulation sim;
+    CHECK(Simulation::create(make_config(256, 128, 1), sim).ok());
+    const nw::World::CellRect cave = sim.world().start_cave();
+    CHECK_EQ(cave.x, 120);
+    CHECK_EQ(cave.y, 60);
+    CHECK_EQ(cave.width, 16);
+    CHECK_EQ(cave.height, 8);
+
+    Simulation tiny;
+    CHECK(Simulation::create(make_config(1, 1, 1), tiny).ok());
+    const nw::World::CellRect tiny_cave = tiny.world().start_cave();
+    CHECK_EQ(tiny_cave.width, 0);
+    CHECK_EQ(tiny_cave.height, 0);
+}
+
+TEST(simulation_spawn_and_body_association) {
+    Simulation sim;
+    CHECK(Simulation::create(make_config(256, 128, 1), sim).ok());
+    const nw::Physiology initial = make_physiology(80000, 100000);
+    const std::vector<nw::Body> expected =
+        expected_cave_positions(sim.world(), 1);
+    CHECK_EQ(expected.size(), std::size_t{1});
+
+    nw::OrganismId id{};
+    CHECK(sim.spawn_in_cave(initial, id).ok());
+    CHECK_EQ(id.slot, 0u);
+    CHECK_EQ(id.generation, 1u);
+    CHECK_EQ(sim.organism_count(), std::size_t{1});
+
+    const nw::Organism* org = sim.organism(id);
+    CHECK(org != nullptr);
+    if (org != nullptr) {
+        CHECK_EQ(org->id.slot, id.slot);
+        CHECK_EQ(org->id.generation, id.generation);
+        CHECK(org->body.is_valid());
+        CHECK_EQ(org->phys.energy, initial.energy);
+        CHECK_EQ(org->phys.health, initial.health);
+        CHECK_EQ(org->phys.age_ticks, initial.age_ticks);
+        CHECK(org->phys.alive);
+        CHECK(org->intent == nw::MoveDir::None);
+        const nw::Body* body = sim.world().body(org->body);
+        CHECK(body != nullptr);
+        if (body != nullptr) {
+            CHECK_EQ(body->x, expected[0].x);
+            CHECK_EQ(body->y, expected[0].y);
+            CHECK_EQ(body->width, 3);
+            CHECK_EQ(body->height, 3);
+        }
+        nw::BodyId at{};
+        CHECK(sim.world().body_at(expected[0].x, expected[0].y, &at));
+        CHECK_EQ(at.slot, org->body.slot);
+        CHECK_EQ(at.generation, org->body.generation);
+    }
+    CHECK(!sim.organism(nw::OrganismId{0, 2}));
+    CHECK(!sim.organism(nw::OrganismId{1, 1}));
+}
+
+TEST(simulation_group_row_major_and_order) {
+    Simulation sim;
+    CHECK(Simulation::create(make_config(256, 128, 1), sim).ok());
+    const nw::Physiology initial = make_physiology(80000, 100000);
+    const std::uint32_t count = 5;
+    const std::vector<nw::Body> expected =
+        expected_cave_positions(sim.world(), count);
+    CHECK_EQ(expected.size(), static_cast<std::size_t>(count));
+
+    std::array<nw::OrganismId, count> ids{};
+    CHECK(sim.spawn_initial_group(initial, count, ids.data(), ids.size()).ok());
+    CHECK_EQ(sim.organism_count(), static_cast<std::size_t>(count));
+
+    for (std::uint32_t i = 0; i < count; ++i) {
+        CHECK_EQ(ids[i].slot, i);
+        CHECK_EQ(ids[i].generation, 1u);
+        const nw::Organism* org = sim.organism(ids[i]);
+        CHECK(org != nullptr);
+        if (org != nullptr) {
+            const nw::Body* body = sim.world().body(org->body);
+            CHECK(body != nullptr);
+            if (body != nullptr) {
+                CHECK_EQ(body->x, expected[i].x);
+                CHECK_EQ(body->y, expected[i].y);
+            }
+        }
+    }
+    // Row-major: y is non-decreasing; within a row x increases.
+    for (std::size_t i = 1; i < expected.size(); ++i) {
+        if (expected[i].y == expected[i - 1].y) {
+            CHECK(expected[i].x > expected[i - 1].x);
+        } else {
+            CHECK(expected[i].y > expected[i - 1].y);
+        }
+    }
+}
+
+TEST(simulation_sequential_spawn_skips_occupied) {
+    Simulation sim;
+    CHECK(Simulation::create(make_config(256, 128, 1), sim).ok());
+    const nw::Physiology initial = make_physiology(80000, 100000);
+
+    const std::vector<nw::Body> first = expected_cave_positions(sim.world(), 1);
+    CHECK_EQ(first.size(), std::size_t{1});
+    nw::OrganismId a{};
+    CHECK(sim.spawn_in_cave(initial, a).ok());
+    const nw::Organism* oa = sim.organism(a);
+    CHECK(oa != nullptr);
+    if (oa != nullptr) {
+        const nw::Body* ba = sim.world().body(oa->body);
+        CHECK(ba != nullptr);
+        if (ba != nullptr) {
+            CHECK_EQ(ba->x, first[0].x);
+            CHECK_EQ(ba->y, first[0].y);
+        }
+    }
+
+    const std::vector<nw::Body> second = expected_cave_positions(sim.world(), 1);
+    CHECK_EQ(second.size(), std::size_t{1});
+    nw::OrganismId b{};
+    CHECK(sim.spawn_in_cave(initial, b).ok());
+    const nw::Organism* ob = sim.organism(b);
+    CHECK(ob != nullptr);
+    if (ob != nullptr) {
+        const nw::Body* bb = sim.world().body(ob->body);
+        CHECK(bb != nullptr);
+        if (bb != nullptr) {
+            CHECK_EQ(bb->x, second[0].x);
+            CHECK_EQ(bb->y, second[0].y);
+        }
+    }
+}
+
+TEST(simulation_insufficient_cave_is_atomic) {
+    Simulation sim;
+    CHECK(Simulation::create(make_config(8, 8, 1), sim).ok());
+    const nw::Physiology initial = make_physiology(80000, 100000);
+    const std::uint32_t capacity = cave_capacity(sim.world());
+    CHECK(capacity >= 1);
+    const std::uint32_t request = capacity + 1;
+
+    std::array<nw::OrganismId, nw::kMaxOrganisms> ids{};
+    for (nw::OrganismId& id : ids) {
+        id = nw::OrganismId{123, 456};
+    }
+    const std::uint64_t before = sim.state_hash();
+    const std::uint64_t world_before = sim.world().state_hash();
+    const nw::Status status =
+        sim.spawn_initial_group(initial, request, ids.data(), request);
+    CHECK(!status.ok());
+    CHECK(status.code == nw::ErrorCode::PlacementFailed);
+    CHECK_EQ(sim.state_hash(), before);
+    CHECK_EQ(sim.world().state_hash(), world_before);
+    CHECK_EQ(sim.organism_count(), std::size_t{0});
+    for (std::uint32_t i = 0; i < request; ++i) {
+        CHECK_EQ(ids[i].slot, 123u);
+        CHECK_EQ(ids[i].generation, 456u);
+    }
+
+    // The untouched initial state must yield slot 0 / generation 1 and the
+    // expected first placement.
+    const std::vector<nw::Body> expected = expected_cave_positions(sim.world(), 1);
+    CHECK_EQ(expected.size(), std::size_t{1});
+    nw::OrganismId id{};
+    CHECK(sim.spawn_in_cave(initial, id).ok());
+    CHECK_EQ(id.slot, 0u);
+    CHECK_EQ(id.generation, 1u);
+    const nw::Organism* org = sim.organism(id);
+    CHECK(org != nullptr);
+    if (org != nullptr) {
+        const nw::Body* body = sim.world().body(org->body);
+        CHECK(body != nullptr);
+        if (body != nullptr) {
+            CHECK_EQ(body->x, expected[0].x);
+            CHECK_EQ(body->y, expected[0].y);
+        }
+    }
+}
+
+TEST(simulation_capacity_exhaustion) {
+    Simulation sim;
+    CHECK(Simulation::create(make_config(512, 256, 1), sim).ok());
+    const nw::Physiology initial = make_physiology(80000, 100000);
+    const std::vector<nw::Body> expected =
+        expected_cave_positions(sim.world(), nw::kMaxOrganisms);
+    CHECK(expected.size() >= static_cast<std::size_t>(nw::kMaxOrganisms));
+
+    std::array<nw::OrganismId, nw::kMaxOrganisms> ids{};
+    CHECK(sim.spawn_initial_group(initial, nw::kMaxOrganisms, ids.data(),
+                                  ids.size()).ok());
+    CHECK_EQ(sim.organism_count(),
+             static_cast<std::size_t>(nw::kMaxOrganisms));
+    const std::uint64_t before = sim.state_hash();
+
+    nw::OrganismId extra{};
+    const nw::Status status = sim.spawn_in_cave(initial, extra);
+    CHECK(!status.ok());
+    CHECK(status.code == nw::ErrorCode::CapacityExhausted);
+    CHECK_EQ(extra.slot, 0u);
+    CHECK_EQ(extra.generation, 0u);
+    CHECK_EQ(sim.state_hash(), before);
+    CHECK_EQ(sim.organism_count(),
+             static_cast<std::size_t>(nw::kMaxOrganisms));
+}
+
+TEST(simulation_output_buffer_and_invalid_physiology) {
+    Simulation sim;
+    CHECK(Simulation::create(make_config(256, 128, 1), sim).ok());
+    const nw::Physiology valid = make_physiology(80000, 100000);
+    const std::uint64_t before = sim.state_hash();
+
+    nw::OrganismId id{};
+    CHECK(!sim.spawn_initial_group(valid, 1, &id, 0).ok());
+    CHECK(!sim.spawn_initial_group(valid, 1, nullptr, 1).ok());
+    CHECK_EQ(sim.state_hash(), before);
+
+    nw::Physiology invalid = valid;
+    invalid.health = invalid.max_health + 1;
+    CHECK(!sim.spawn_in_cave(invalid, id).ok());
+    CHECK_EQ(sim.state_hash(), before);
+
+    nw::Physiology dead = valid;
+    dead.health = 0;
+    dead.alive = false;
+    CHECK(!sim.spawn_in_cave(dead, id).ok());
+    CHECK_EQ(sim.state_hash(), before);
+
+    std::array<nw::OrganismId, nw::kMaxOrganisms + 1> many{};
+    const nw::Status over = sim.spawn_initial_group(
+        valid, nw::kMaxOrganisms + 1, many.data(), many.size());
+    CHECK(!over.ok());
+    CHECK(over.code == nw::ErrorCode::CapacityExhausted);
+    CHECK_EQ(sim.state_hash(), before);
+
+    CHECK(sim.spawn_initial_group(valid, 0, nullptr, 0).ok());
+    CHECK_EQ(sim.state_hash(), before);
+}
+
+TEST(simulation_removal_reuse_and_stale_ids) {
+    Simulation sim;
+    CHECK(Simulation::create(make_config(256, 128, 1), sim).ok());
+    const nw::Physiology initial = make_physiology(80000, 100000);
+
+    nw::OrganismId first{};
+    CHECK(sim.spawn_in_cave(initial, first).ok());
+    const nw::Organism* org = sim.organism(first);
+    CHECK(org != nullptr);
+    CHECK(org != nullptr ? org->body.is_valid() : false);
+    const nw::BodyId body = org != nullptr ? org->body : nw::BodyId{};
+    CHECK(sim.world().body(body) != nullptr);
+
+    CHECK(sim.remove_organism(first).ok());
+    CHECK_EQ(sim.organism_count(), std::size_t{0});
+    CHECK(sim.organism(first) == nullptr);
+    CHECK(sim.world().body(body) == nullptr);
+    const std::uint64_t after_remove = sim.state_hash();
+    CHECK(!sim.remove_organism(first).ok());
+    CHECK_EQ(sim.state_hash(), after_remove);
+
+    nw::OrganismId second{};
+    CHECK(sim.spawn_in_cave(initial, second).ok());
+    CHECK_EQ(second.slot, 0u);
+    CHECK_EQ(second.generation, 2u);
+    CHECK(sim.organism(first) == nullptr);
+    CHECK(sim.world().body(body) == nullptr);
+    CHECK(sim.organism(second) != nullptr);
+    CHECK(sim.organism(nw::OrganismId{999, 1}) == nullptr);
+    CHECK(!sim.remove_organism(nw::OrganismId{999, 1}).ok());
+}
+
+TEST(simulation_generation_wrap_retires_slot) {
+    Simulation sim;
+    CHECK(Simulation::create(make_config(256, 128, 1), sim).ok());
+    const nw::Physiology initial = make_physiology(80000, 100000);
+
+    nw::OrganismId first{};
+    CHECK(sim.spawn_in_cave(initial, first).ok());
+    CHECK_EQ(first.slot, 0u);
+    CHECK(sim.remove_organism(first).ok());
+    nw::SimulationTestAccess::set_generation(
+        sim, 0, std::numeric_limits<std::uint32_t>::max());
+
+    nw::OrganismId second{};
+    CHECK(sim.spawn_in_cave(initial, second).ok());
+    CHECK_EQ(second.slot, 1u); // slot 0 retired on wrap
+    CHECK_EQ(second.generation, 1u);
+    CHECK(sim.remove_organism(second).ok());
+
+    nw::OrganismId third{};
+    CHECK(sim.spawn_in_cave(initial, third).ok());
+    CHECK_EQ(third.slot, 1u);
+    CHECK_EQ(third.generation, 2u); // retired slot 0 never reused
+
+    const nw::OrganismId retired{0,
+                                 std::numeric_limits<std::uint32_t>::max()};
+    CHECK(sim.organism(retired) == nullptr);
+    CHECK(!sim.remove_organism(retired).ok());
+}
+
+TEST(simulation_no_outside_cave_fallback) {
+    std::uint64_t seed = 0;
+    bool found = false;
+    nw::Body outside{};
+    for (std::uint64_t candidate_seed = 0; candidate_seed < 200 && !found;
+         ++candidate_seed) {
+        nw::World world;
+        if (!nw::World::create(256, 128, candidate_seed, world).ok()) {
+            continue;
+        }
+        if (find_outside_cave_position(world, outside)) {
+            seed = candidate_seed;
+            found = true;
+        }
+    }
+    CHECK(found);
+    if (found) {
+        Simulation sim;
+        CHECK(Simulation::create(make_config(256, 128, seed), sim).ok());
+        const nw::Physiology initial = make_physiology(80000, 100000);
+        const std::uint32_t capacity = cave_capacity(sim.world());
+        CHECK(capacity >= 1);
+        CHECK(capacity <= nw::kMaxOrganisms);
+        CHECK(sim.world().can_place_body(outside));
+
+        std::array<nw::OrganismId, nw::kMaxOrganisms> ids{};
+        CHECK(sim.spawn_initial_group(initial, capacity, ids.data(),
+                                      ids.size()).ok());
+        CHECK_EQ(sim.organism_count(), static_cast<std::size_t>(capacity));
+        CHECK(sim.world().can_place_body(outside)); // outside remains free
+
+        const std::uint64_t before = sim.state_hash();
+        nw::OrganismId extra{};
+        const nw::Status status = sim.spawn_in_cave(initial, extra);
+        CHECK(!status.ok());
+        CHECK(status.code == nw::ErrorCode::PlacementFailed);
+        CHECK_EQ(sim.state_hash(), before);
+    }
+}
+
+TEST(simulation_state_hash_deterministic_and_sensitive) {
+    const nw::Config cfg = make_config(256, 128, 1);
+    Simulation a, b;
+    CHECK(Simulation::create(cfg, a).ok());
+    CHECK(Simulation::create(cfg, b).ok());
+    const nw::Physiology initial = make_physiology(80000, 100000);
+    CHECK_EQ(a.state_hash(), b.state_hash());
+
+    std::array<nw::OrganismId, 5> ids_a{};
+    std::array<nw::OrganismId, 5> ids_b{};
+    CHECK(a.spawn_initial_group(initial, 5, ids_a.data(), ids_a.size()).ok());
+    CHECK(b.spawn_initial_group(initial, 5, ids_b.data(), ids_b.size()).ok());
+    CHECK_EQ(a.state_hash(), b.state_hash());
+    for (std::size_t i = 0; i < ids_a.size(); ++i) {
+        CHECK_EQ(ids_a[i].slot, ids_b[i].slot);
+        CHECK_EQ(ids_a[i].generation, ids_b[i].generation);
+    }
+
+    CHECK(a.remove_organism(ids_a[2]).ok());
+    CHECK(b.remove_organism(ids_b[2]).ok());
+    CHECK_EQ(a.state_hash(), b.state_hash());
+
+    nw::OrganismId ra{}, rb{};
+    CHECK(a.spawn_in_cave(initial, ra).ok());
+    CHECK(b.spawn_in_cave(initial, rb).ok());
+    CHECK_EQ(ra.slot, rb.slot);
+    CHECK_EQ(ra.generation, rb.generation);
+    CHECK_EQ(a.state_hash(), b.state_hash());
+
+    // Physiology differences must affect the hash.
+    Simulation c, d;
+    CHECK(Simulation::create(cfg, c).ok());
+    CHECK(Simulation::create(cfg, d).ok());
+    nw::OrganismId ic{}, id{};
+    CHECK(c.spawn_in_cave(make_physiology(80000, 100000), ic).ok());
+    CHECK(d.spawn_in_cave(make_physiology(70000, 100000), id).ok());
+    CHECK(c.state_hash() != d.state_hash());
+}
