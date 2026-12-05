@@ -74,6 +74,11 @@ Windows x64 host build с SDL3 и Dear ImGui. Визуализация двум�
 Не входят: инспекторы, визуализация нейросетей, графики, эксперименты и
 сохранения — это Stage 10.
 
+Подэтап 02.7.3 реализован: первый Desktop Shell с SDL3/ImGui, SimulationRunner,
+WorldView, Start/Pause/Reset и speed control. Native Linux build/run проверены;
+Windows x64 cross-build и PE imports проверены. Windows runtime execution и
+полная приёмка Stage 02.7 остаются впереди.
+
 **Выход:** воспроизводимая Windows x64 сборка; мир, грунт и организмы видны;
 Start/Pause/Reset и скорость работают; Core не зависит от SDL3/ImGui/Windows API;
 изменение скорости GUI не меняет timestep и биологические правила; Windows

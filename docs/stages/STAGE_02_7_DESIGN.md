@@ -1,16 +1,15 @@
-# NeuralWorld — Stage 02.7 Desktop Foundation — Architecture Audit, Design & Dependency Proof
+# NeuralWorld — Stage 02.7 Desktop Foundation — Architecture Audit, Design & Desktop Shell
 
-Версия: 2.2 (initial package state, parser/resolver test split, lock/recovery
-tests).
-Базовая контрольная точка: `7636eca3641e054f162147b4371b47735c92f01b`
-(Stage 02.7.1 принят). Ветка: `stage/01-world-physics`.
-Статус: **на ревью**. Архитектурный дизайн Stage 02.7 — версия 2.2.
-Stage 02.7.1 (MinGW toolchain/PE probe) и Stage 02.7.2 (opt-in SDL3 + Dear
-ImGui dependency proof) выполнены; результаты в §13 и §14. SDL3 и Dear ImGui
-подключены через opt-in integration; native Linux и Windows x64 MinGW
-compile/link проверены. GUI, SimulationRunner, WorldView, rendering loop и
-production packaging пока не реализованы. Core, публичный API, биологические
-правила и Core-тесты не изменялись.
+Версия: 2.3 (Stage 02.7.3 Desktop Shell implemented).
+Базовая контрольная точка: `55f113e9a473dfb353dd49849a3832fe0a92c748`
+(Stage 02.7.2 принят). Ветка: `stage/01-world-physics`.
+Статус: **реализовано и проверено частично**. Stage 02.7.1 (MinGW toolchain/PE
+probe), 02.7.2 (opt-in SDL3 + Dear ImGui dependency proof) и 02.7.3 (первый
+Desktop Shell) выполнены; результаты в §13–§15. Native Linux build/run
+проверены; Windows x64 MinGW cross-build и PE imports проверены, но Windows
+runtime execution не выполнялся. Полноценная Desktop Laboratory Stage 10,
+production packaging и Windows runtime acceptance остаются впереди. Core,
+публичный API, биологические правила, timestep и Core-тесты не изменялись.
 
 Обязательное уточнение Stage 02.7: основной путь — сборка Windows x64 **из
 Linux** через MinGW-w64, с получением полностью автономного каталога, из
@@ -19,20 +18,21 @@ MinGW, SDL3 или Visual C++ Redistributable.
 
 ## 1. Фактическое состояние проекта
 
-- Ветка `stage/01-world-physics`, базовая точка `7636eca` (принятый Stage
-  02.7.1). Stage 02.7.2 пока не закоммичен; commit не создавался.
-  Незакоммиченные изменения Stage 02.7.2: `CMakeLists.txt`,
-  `CMakePresets.json`, новые `cmake/Dependencies.cmake`,
-  `desktop_deps_probe/`, обновлённый этот документ. Результаты Stage 02.7.1
-  (`probe/`, `tools/`, toolchain, presets, resolver) уже входят в `7636eca`.
+- Ветка `stage/01-world-physics`, базовая точка `55f113e` (принятый Stage
+  02.7.2). Stage 02.7.3 пока не закоммичен; commit не создавался.
+  Незакоммиченные изменения Stage 02.7.3: `CMakeLists.txt`,
+  `desktop/CMakeLists.txt`, новые `desktop/src/{desktop_main,sim_runner,world_view}.cpp`,
+  `desktop/src/{idle_controller,sim_runner,world_view}.h`,
+  `desktop/tests/test_sim_runner.cpp`, обновлённый этот документ.
+  Результаты Stage 02.7.1/02.7.2 уже входят в `55f113e`.
   `dist/windows-x64/` — сгенерированный proof-пакет, в git не добавлялся.
 - Текущий CMake minimum 3.16 (сохраняется для native); C++17; цели `nw_core`,
   `neuralworld_smoke`, `nw_tests`; CTest: `unit_tests`,
   `smoke_reproducibility`. Windows cross-build требует CMake ≥3.21 (4.2.3 в
   audited окружении), см. 4.2.
-- `desktop/` содержит только smoke executable (`src/main.cpp`); реального GUI
-  нет. SDL3 и Dear ImGui подключены только в opt-in dependency integration
-  (`NEURALWORLD_BUILD_DESKTOP_DEPS`) и не входят в Core/smoke.
+- `desktop/` содержит smoke executable и реализованный
+  `neuralworld_desktop` (Stage 02.7.3). SDL3 и Dear ImGui подключаются только
+  при opt-in `NEURALWORLD_BUILD_DESKTOP_DEPS` и не входят в Core/smoke.
 - На момент первоначального аудита `CMakePresets.json`, toolchain-файлы,
   `vcpkg.json`/Conan отсутствовали. В Stage 02.7.1 добавлены
   `CMakePresets.json` и `cmake/toolchains/mingw-w64.cmake` (см. §13).
@@ -43,8 +43,9 @@ MinGW, SDL3 или Visual C++ Redistributable.
   `organism(OrganismId)`, `tick_count()`, `physiology_tuning()`, `spawn_*`,
   `remove_organism`, `tick(Controller&)`, `state_hash`; World — width/height/
   cell/is_*/body/body_at/start_cave.
-- **Нет** публичной итерации активных организмов по слотам; GUI не может
-  перечислить все организмы через существующий API.
+- **Нет** публичной итерации активных организмов по слотам. Desktop хранит
+  собственные `OrganismId`, полученные при spawn, и читает их через
+  `organism()`/`World::body()`; общий enumeration API не добавлялся.
 - **Нет** `Simulation::reset()`; Desktop может пересоздать Simulation из
   Config/tuning и выполнить детерминированный spawn.
 - Биологический timestep — это один полный `Simulation::tick()`; duration/dt в
@@ -53,8 +54,9 @@ MinGW, SDL3 или Visual C++ Redistributable.
   cross-build не выполнялся. В Stage 02.7.1 установлен MinGW-w64 GCC 15.2.0
   (binutils 2.45.1, CRT/headers/winpthreads 14.0.0), cross-build Core/probe
   выполнен успешно (см. §13). В Stage 02.7.2 SDL3/ImGui подключены opt-in и
-  собраны/слинкованы native и Windows x64 (§14); реального GUI нет, запуск
-  Windows PE не проверялся.
+  собраны/слинкованы native и Windows x64 (§14). В Stage 02.7.3 реализован
+  Desktop Shell с реальным окном и управлением (§15); запуск Windows PE
+  по-прежнему не проверялся.
 - MSVC/Visual Studio в текущем окружении отсутствует; MSVC не является
   основным путём Stage 02.7.
 
@@ -66,16 +68,16 @@ nw_core (C++17, без Desktop)
 
 desktop (Desktop)
   neuralworld_smoke     — существующий, без SDL/ImGui
-  neuralworld_desktop   — будущая SDL3 + Dear ImGui GUI-цель (не реализована)
-    app/main loop       — SDL3 window, renderer, ImGui backends
-    SimulationRunner    — Simulation ownership, time accumulator, controls
+  neuralworld_desktop   — реализованный SDL3 + Dear ImGui Desktop Shell
+    main loop           — SDL3 window/renderer, events, ImGui backends
+    SimulationRunner    — Simulation ownership, fixed ticks, accumulator
     IdleController      — noexcept no-op Controller
-    WorldView           — read-only map/organism rendering
-    UiPanels            — Start/Pause/Reset, speed, basic world state
+    WorldView           — SDL texture мира + organism overlay
+    control panel       — Start/Pause/Reset, speed, state/tick/organisms
 
 tests
   Core tests (host native; без SDL/ImGui)
-  Desktop runner tests (fake clock; без окна/Windows)
+  Desktop runner tests (SimulationRunner без окна/Windows)
 
 cmake/
   toolchains/mingw-w64.cmake
@@ -90,10 +92,12 @@ desktop_deps_probe/
 
 - Desktop читает Core только через const-интерфейсы и передаёт `Controller&` в
   `Simulation::tick()`.
-- Core не знает о SDL3/ImGui/Windows/timers; GUI-библиотеки будут линковаться
-  только в будущий `neuralworld_desktop`, а текущая проверенная dependency-цель
-  — `neuralworld_desktop_deps_probe`.
-- smoke и Core/tests должны собираться без SDL3/ImGui.
+- Core не знает о SDL3/ImGui/Windows/timers; SDL3/ImGui линкуются только в
+  `neuralworld_desktop` (и dependency probe).
+- Desktop хранит `OrganismId`, полученные при собственном spawn, и читает
+  организмы через `Simulation::organism()`/`World::body()`. Новый публичный API
+  для перечисления организмов не добавлялся.
+- smoke и Core/tests собираются без SDL3/ImGui; opt-in default OFF.
 
 ## 3. Структура каталогов (минимальные изменения)
 
@@ -101,20 +105,20 @@ desktop_deps_probe/
 CMakeLists.txt
 CMakePresets.json                 (новый)
 cmake/toolchains/mingw-w64.cmake  (новый)
-cmake/Dependencies.cmake          (новый; opt-in dependency proof; будущий GUI ON)
-cmake/WindowsSystemDlls.cmake     (новый; конечный system allowlist)
-cmake/PackageWindows.cmake        (новый)
+cmake/Dependencies.cmake          (opt-in SDL3/ImGui; probe + desktop)
+cmake/WindowsSystemDlls.cmake     (временный allowlist Stage 02.7.1)
+cmake/PackageWindows.cmake        (будущий production packaging)
 core/                             без изменений архитектуры
 desktop/
-  CMakeLists.txt                  + будущий conditional GUI target
+  CMakeLists.txt                  + opt-in neuralworld_desktop/runner
   src/main.cpp                    smoke (без изменений)
-  src/gui_main.cpp
-  src/sim_runner.h/.cpp
-  src/idle_controller.h
-  src/world_view.h/.cpp
-  src/ui_panels.h/.cpp
-tests/
-  test_desktop_runner.cpp         (host, fake clock)
+  src/desktop_main.cpp            SDL3/ImGui lifecycle, event loop, UI
+  src/sim_runner.h/.cpp           fixed ticks + accumulator
+  src/idle_controller.h           no-op Controller
+  src/world_view.h/.cpp           world texture + organism overlay
+  tests/test_sim_runner.cpp       host runner tests
+desktop_deps_probe/               dependency probe only
+tests/                            Core tests без SDL/ImGui
 dist/windows-x64/                 (генерируемый package; в .gitignore)
 ```
 
@@ -229,9 +233,10 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
   `libdrm-dev`, `mesa-dev` в audited Alpine). Windows cross-build использует
   только MinGW-w64 sysroot.
 - Opt-in: `NEURALWORLD_BUILD_DESKTOP_DEPS` (default **OFF**). При OFF CMake не
-  загружает SDL3/ImGui и не включает `desktop_deps_probe`; при ON подключаются
-  `cmake/Dependencies.cmake` и probe. Будущая GUI-опция
-  `NEURALWORLD_BUILD_DESKTOP_GUI` пока не реализована.
+  загружает SDL3/ImGui и не включает Desktop targets; при ON подключаются
+  `cmake/Dependencies.cmake`, `neuralworld_desktop` и
+  `desktop_deps_probe`. Отдельная `NEURALWORLD_BUILD_DESKTOP_GUI` не
+  вводилась.
 - Отклонено как основной путь: vcpkg manifest (bootstrap/backend packaging),
   git submodules (вес/submodule workflow). Допустимы как fallback.
 
@@ -239,17 +244,17 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 
 - Native host: `nw_core`, `nw_tests`, `neuralworld_smoke`; все 227 Core-тестов
   запускаются на Linux.
-- Windows cross: `nw_core` уже собирается для Windows x64. Целевая будущая
-  GUI-сборочная цель — `neuralworld_desktop`; она пока не реализована.
+- Windows cross: `nw_core` и `neuralworld_desktop` собираются для Windows x64.
   Текущая реально проверенная Desktop-зависимостная цель —
-  `neuralworld_desktop_deps_probe`.
+  `neuralworld_desktop_deps_probe`; Desktop executable проверен cross-build и
+  PE import audit.
 - `nw_tests.exe` может быть собран отдельно для запуска на чистой Windows (не
   входит в dist).
-- Opt-in `neuralworld_desktop_deps_probe` линкует SDL3, ImGui и оба backend;
-  при выключенной опции target отсутствует.
+- Opt-in targets: `neuralworld_desktop`, `neuralworld_desktop_deps_probe`,
+  `nw_desktop_runner_tests`; при выключенной опции они отсутствуют.
 - GUI/dependency presets по умолчанию выключены; Core/tests не получают
   SDL3/ImGui. Это обязательная проверка независимости.
-- Фактические presets Stage 02.7.1/02.7.2:
+- Фактические presets Stage 02.7.1–02.7.3:
   - `linux-native` — host GCC/Clang, Release, Desktop deps OFF;
   - `windows-x64-mingw-core` — MinGW/Ninja, Release, Desktop deps OFF;
   - `linux-native-desktop-deps` — host GCC/Clang, Release, SDL3/ImGui ON;
@@ -433,8 +438,9 @@ Linux и поиск MinGW/SDL3 DLL не проверены; поэтому не 
 
 ### 5.5 Target `package-windows` и безопасная публикация
 
-- Будущий CMake custom target `package-windows` будет зависеть от будущей
-  `neuralworld_desktop`; сейчас этот production target не реализован.
+- Будущий CMake custom target `package-windows` будет зависеть от
+  реализованной `neuralworld_desktop`; сейчас этот production target не
+  реализован.
 - Все генерируемые пути находятся только внутри `dist/`:
   `dist/windows-x64` (published), `dist/.windows-x64-staging-<id>` (новая
   сборка), `dist/.windows-x64-backup-<id>` (предыдущий рабочий пакет).
@@ -629,6 +635,9 @@ class SimulationRunner {
 - Reset: пересоздать Simulation из Config/tuning, повторный детерминированный
   demo spawn; tick_count=0, accumulator=0, Controller reset.
 - Speed presets (0.25×…8×) влияют только на accumulator.
+- Реализация Stage 02.7.3: `desktop/src/sim_runner.h/.cpp`; константы
+  `kBaseTicksPerSecond=30`, `kMaxTicksPerFrame=256`, Demo-population=8,
+  `desktop/tests/test_sim_runner.cpp`. Reset оставляет runner paused.
 
 ### 6.3 Controller
 
@@ -683,14 +692,16 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
   чистой Windows — обязательный acceptance-step.
 - GUI OFF: `windows-x64-mingw-core` собирается без SDL/ImGui; `nw_core`/
   `nw_tests` не линкуют Desktop.
-- `test_desktop_runner` (host, fake clock, без окна): paused→0 ticks;
-  Start/Pause/Reset; одинаковое число ticks при разных FPS/speed → одинаковый
-  hash; Reset tick0/initial hash; cap/accumulator; при превышении лимита
-  выполняется только допустимое число полных ticks, backlog ограничивается,
-  частичных/объединённых ticks нет; tick error stop.
-- GUI smoke с `SDL_VIDEODRIVER=dummy` и `--headless-frames N`/`--exit-after N`.
-- Dependency check: SDL3/ImGui только в opt-in `neuralworld_desktop_deps_probe`
-  (и будущем Desktop target); `nw_core`/`nw_tests` не содержат Desktop
+- `desktop_runner_tests` (host, без окна): paused→0 ticks; Start/Pause/Reset;
+  одинаковое число ticks при разных FPS/speed → одинаковый hash; Reset
+  tick0/initial hash; cap/accumulator; при превышении лимита выполняется только
+  допустимое число полных ticks, backlog ограничивается, частичных/объединённых
+  ticks нет; tick error stop.
+- GUI smoke: `neuralworld_desktop --frames N` завершает приложение после N
+  кадров; реальный X11 запуск проверен. Dummy video driver не считается
+  визуальной проверкой.
+- Dependency check: SDL3/ImGui только в opt-in `neuralworld_desktop`,
+  `neuralworld_desktop_deps_probe`; `nw_core`/`nw_tests` не содержат Desktop
   include/link; default presets не загружают SDL3/ImGui.
 - Determinism: одинаковый total ticks при разных speed/кадрах → одинаковый hash.
 - Package check: рекурсивный objdump-аудит всех PE и транзитивных импортов,
@@ -817,13 +828,15 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
    packages; проверить `x86_64-w64-mingw32-g++` и PE target; CMake ≥3.21 gate;
    определить/проверить фактический sysroot без хардкода пути.
 3. **Dependencies:** `cmake/Dependencies.cmake`, pinned SDL3/ImGui; SDL3 shared;
-   ImGui static + backends; Core/tests остаются dependency-free. Базовая
-   opt-in интеграция и compile/link proof выполнены в Stage 02.7.2; GUI target
-   ещё не реализован.
+   ImGui static + backends; Core/tests остаются dependency-free. Opt-in
+   интеграция и compile/link proof выполнены в Stage 02.7.2; GUI target
+   реализован в 02.7.3.
 4. **SimulationRunner + IdleController:** time model, Start/Pause/Reset/speed,
-   caps; Desktop runner tests (fake clock).
+   caps; Desktop runner tests (fake clock). Выполнено в 02.7.3.
 5. **GUI shell:** SDL3 window/renderer, ImGui SDL3+SDLRenderer3, main loop.
+   Выполнено в 02.7.3 (Desktop Shell).
 6. **WorldView/UI:** texture map, organism overlay, basic panel, controls.
+   Базовый вариант выполнен в 02.7.3; расширения — Stage 10.
 7. **Packaging:** `cmake/PackageWindows.cmake`, `package-windows`,
    `cmake/WindowsSystemDlls.cmake`, рекурсивный обычный+delay-load DLL audit,
    `test_pe_delay_parser` + fixtures, `test_dependency_resolver`,
@@ -846,10 +859,10 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 - Stage 02.7.2 дополнительно: opt-in `NEURALWORLD_BUILD_DESKTOP_DEPS`,
   `cmake/Dependencies.cmake`, `desktop_deps_probe/`, два dependency presets;
   Core, биология и Core-тесты не менялись.
-- SDL3 и Dear ImGui подключены через opt-in dependency integration
-  (`NEURALWORLD_BUILD_DESKTOP_DEPS`), компиляция и линковка проверены native
-  Linux и Windows x64 MinGW. Реальные GUI, окно, rendering loop,
-  SimulationRunner и WorldView не реализованы.
+- Stage 02.7.3 дополнительно: `neuralworld_desktop`, `SimulationRunner`,
+  `WorldView`, SDL3/ImGui lifecycle и runner tests; real GUI/window проверены
+  native на X11. Windows x64 cross-build и PE imports проверены, Windows runtime
+  не проверялся.
 - Production packaging, delay-load parser, lock/recovery и production validator
   не реализованы. `dist/windows-x64/` — только proof-пакет Stage 02.7.1,
   созданный временным resolver-ом.
@@ -1036,3 +1049,80 @@ Alpine установлены `libx11-dev`, `libxext-dev`, `libxrandr-dev`,
 - Production packaging, delay-load parser, lock/recovery и production validator
   не реализованы.
 - Commit Stage 02.7.2 не создавался.
+
+## 15. Результаты Stage 02.7.3 — первый Desktop Shell
+
+Stage 02.7.3 реализует ранний Desktop Client, а не полноценную Desktop
+Laboratory Stage 10. Реализовано: SDL3 window/renderer, Dear ImGui context и
+оба backend, event loop, SimulationRunner, WorldView и базовые controls.
+
+### 15.1 Target и lifecycle
+
+- Target `neuralworld_desktop` создаётся только при
+  `NEURALWORLD_BUILD_DESKTOP_DEPS=ON`; default build остаётся Core/smoke.
+- Инициализация: `SDL_Init` → window → renderer → ImGui context → SDL3 backend
+  → SDLRenderer3 backend; ошибка на любом шаге завершает приложение с
+  диагностикой.
+- Завершение обратное: SDLRenderer3 shutdown → SDL3 shutdown → ImGui context →
+  renderer/window → `SDL_Quit`.
+- `--frames N` позволяет завершить приложение после N кадров для smoke-проверки;
+  обычный запуск работает до window-close/quit event или Escape.
+- SDL3/ImGui не добавлены в Core, smoke, `nw_core` или `nw_tests`.
+
+### 15.2 SimulationRunner
+
+Реализация: `desktop/src/sim_runner.h/.cpp`, Controller —
+`desktop/src/idle_controller.h`.
+
+- Base rate: 30 полных Core ticks/s; максимальная скорость 8×.
+- `wall_dt` ограничивается 0.25 s; максимум 256 ticks за кадр; backlog
+  ограничивается 30 ticks (1 s при base rate).
+- Start/Pause/Reset:
+  - Start: running, accumulator=0;
+  - Pause: paused, accumulator=0;
+  - Reset: пересоздание Simulation, demo spawn 8 организмов, tick=0, paused.
+- Desktop хранит только `OrganismId`, полученные при spawn; организмы читаются
+  через `Simulation::organism()` и `World::body()`. Новый Core API не
+  добавлялся.
+- Ошибка Core tick останавливает runner и показывается в UI.
+
+### 15.3 UI и WorldView
+
+- Тёмный инженерный интерфейс без скруглений; окно 1440×900, resizable.
+- Панель: NeuralWorld, Running/Paused, tick, organism count, ticks/frame,
+  state hash, Start/Pause/Reset, speed 0.25×–8×, legend.
+- WorldView: `SDL_Texture` из реальных `World::cell()`; Empty/Soil colors;
+  overlay организмов из реальных `World::body()`; клетки и организмы не
+  подменяются демонстрационными данными.
+- Рендер world texture обновляется после ticks и после Reset.
+
+### 15.4 Фактические проверки
+
+- Native Linux configure/build с dependencies ON: успешно.
+- `desktop_runner_tests`: passed; CTest dependency build: 3/3 passed.
+- Core без dependencies: configure/build успешно; `unit_tests` и
+  `smoke_reproducibility` 2/2 passed; **227 Core tests passed**.
+- GUI запущен в доступном X11-окружении:
+  - окно создаётся и закрывается;
+  - Start изменяет Tick с 0 до ненулевого значения, State=Running;
+  - Pause останавливает изменение Tick;
+  - Reset возвращает Tick=0, State=Paused, Organisms=8;
+  - speed slider изменяет отображаемую скорость (проверено 1.00× → 6.48×).
+- Локально сняты screenshots запущенного окна; в репозиторий они не добавлены.
+- Windows x64 MinGW cross-build `neuralworld_desktop.exe`: успешно.
+- PE: executable и `SDL3.dll` — PE32+ x86-64, machine 0x8664.
+- Desktop imports: `SDL3.dll`, `libstdc++-6.dll`, `libgcc_s_seh-1.dll`,
+  system/API-set DLL.
+- Runtime closure через временный resolver:
+  `SDL3.dll`, `libstdc++-6.dll`, `libgcc_s_seh-1.dll`,
+  `libwinpthread-1.dll`. Production package не изменялся.
+
+### 15.5 Не выполнено / ограничения
+
+- Windows runtime execution не проверялся: нет Windows VM/Wine/QEMU.
+- Не проверены native GUI на других window systems, HiDPI, resize-layout
+  beyond базового X11 run.
+- Полноценная Desktop Laboratory Stage 10, инспекторы, графики, сохранения и
+  production packaging не реализованы.
+- Screenshot-файлы являются временными артефактами проверки и не входят в
+  репозиторий.

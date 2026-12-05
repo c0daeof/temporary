@@ -29,6 +29,11 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_subdirectory(core)
+
+if(NEURALWORLD_BUILD_DESKTOP_DEPS)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dependencies.cmake")
+endif()
+
 add_subdirectory(desktop)
 
 if(BUILD_TESTING)
@@ -40,6 +45,5 @@ if(NEURALWORLD_BUILD_WINDOWS_PROBE)
 endif()
 
 if(NEURALWORLD_BUILD_DESKTOP_DEPS)
-    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dependencies.cmake")
     add_subdirectory(desktop_deps_probe)
 endif()
