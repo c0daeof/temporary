@@ -110,7 +110,7 @@ dist/windows-x64/                 (генерируемый package; в .gitigno
   в пределах Desktop, но не через Core API).
 - Системные пакеты Linux (Alpine):
   ```sh
-  apk add --no-cache build-base cmake ninja git python3 zip \
+  apk add --no-cache build-base cmake ninja git python3 \
     mingw-w64-gcc mingw-w64-binutils mingw-w64-crt \
     mingw-w64-headers mingw-w64-winpthreads
   ```
@@ -191,8 +191,8 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 - Pinned dependency SHAs, фиксированный MinGW/CMake/Ninja, Release preset.
 - `FETCHCONTENT_UPDATES_DISCONNECTED`/`FETCHCONTENT_SOURCE_DIR_*` для offline
   воспроизводимости.
-- Bit-for-bit PE/ZIP не заявляется; проверяется воспроизводимость состава,
-  версий и поведения. При необходимости — deterministic ZIP timestamp.
+- Bit-for-bit PE и содержимого каталога пакета не заявляется; проверяется
+  воспроизводимость состава, версий и поведения.
 
 ## 5. Self-contained Windows package
 
@@ -219,38 +219,83 @@ dist/windows-x64/
   будущий static-вариант (`-static-libgcc -static-libstdc++`, static SDL3) как
   альтернатива, но Stage 02.7 фиксирует dynamic runtime + bundled DLLs.
 
-### 5.2 Автоматическое комплектование DLL
+### 5.2 Рекурсивное комплектование DLL
 
-Рекомендуемый механизм — CMake/custom target со скриптом
+Пакетирование считается корректным только при замыкании **всех транзитивных
+PE-импортов**. Проверки только непосредственных импортов `NeuralWorld.exe`
+недостаточно. Рекомендуемый механизм — CMake/custom target со скриптом
 `cmake/PackageWindows.cmake`, а не только `install(RUNTIME_DEPENDENCIES)`:
 
-1. Скопировать `NeuralWorld.exe` и `config/`/`assets/` в чистый
-   `dist/windows-x64` (каталог предварительно очищается).
-2. Запустить `x86_64-w64-mingw32-objdump -p NeuralWorld.exe` (и затем для
-   каждого скопированного DLL) и собрать `DLL Name:`.
-3. Разделить импорты:
+1. Собрать staging-каталог пакета и скопировать туда `NeuralWorld.exe`,
+   `config/` и `assets/` (если предусмотрены).
+2. Начать с импортов `NeuralWorld.exe`:
+   `x86_64-w64-mingw32-objdump -p NeuralWorld.exe`, извлечь все `DLL Name:`.
+3. Для каждой зависимости классифицировать и разрешить её:
    - Windows system DLLs (`KERNEL32.dll`, `USER32.dll`, `GDI32.dll`,
      `SHELL32.dll`, `OLE32.dll`, `OLEAUT32.dll`, `ADVAPI32.dll`, `WS2_32.dll`,
      `IMM32.dll`, `SETUPAPI.dll`, `VERSION.dll`, `WINMM.dll`, `DXGI.dll`,
-     `D3D11.dll`, и т.п.) — не копировать;
-   - `SDL3.dll` — из SDL3 build/install location;
-   - MinGW runtime — через `x86_64-w64-mingw32-g++
-     -print-file-name=libstdc++-6.dll` / `libgcc_s_seh-1.dll` /
-     `libwinpthread-1.dll`;
-   - любой другой не-system DLL — ошибка пакетирования (неизвестная
-     зависимость).
-4. Скопировать найденные DLL, проверить, что каждый импорт либо system, либо
-   присутствует в dist.
-5. Проверить PE32+ x86-64 (`objdump -f`/`file`), отсутствие Linux `.so`/
-   ELF-зависимостей и отсутствие путей Linux host в dist.
-6. Опционально: `cmake -E tar`/`cpack` для `NeuralWorld-windows-x64.zip`.
+     `D3D11.dll`, и т.п.) — не копировать, считать предоставляемыми Windows;
+   - API-set DLL (`api-ms-win-*.dll`, `ext-ms-win-*.dll`) — отдельная
+     категория Windows-provided контрактов; не копировать, но явно
+     фиксировать в отчёте как API-set, а не как неразрешённую зависимость;
+   - `SDL3.dll` — разрешать только из выбранного SDL3 build/install location;
+   - MinGW runtime — разрешать только из выбранного Windows cross-toolchain
+     (включая `x86_64-w64-mingw32-g++ -print-file-name=<dll>` и sysroot);
+   - любая другая DLL — искать только в каталогах выбранного toolchain и SDL3.
+4. Каждую найденную и скопированную DLL поставить в очередь и **рекурсивно**
+   проверить её собственные импорты тем же алгоритмом. Дедуплицировать по
+   каноническому имени/пути и корректно обрабатывать циклы зависимостей.
+5. До копирования проверять архитектуру PE: `PE32+`, machine `0x8664`
+   (x86-64). Отклонять PE32/i386, ARM64 и любые ELF-файлы. Зависимость должна
+   быть совместима по архитектуре с EXE.
+6. Не разрешать зависимости из Linux host-каталогов (`/usr/lib`, `/lib` и
+   т.п.) и не записывать в пакет абсолютные Linux-пути. В пакете используются
+   только имена DLL и относительные пути пакета.
+7. После обхода всего графа проверить замыкание: каждый импорт каждого PE в
+   пакете либо Windows system/API-set, либо присутствует в пакете с той же
+   архитектурой. Неизвестная, неразрешённая или несовместимая DLL должна
+   **останавливать packaging** с диагностикой: имя зависимости, кто её
+   импортирует (цепочка), где искали и почему не разрешена. Ненулевой код
+   возврата; итоговый пакет и признак успешного пакета не создаются.
+8. MinGW runtime DLL (`libstdc++-6.dll`, `libgcc_s_seh-1.dll`,
+   `libwinpthread-1.dll`) копируются **только на основании фактических
+   импортов**, а не безусловно. Если runtime статически слинкован или
+   соответствующего импорта нет, DLL в пакет не попадает. Список в 5.1 —
+   иллюстративный, а не обязательный.
+9. Результатом packaging является только проверенный каталог
+   `dist/windows-x64`, готовый к непосредственному запуску на Windows x64;
+   архив/ZIP не формируется.
 
 `install(RUNTIME_DEPENDENCIES)`/`file(GET_RUNTIME_DEPENDENCIES)` доступны в
 CMake 4.2.3 (audited help), но разрешение PE-зависимостей при cross-build с
 Linux и поиск MinGW/SDL3 DLL не проверены; поэтому не делать их единственным
 механизмом. Их можно применить после отдельной проверки.
 
-### 5.3 Конфигурация и пути
+### 5.3 Автоматический package validator
+
+Отдельная автоматическая проверка готового пакета (target
+`validate-windows-package`, вызываемый из `package-windows`) получает каталог
+`dist/windows-x64` и manifest ожидаемого состава текущей сборки. Проверка
+независима от шага копирования и завершается ненулевым кодом при любом
+нарушении:
+
+- `NeuralWorld.exe` существует, является обычным непустым файлом.
+- Обязательная конфигурация присутствует: `config/default.cfg` (и
+  обязательные `assets/`, если они входят в контракт текущей сборки).
+- Все PE-файлы (`.exe`, `.dll`) имеют архитектуру x86-64 (`PE32+`, machine
+  `0x8664`); отсутствуют PE другой архитектуры.
+- Рекурсивно разрешены все внешние DLL-зависимости: для каждого PE каждый
+  импорт либо Windows system/API-set, либо присутствует в пакете; список
+  неразрешённых пуст.
+- Отсутствуют Linux ELF-файлы и библиотеки: проверяются ELF magic, имена
+  `*.so`, `*.so.*` и отсутствие Linux host-путей.
+- Отсутствуют устаревшие файлы предыдущей сборки: фактический набор файлов
+  сверяется с manifest текущей сборки; лишний, неожиданный или отсутствующий
+  обязательный файл — ошибка. Это исключает stale DLL и старые артефакты.
+- Диагностика перечисляет все нарушения; при ошибке пакет не считается
+  успешным, итоговый `dist/windows-x64` не создаётся/не публикуется.
+
+### 5.4 Конфигурация и пути
 
 - Desktop определяет каталог EXE через `SDL_GetBasePath()` (или WinAPI
   `GetModuleFileNameW`); config — `<base>/config/default.cfg`, assets —
@@ -262,27 +307,53 @@ Linux и поиск MinGW/SDL3 DLL не проверены; поэтому не 
   Сообщение показывается до/в GUI.
 - Config в Core не добавляется; Core получает уже прочитанный текст/Config.
 
-### 5.4 Target `package-windows`
+### 5.5 Target `package-windows` и повторный packaging
 
 - CMake custom target `package-windows` зависит от `neuralworld_desktop`.
-- Собирает Windows Release, очищает **только** `dist/windows-x64`, копирует
-  EXE/DLL/config/assets, проверяет состав, опционально создаёт ZIP.
-- Повторный запуск не оставляет stale DLL/файлов; пользовательские данные вне
-  `dist/windows-x64` не удаляются.
-- Проверка каталога — часть target (fail при missing/unknown DLL).
+- Собирает Windows Release и формирует пакет только через staging-каталог
+  внутри `dist/` (например, `dist/.windows-x64-staging-<pid>`); итоговый
+  `dist/windows-x64` не должен содержать частично скопированные файлы.
+- Перед сборкой удаляются **только** выделенные генерируемые пути:
+  `dist/windows-x64` и соответствующий staging-каталог. Исходники,
+  конфигурации проекта, кэш сборки и пользовательские данные вне этих путей
+  не затрагиваются.
+- Запрещается следовать symlink/junction при очистке: целевой путь должен
+  физически находиться внутри `dist/`, иначе packaging завершается ошибкой.
+  Это защищает от удаления данных за пределами выделенного каталога.
+- После копирования EXE/DLL/config/assets запускается validator из 5.3 по
+  staging-каталогу. Только при успешной проверке staging атомарно
+  переименовывается в `dist/windows-x64`.
+- При любой ошибке staging удаляется, а `dist/windows-x64` не создаётся
+  (если он существовал от предыдущей сборки, он удалён на шаге очистки).
+  Не остаётся каталога, который выглядит успешно собранным.
+- Повторный запуск идемпотентен: итоговый набор файлов строго соответствует
+  manifest текущей сборки, stale DLL/файлы предыдущей сборки отсутствуют.
+- ZIP/архив не формируется: результат packaging — проверенный каталог
+  `dist/windows-x64`, готовый к непосредственному запуску.
 - Debug не упаковывается; при необходимости отдельный `dist/windows-x64-debug`.
 
-### 5.5 Проверка на чистой Windows x64
+### 5.6 Проверка на чистой Windows x64
 
-Обязательный acceptance-step:
-- Windows 10/11 x64 VM/хост без MinGW, SDL3, Visual C++ Redistributable и без
-  ручного копирования DLL.
-- Скопировать `dist/windows-x64` целиком; запустить `NeuralWorld.exe`
-  двойным щелчком и из другой рабочей директории.
-- Проверить: окно открывается, config загружается, SDL3 инициализируется,
-  карта/почва/организмы отображаются, нет missing DLL errors.
-- Проверить отсутствие `libstdc++-6.dll`/`libgcc_s_seh-1.dll`/
-  `libwinpthread-1.dll`/`SDL3.dll` в системе до запуска.
+Обязательный acceptance-step. Использовать отдельную копию пакета для
+негативных проверок, не изменяя исходный `dist/windows-x64`:
+
+- **Clean environment:** Windows 10/11 x64 VM/хост без MinGW, SDL3, Visual C++
+  Redistributable и без ручного копирования DLL. До запуска убедиться, что
+  `libstdc++-6.dll`/`libgcc_s_seh-1.dll`/`libwinpthread-1.dll`/`SDL3.dll`
+  отсутствуют в системе/PATH.
+- **Запуск из каталога пакета:** перейти в каталог с `NeuralWorld.exe` и
+  запустить его; окно открывается, config загружается, SDL3 инициализируется,
+  карта/почва/организмы отображаются, missing DLL errors отсутствуют.
+- **Запуск из другой рабочей директории:** запустить EXE по полному пути из
+  другого каталога (например, `C:\` или домашнего каталога) и через ярлык;
+  config/assets находятся относительно EXE, поведение совпадает.
+- **Отсутствующий config:** во временной копии пакета убрать
+  `config/default.cfg`; ожидается явное сообщение об ошибке и ненулевой код
+  возврата, без скрытых defaults и без падения с невнятной ошибкой.
+- **Повреждённый config:** во временной копии заменить config на
+  синтаксически некорректный/усечённый; ожидается явная диагностика и
+  ненулевой код возврата; приложение не запускает симуляцию с частично
+  прочитанными настройками.
 - Если clean Windows недоступен, Stage 02.7 не может быть принят по
   Windows-критерию; зафиксировать блокер, не заявлять успех.
 
@@ -388,23 +459,34 @@ class SimulationRunner {
 - Dependency check: SDL3/ImGui только в desktop target; `nw_core`/`nw_tests`
   не содержат Desktop include/link.
 - Determinism: одинаковый total ticks при разных speed/кадрах → одинаковый hash.
-- Package check: objdump imports, все non-system DLL в dist, PE32+ только,
-  нет Linux ELF/`.so`, config/assets на месте.
+- Package check: рекурсивный objdump-аудит всех PE и транзитивных импортов,
+  все non-system DLL в dist, PE32+ x86-64 только, нет Linux ELF/`.so`,
+  config/assets на месте; отсутствие stale-файлов по manifest; при ошибке
+  итоговый `dist/windows-x64` не создаётся.
 
 ### Визуально/вручную
 
 - Clean Windows x64: запуск EXE без MinGW/SDL3/VC++ Redist.
 - Окно, карта/почва/организмы, Start/Pause/Reset, speed, tick/live count.
-- Запуск из другой рабочей директории/через ярлык, config найден.
+- Запуск из каталога пакета, из другой рабочей директории и через ярлык;
+  config найден относительно EXE.
+- Негативные проверки на копии пакета: отсутствующий config и повреждённый
+  config дают явную ошибку и ненулевой код возврата.
 
 ### Критерии приёмки Stage 02.7
 
 - Linux→Windows x64 cross-build (MinGW-w64) проходит.
-- `dist/windows-x64` содержит EXE, все non-system DLL, config/assets.
-- `package-windows` идемпотентен, не оставляет stale DLL, не удаляет данные вне
-  dist.
-- Clean Windows x64: EXE запускается двойным щелчком без MinGW/SDL3/VC++
-  Redist; мир отображается; config загружается; DLL errors отсутствуют.
+- `dist/windows-x64` содержит EXE, все non-system DLL, config/assets;
+  package validator подтверждает x86-64 PE, полное замыкание зависимостей,
+  отсутствие ELF/`.so` и stale-файлов.
+- `package-windows` идемпотентен, не оставляет stale DLL, не оставляет
+  «успешный» каталог при ошибке и не удаляет данные вне выделенных путей
+  `dist`.
+- Clean Windows x64: EXE запускается из каталога пакета и из другой рабочей
+  директории, без MinGW/SDL3/VC++ Redist; мир отображается; config
+  загружается; DLL errors отсутствуют.
+- Отсутствующий и повреждённый config дают явную ошибку и ненулевой код
+  возврата без скрытых defaults.
 - Start/Pause/Reset и speed работают.
 - Speed/FPS не меняют state после одинакового total ticks.
 - Host/Windows Core tests проходят; GUI OFF build проходит без SDL/ImGui.
@@ -419,8 +501,9 @@ class SimulationRunner {
 2. **Версии SDL3/ImGui** не выбраны; нужна проверка stable SDL3 с ImGui
    SDL3/SDLRenderer3 и фиксация SHA.
 3. **Cross-PE dependency resolution**: надёжность `install(RUNTIME_DEPENDENCIES)`
-   на Linux→PE не подтверждена; рекомендуется objdump+`-print-file-name`
-   packager.
+   на Linux→PE не подтверждена; рекомендуется рекурсивный
+   objdump+`-print-file-name` packager с отдельным validator и явной
+   классификацией system/API-set DLL.
 4. **MinGW runtime model**: dynamic vs static; выбран dynamic + bundled DLL;
    надо проверить фактические импорты и наличие `libwinpthread` (posix threads).
 5. **Read-only enumeration API** (`organism_at_slot`) не утверждён.
@@ -446,8 +529,9 @@ class SimulationRunner {
    caps; Desktop runner tests (fake clock).
 5. **GUI shell:** SDL3 window/renderer, ImGui SDL3+SDLRenderer3, main loop.
 6. **WorldView/UI:** texture map, organism overlay, basic panel, controls.
-7. **Packaging:** `cmake/PackageWindows.cmake`, `package-windows`, DLL audit,
-   config/assets, optional ZIP.
+7. **Packaging:** `cmake/PackageWindows.cmake`, `package-windows`, рекурсивный
+   DLL audit, staging + атомарная публикация только после
+   `validate-windows-package`, config/assets; ZIP не создаётся.
 8. **Windows validation:** clean Windows x64 run, DLL/config checks, Core tests,
    visual checks; зафиксировать версии/ограничения.
 9. **Docs/report:** `DESKTOP.md`, `STAGE_02_7_REPORT.md`.
