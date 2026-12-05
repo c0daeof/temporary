@@ -28,6 +28,31 @@
         "BUILD_TESTING": "ON",
         "NEURALWORLD_BUILD_WINDOWS_PROBE": "ON"
       }
+    },
+    {
+      "name": "linux-native-desktop-deps",
+      "displayName": "Linux native SDL3 + Dear ImGui dependency probe (Ninja, Release)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-native-desktop-deps",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "NEURALWORLD_BUILD_WINDOWS_PROBE": "OFF",
+        "NEURALWORLD_BUILD_DESKTOP_DEPS": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-mingw-desktop-deps",
+      "displayName": "Windows x64 MinGW SDL3 + Dear ImGui dependency probe (Ninja, Release)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-x64-mingw-desktop-deps",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-w64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "NEURALWORLD_BUILD_WINDOWS_PROBE": "OFF",
+        "NEURALWORLD_BUILD_DESKTOP_DEPS": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -38,6 +63,14 @@
     {
       "name": "windows-x64-mingw-core",
       "configurePreset": "windows-x64-mingw-core"
+    },
+    {
+      "name": "linux-native-desktop-deps",
+      "configurePreset": "linux-native-desktop-deps"
+    },
+    {
+      "name": "windows-x64-mingw-desktop-deps",
+      "configurePreset": "windows-x64-mingw-desktop-deps"
     }
   ],
   "testPresets": [

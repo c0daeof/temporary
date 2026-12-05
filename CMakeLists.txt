@@ -14,6 +14,8 @@ include(CTest)
 
 option(NEURALWORLD_BUILD_WINDOWS_PROBE
     "Build Stage 02.7.1 Windows PE probe and DLL fixtures" OFF)
+option(NEURALWORLD_BUILD_DESKTOP_DEPS
+    "Build opt-in SDL3 + Dear ImGui dependency probe" OFF)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(
@@ -35,4 +37,9 @@ endif()
 
 if(NEURALWORLD_BUILD_WINDOWS_PROBE)
     add_subdirectory(probe)
+endif()
+
+if(NEURALWORLD_BUILD_DESKTOP_DEPS)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Dependencies.cmake")
+    add_subdirectory(desktop_deps_probe)
 endif()

@@ -2,12 +2,13 @@
 
 Версия: 2.2 (initial package state, parser/resolver test split, lock/recovery
 tests).
-Исходная контрольная точка: `bb93a3d3e07a3500d5fa12460b08bb2d2e2b83c2`.
-Ветка: `stage/01-world-physics`.
+Базовая контрольная точка: `7636eca3641e054f162147b4371b47735c92f01b`
+(Stage 02.7.1 принят). Ветка: `stage/01-world-physics`.
 Статус: **на ревью**. Архитектурный дизайн Stage 02.7 — версия 2.2.
-Технический proof Stage 02.7.1 выполнен (результаты в §13); реализация
-Stage 02.7 (SDL3/ImGui/GUI и production packaging) не начата. Core, публичный
-API, биологические правила и тесты не изменялись.
+Технические proof Stages 02.7.1 и 02.7.2 выполнены (результаты в §13 и §14);
+реализация Stage 02.7 (GUI, SimulationRunner, WorldView и production packaging)
+не начата. Core, публичный API, биологические правила и Core-тесты не
+изменялись.
 
 Обязательное уточнение Stage 02.7: основной путь — сборка Windows x64 **из
 Linux** через MinGW-w64, с получением полностью автономного каталога, из
@@ -16,17 +17,13 @@ MinGW, SDL3 или Visual C++ Redistributable.
 
 ## 1. Фактическое состояние проекта
 
-- Ветка `stage/01-world-physics`, HEAD `bb93a3d`. Незакоммиченные изменения
-  сохранены; commit не создавался:
-  - предыдущий roadmap/design-review: `docs/PROJECT_ROADMAP.md`,
-    `docs/stages/README.md`, `docs/stages/STAGE_02_7_DESIGN.md`;
-  - Stage 02.7.1 изменены: `.gitignore`, `CMakeLists.txt`;
-  - Stage 02.7.1 добавлены: `CMakePresets.json`,
-    `cmake/toolchains/mingw-w64.cmake`, `cmake/windows_system_dlls.txt`,
-    `probe/CMakeLists.txt`, `probe/cycle_a.def`, `probe/cycle_b.def`,
-    `probe/src/{a,b,c,cycle_a,cycle_b,probe_main}.cpp`,
-    `tools/windows_dll_resolver.py`, `tools/test_windows_dll_resolver.py`;
-  - `dist/windows-x64/` — сгенерированный proof-пакет, в git не добавлялся.
+- Ветка `stage/01-world-physics`, базовая точка `7636eca` (принятый Stage
+  02.7.1). Stage 02.7.2 пока не закоммичен; commit не создавался.
+  Незакоммиченные изменения Stage 02.7.2: `CMakeLists.txt`,
+  `CMakePresets.json`, новые `cmake/Dependencies.cmake`,
+  `desktop_deps_probe/`, обновлённый этот документ. Результаты Stage 02.7.1
+  (`probe/`, `tools/`, toolchain, presets, resolver) уже входят в `7636eca`.
+  `dist/windows-x64/` — сгенерированный proof-пакет, в git не добавлялся.
 - Текущий CMake minimum 3.16 (сохраняется для native); C++17; цели `nw_core`,
   `neuralworld_smoke`, `nw_tests`; CTest: `unit_tests`,
   `smoke_reproducibility`. Windows cross-build требует CMake ≥3.21 (4.2.3 в
@@ -81,6 +78,10 @@ cmake/
   Dependencies.cmake
   WindowsSystemDlls.cmake
   PackageWindows.cmake
+
+desktop_deps_probe/
+  CMakeLists.txt
+  src/main.cpp
 ```
 
 - Desktop читает Core только через const-интерфейсы и передаёт `Controller&` в
@@ -202,21 +203,32 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 ### 4.3 Зависимости и фиксация версий
 
 - **FetchContent** с pinned commit SHA для SDL3 и Dear ImGui; версии
-  централизуются в `cmake/Dependencies.cmake` (`NW_SDL3_TAG`,
-  `NW_IMGUI_TAG` как SHA, не плавающие ветки).
-- SDL3: официальный CMake, Windows x64, **shared** (`SDL_SHARED=ON`,
-  `SDL_STATIC=OFF`) для получения `SDL3.dll`; отключить SDL tests/examples.
-- Dear ImGui: локальный static target из pinned upstream:
-  `imgui.cpp`, `imgui_draw.cpp`, `imgui_tables.cpp`, `imgui_widgets.cpp`,
+  централизуются в `cmake/Dependencies.cmake` (`NW_SDL3_GIT_TAG`,
+  `NW_IMGUI_GIT_TAG` как SHA, не плавающие ветки).
+- SDL3: upstream `https://github.com/libsdl-org/SDL.git`, release
+  **3.4.22**, commit **`4efb4a0d95e8187a77f2574d197e6843e483c5bf`**.
+  Официальный CMake, **shared** (`SDL_SHARED=ON`, `SDL_STATIC=OFF`,
+  `SDL_TEST_LIBRARY=OFF`, `SDL_TESTS=OFF`, `SDL_EXAMPLES=OFF`,
+  `SDL_INSTALL=OFF`) для получения `SDL3.dll`/`libSDL3.so`.
+- Dear ImGui: upstream `https://github.com/ocornut/imgui.git`, release
+  **v1.93.1**, commit **`1ddd7ee13d12cf2663ca175141e38398fab39711`**.
+  Локальный static target `nw_imgui`: `imgui.cpp`, `imgui_draw.cpp`,
+  `imgui_tables.cpp`, `imgui_widgets.cpp`,
   `backends/imgui_impl_sdl3.cpp`, `backends/imgui_impl_sdlrenderer3.cpp`.
-- `NW_USE_SYSTEM_SDL3`/`NW_IMGUI_DIR` — опциональный offline/system путь.
-- Версии пока не выбраны: сначала проверить совместимость stable SDL3 с ImGui
-  SDL3/SDLRenderer3 backend, затем зафиксировать SHA в Dependencies.cmake и
-  документации пакета.
+- В 02.7.2 используются только FetchContent-источники; system/offline override
+  (`NW_USE_SYSTEM_SDL3`/`NW_IMGUI_DIR`) не реализованы.
+- Native Linux сборка SDL3 требует X11/Wayland development headers
+  (`libx11-dev`, `libxext-dev`, `libxrandr-dev`, `libxcursor-dev`,
+  `libxi-dev`, `libxfixes-dev`, `libxscrnsaver-dev`, `libxtst-dev`,
+  `libxkbcommon-dev`, `wayland-dev`, `wayland-protocols`, `libdecor-dev`,
+  `libdrm-dev`, `mesa-dev` в audited Alpine). Windows cross-build использует
+  только MinGW-w64 sysroot.
+- Opt-in: `NEURALWORLD_BUILD_DESKTOP_DEPS` (default **OFF**). При OFF CMake не
+  загружает SDL3/ImGui и не включает `desktop_deps_probe`; при ON подключаются
+  `cmake/Dependencies.cmake` и probe. Будущая GUI-опция
+  `NEURALWORLD_BUILD_DESKTOP_GUI` пока не реализована.
 - Отклонено как основной путь: vcpkg manifest (bootstrap/backend packaging),
   git submodules (вес/submodule workflow). Допустимы как fallback.
-- CMake-опция `NEURALWORLD_BUILD_DESKTOP_GUI` (default OFF; Windows preset ON),
-  `NEURALWORLD_BUILD_SMOKE` остаётся ON.
 
 ### 4.4 Host и Windows targets
 
@@ -224,21 +236,29 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
   запускаются на Linux.
 - Windows cross: `nw_core`, `neuralworld_desktop`; `nw_tests.exe` может быть
   собран отдельно для запуска на чистой Windows (не входит в dist).
-- GUI OFF preset собирает Core/tests без SDL/ImGui; это обязательная проверка
-  независимости.
-- Presets (провизорные имена):
-  - `windows-x64-mingw-gui` — MinGW/Ninja, Release, GUI ON;
-  - `windows-x64-mingw-core` — MinGW/Ninja, GUI OFF;
-  - `linux-native` — host GCC/Clang, GUI OFF.
-- Команды:
+- Opt-in `neuralworld_desktop_deps_probe` линкует SDL3, ImGui и оба backend;
+  при выключенной опции target отсутствует.
+- GUI/dependency presets по умолчанию выключены; Core/tests не получают
+  SDL3/ImGui. Это обязательная проверка независимости.
+- Фактические presets Stage 02.7.1/02.7.2:
+  - `linux-native` — host GCC/Clang, Release, Desktop deps OFF;
+  - `windows-x64-mingw-core` — MinGW/Ninja, Release, Desktop deps OFF;
+  - `linux-native-desktop-deps` — host GCC/Clang, Release, SDL3/ImGui ON;
+  - `windows-x64-mingw-desktop-deps` — MinGW/Ninja, Release, SDL3/ImGui ON.
+- Команды dependency proof:
   ```sh
-  cmake --preset windows-x64-mingw-gui
-  cmake --build --preset windows-x64-mingw-gui-release
-  ctest --preset windows-x64-mingw-gui-release   # host CTest where applicable
-  cmake --build --preset windows-x64-mingw-gui-release --target package-windows
+  cmake --preset linux-native
+  cmake --build --preset linux-native -j 4
+  ctest --preset linux-native
+
+  cmake --preset linux-native-desktop-deps
+  cmake --build --preset linux-native-desktop-deps -j 4
+
+  cmake --preset windows-x64-mingw-desktop-deps
+  cmake --build --preset windows-x64-mingw-desktop-deps -j 4
   ```
-  Windows GUI EXE нельзя запустить на Linux без Wine; Clean Windows проверка —
-  отдельный обязательный шаг.
+  Windows GUI/probe EXE нельзя запустить на Linux без Wine; Clean Windows
+  проверка — отдельный обязательный шаг.
 
 ### 4.5 Reproducibility
 
@@ -748,12 +768,13 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 
 ## 10. Риски и открытые вопросы
 
-1. **Cross-build проверен частично**: MinGW-w64 установлен, Windows x64
-   cross-build Core/probe успешен (§13). SDL3/ImGui ещё не подключены, clean
-   Windows отсутствует; выполнение PE на Windows не проверено. Это остаётся
-   blocker для runtime-критериев Stage 02.7.
-2. **Версии SDL3/ImGui** не выбраны; нужна проверка stable SDL3 с ImGui
-   SDL3/SDLRenderer3 и фиксация SHA.
+1. **Cross-build проверен для Core/probe/deps-probe**: MinGW-w64 установлен,
+   Windows x64 cross-build успешен (§13, §14). Clean Windows отсутствует;
+   выполнение PE на Windows не проверено. Это остаётся blocker для
+   runtime-критериев Stage 02.7.
+2. **Версии SDL3/ImGui — зафиксированы**: SDL3 3.4.22 и ImGui v1.93.1 с
+   полными SHA; compile/link обоих backends проверен native и MinGW. GUI пока
+   не реализован.
 3. **Cross-PE dependency resolution**: надёжность `install(RUNTIME_DEPENDENCIES)`
    на Linux→PE не подтверждена; рекомендуется рекурсивный
    objdump+`-print-file-name` packager с отдельным validator, явной
@@ -809,6 +830,9 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
   `probe/` (probe executable, A/B/C и cycle fixtures),
   `tools/windows_dll_resolver.py`, `tools/test_windows_dll_resolver.py`;
   обновлён этот документ.
+- Stage 02.7.2 дополнительно: opt-in `NEURALWORLD_BUILD_DESKTOP_DEPS`,
+  `cmake/Dependencies.cmake`, `desktop_deps_probe/`, два dependency presets;
+  Core, биология и Core-тесты не менялись.
 - Production packaging, delay-load parser, lock/recovery, production validator,
   SDL3/ImGui/GUI не реализованы. `dist/windows-x64/` — только proof-пакет,
   созданный временным resolver-ом.
@@ -913,3 +937,85 @@ ZIP/архив не создавался.
 - SDL3, Dear ImGui и GUI не подключались.
 - Минимум CMake 3.21 следует из preset schema v3, но фактически проверен
   только CMake 4.2.3.
+
+## 14. Результаты Stage 02.7.2 — SDL3 + Dear ImGui Dependency Proof
+
+Это результаты dependency proof **Stage 02.7.2**, а не реализация GUI и не
+завершение Stage 02.7. SimulationRunner, WorldView, окно, пользовательский
+интерфейс и production packaging не реализованы.
+
+### 14.1 Зафиксированные зависимости
+
+| Зависимость | Upstream | Release | Commit SHA | Модель |
+|---|---|---|---|---|
+| SDL3 | `libsdl-org/SDL` | 3.4.22 | `4efb4a0d95e8187a77f2574d197e6843e483c5bf` | shared |
+| Dear ImGui | `ocornut/imgui` | v1.93.1 | `1ddd7ee13d12cf2663ca175141e38398fab39711` | static |
+
+SDL3 CMake options: `SDL_SHARED=ON`, `SDL_STATIC=OFF`,
+`SDL_TEST_LIBRARY=OFF`, `SDL_TESTS=OFF`, `SDL_EXAMPLES=OFF`,
+`SDL_INSTALL=OFF`. ImGui собирается как `nw_imgui` с
+`imgui_impl_sdl3.cpp` и `imgui_impl_sdlrenderer3.cpp`.
+
+Native Linux SDL3 потребовал X11/Wayland development headers; в audited
+Alpine установлены `libx11-dev`, `libxext-dev`, `libxrandr-dev`,
+`libxcursor-dev`, `libxi-dev`, `libxfixes-dev`, `libxscrnsaver-dev`,
+`libxtst-dev`, `libxkbcommon-dev`, `wayland-dev`, `wayland-protocols`,
+`libdecor-dev`, `libdrm-dev`, `mesa-dev`.
+
+### 14.2 Opt-in интеграция
+
+- `NEURALWORLD_BUILD_DESKTOP_DEPS` — default **OFF**.
+- При OFF `cmake/Dependencies.cmake` не включается, SDL3/ImGui не загружаются,
+  Core и Core-тесты собираются без Desktop-зависимостей.
+- При ON добавляются `nw_imgui`, SDL3 shared и target
+  `neuralworld_desktop_deps_probe`.
+- Существующие presets `linux-native`/`windows-x64-mingw-core` не менялись;
+  добавлены `linux-native-desktop-deps` и `windows-x64-mingw-desktop-deps`.
+
+### 14.3 Native проверки
+
+- Без зависимостей: Core configure/build успешен; `unit_tests` и
+  `smoke_reproducibility` — 100% passed; 227 Core-тестов.
+- С зависимостями: SDL3, `nw_imgui`, оба backend и probe собраны и слинкованы.
+- Probe запущен headless (без окна) и вывел:
+  ```text
+  SDL3 3.4.22, Dear ImGui 1.93.1
+  ```
+- `ldd` probe подтвердил динамическую зависимость от `libSDL3.so.0` из
+  build-дерева FetchContent; ImGui слинкован статически.
+
+### 14.4 Windows x64 cross-build
+
+- Через `cmake/toolchains/mingw-w64.cmake` собраны:
+  - `SDL3.dll` — PE32+ x86-64;
+  - `libnw_imgui.a` — static;
+  - `neuralworld_desktop_deps_probe.exe` — PE32+ x86-64.
+- Probe imports:
+  ```text
+  SDL3.dll
+  libstdc++-6.dll
+  libgcc_s_seh-1.dll
+  system/API-set DLL
+  ```
+- `SDL3.dll` imports только Windows system/API-set DLL.
+- Реальная runtime-цепочка обычных DLL:
+  ```text
+  neuralworld_desktop_deps_probe.exe
+    -> SDL3.dll
+    -> libstdc++-6.dll
+    -> libgcc_s_seh-1.dll
+    -> libwinpthread-1.dll
+  ```
+- Временная проверка существующим resolver подтвердила замыкание:
+  `SDL3.dll`, `libstdc++-6.dll`, `libgcc_s_seh-1.dll`,
+  `libwinpthread-1.dll`. В production package ничего не копировалось.
+
+### 14.5 Ограничения Stage 02.7.2
+
+- Windows runtime не проверялся: нет Windows VM/Wine/QEMU.
+- Native probe не создаёт окно и не проверяет реальный rendering/event loop.
+- SDL3/ImGui подключены только в opt-in dependency proof; GUI не реализован.
+- System DLL allowlist и resolver остаются временными из Stage 02.7.1.
+- Production packaging, delay-load parser, lock/recovery и production validator
+  не реализованы.
+- Commit Stage 02.7.2 не создавался.
