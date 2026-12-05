@@ -39,6 +39,10 @@ struct SimulationTestAccess {
         return run_move_phase(sim, commands, present, moved);
     }
 
+    static void set_tick_count(Simulation& sim, std::uint64_t value) {
+        sim.tick_count_ = value;
+    }
+
     static World& world_mut(Simulation& sim) { return sim.world_; }
 
     static Organism* organism_slot(Simulation& sim, std::uint32_t slot) {

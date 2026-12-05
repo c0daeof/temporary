@@ -49,9 +49,25 @@ bool valid_present_value(std::uint8_t value) {
 } // namespace
 
 Status Simulation::create(const Config& config, Simulation& out) {
+    return create(config, kDefaultPhysiologyTuning, out);
+}
+
+Status Simulation::create(const Config& config, const PhysiologyTuning& tuning,
+                          Simulation& out) {
     out = Simulation{};
-    return World::create(config.world_width, config.world_height, config.seed,
-                         out.world_);
+    if (!physiology_tuning_is_valid(tuning)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid physiology tuning");
+    }
+    const Status status = World::create(
+        config.world_width, config.world_height, config.seed, out.world_);
+    if (!status.ok()) {
+        out = Simulation{};
+        return status;
+    }
+    out.tuning_ = tuning;
+    out.tick_count_ = 0;
+    return Status::success();
 }
 
 const Simulation::OrganismSlot* Simulation::find_slot(OrganismId id) const {
@@ -354,6 +370,16 @@ Status Simulation::move_phase(
 std::uint64_t Simulation::state_hash() const {
     std::uint64_t hash = kFnvOffsetBasis;
     mix_u64(hash, world_.state_hash());
+    mix_u64(hash, tick_count_);
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.default_max_energy));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.default_max_health));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.initial_energy));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.initial_health));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.basal_cost_per_tick));
+    mix_u32(hash,
+            static_cast<std::uint32_t>(tuning_.starvation_damage_per_tick));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.regeneration_per_tick));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.move_cost_per_tick));
     for (const OrganismSlot& slot : organism_slots_) {
         mix_byte(hash, static_cast<std::uint8_t>(slot.state));
         mix_u32(hash, slot.generation);

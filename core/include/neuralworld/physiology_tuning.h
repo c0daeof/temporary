@@ -20,8 +20,9 @@ namespace nw {
 //                                                                      full health in ~2000 ticks
 // regeneration_per_tick       milli/tick      0..kMaxPhysiologyMilli   recovery when energy > 0; kept slower
 //                                                                      than starvation damage
-// move_cost_per_tick          milli/tick      0..kMaxPhysiologyMilli   reserved movement cost for the later
-//                                                                      movement stage; 2x basal (provisional)
+// move_cost_per_tick          milli/tick      0..kMaxPhysiologyMilli   cost of one successful movement step;
+//                                                                      blocked/None are not charged.
+//                                                                      Wired in Stage 02.6d; 2x basal.
 struct PhysiologyTuning {
     Milli default_max_energy;
     Milli default_max_health;

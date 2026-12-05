@@ -427,13 +427,14 @@ void apply_sensor_noise(Sensors&, const SensorNoiseConfig&, Rng&);
 - Порядок тика §9 и обход по возрастанию `slot`.
 - Fixed-point целочисленная физиология; FP в hot path нет.
 - RNG: `xoshiro256**`; производные потоки по назначению (`NW_WORLD` — мир,
-  будущий `NW_SIM` — биология/шум). Stage 02 биологический поток не
-  используется.
+  будущий `NW_SIM` — биология/шум). Сейчас в `Simulation` поля RNG нет;
+  RNG state **не** хэшируется. Будущий биологический поток планируется.
 - Нет `unordered`-контейнеров, адресов памяти, системного времени и
   ОС-зависимого порядка.
-- `Simulation::state_hash()` = `World::state_hash()` + организмы в порядке
-  `slot` (active, generation, physiology, intent) + `tick` + RNG state.
-  Диагностика, не формат сохранения.
+- Фактический `Simulation::state_hash()`: `World::state_hash()` +
+  `tick_count_` (u64) + все восемь полей `tuning_` (u32 каждое) + организмы в
+  порядке `slot` (state/generation; для active — id, BodyId, physiology,
+  intent). RNG state пока не входит. Диагностика, не формат сохранения.
 - `BodyId`-реестр хэшируется полностью (active/retired/generation/body).
 
 ## 12. Память и MCU
@@ -480,7 +481,10 @@ struct Organism {
 class Simulation {
 public:
     static Status create(const Config&, Simulation& out);
+    static Status create(const Config&, const PhysiologyTuning&, Simulation& out);
     const World& world() const;
+    const PhysiologyTuning& physiology_tuning() const;
+    std::uint64_t tick_count() const;
     std::size_t organism_count() const;
     const Organism* organism(OrganismId) const;
     Status spawn_in_cave(const Physiology& initial, OrganismId& out);
@@ -495,6 +499,10 @@ public:
 - `organism(id)` валидирует slot+generation; stale → `nullptr`.
 - `spawn_in_cave`/`spawn_initial_group` атомарны: при отказе World/реестр/
   generation не меняются.
+- `Simulation` хранит неизменяемую после create копию `PhysiologyTuning`;
+  `spawn_*` не перезаписывает переданную Physiology.
+- `tick_count_` пока остаётся 0: публичного tick нет; increment (saturating)
+  появится в Stage 02.6d.
 - Simulation не хранит `Controller`.
 
 ## 14. План реализации (обновлён)

@@ -21,11 +21,16 @@ class Simulation {
 public:
     Simulation() = default;
 
-    // Creates the world from config. On failure `out` is left invalid
+    // Creates the world from config. The first overload uses
+    // kDefaultPhysiologyTuning. On failure `out` is left invalid
     // (world width 0, no organisms).
     static Status create(const Config& config, Simulation& out);
+    static Status create(const Config& config, const PhysiologyTuning& tuning,
+                         Simulation& out);
 
     const World& world() const { return world_; }
+    const PhysiologyTuning& physiology_tuning() const { return tuning_; }
+    std::uint64_t tick_count() const { return tick_count_; }
     std::size_t organism_count() const {
         return static_cast<std::size_t>(active_organisms_);
     }
@@ -61,6 +66,8 @@ private:
     World world_{};
     std::array<OrganismSlot, nw::kMaxOrganisms> organism_slots_{};
     std::uint32_t active_organisms_ = 0;
+    PhysiologyTuning tuning_ = kDefaultPhysiologyTuning;
+    std::uint64_t tick_count_ = 0;
 
     const OrganismSlot* find_slot(OrganismId id) const;
     OrganismSlot* find_slot(OrganismId id);

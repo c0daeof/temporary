@@ -22,8 +22,12 @@ class Simulation {
 public:
     Simulation() = default; // невалидна до create()
     static Status create(const Config& config, Simulation& out);
+    static Status create(const Config& config, const PhysiologyTuning& tuning,
+                         Simulation& out);
 
     const World& world() const;
+    const PhysiologyTuning& physiology_tuning() const;
+    std::uint64_t tick_count() const;
     std::size_t organism_count() const;
     const Organism* organism(OrganismId id) const;
 
@@ -36,9 +40,11 @@ public:
 };
 ```
 
-`create` создаёт World из `Config`; при ошибке `out` остаётся невалидным
-(`world().width() == 0`, 0 организмов). Биологический tuning не хранится:
-`spawn_*` принимает готовую `Physiology` от вызывающего кода.
+`create(config,out)` использует `kDefaultPhysiologyTuning`; overload с
+`PhysiologyTuning` валидирует tuning и сохраняет точную копию. При ошибке `out`
+остаётся невалидным (`world().width() == 0`, 0 организмов, `tick_count()==0`).
+`spawn_*` по-прежнему принимает готовую `Physiology` и не перезаписывает её
+параметрами tuning. `tick_count_` в этом этапе всегда 0 (публичного tick нет).
 
 ## 2. Ёмкости
 
@@ -125,26 +131,31 @@ Preflight (без мутаций):
 
 ## 7. State hash
 
-`Simulation::state_hash()` — FNV-1a 64, явные поля, ascending slot:
-1. 8 байт `World::state_hash()` (включает cave, клетки, body registry).
-2. Для каждого слота: `state` (u8), `generation` (u32).
-3. Для Active: `organism.id.slot`, `id.generation`, `body.slot`,
+`Simulation::state_hash()` — FNV-1a 64, явные поля, фиксированный порядок:
+1. 8 байт `World::state_hash()` (cave, клетки, body registry).
+2. `tick_count_` (u64, little-endian).
+3. Восемь полей tuning по порядку: `default_max_energy`,
+   `default_max_health`, `initial_energy`, `initial_health`,
+   `basal_cost_per_tick`, `starvation_damage_per_tick`,
+   `regeneration_per_tick`, `move_cost_per_tick` (каждое как u32).
+4. Для каждого слота ascending: `state` (u8), `generation` (u32).
+5. Для Active: `organism.id.slot`, `id.generation`, `body.slot`,
    `body.generation`, `phys.energy/max_energy/health/max_health`, `age_ticks`
    (u64), `alive` (u8), `intent` (u8).
-4. Free/Retired: payload не хэшируется; payload обнулён при освобождении/retire.
+6. Free/Retired: payload не хэшируется; payload обнулён при освобождении/retire.
 
-Нет padding, указателей, raw memory. Нет tick/RNG. Связь `BodyId` встречается и
-в World-хэше (физическое тело), и в organism-хэше (ассоциация) — это намеренно.
-`active_organisms_` не хэшируется отдельно: он выводится из состояний слотов.
+Нет padding, указателей, raw memory. RNG в Simulation пока отсутствует и не
+хэшируется. Связь `BodyId` встречается и в World-хэше, и в organism-хэше —
+намеренно. `active_organisms_` не хэшируется отдельно.
 
 ## 8. Что не реализовано
 
 Публичный `tick()`, Sense/Decide integration, вызов Controller из Simulation,
 физиология-апдейты, смерть/удаление по здоровью, среда, нейросети. Sensors,
 Controller interface и private `move_phase` реализованы отдельно; `move_phase`
-применяет уже подготовленные команды и не является tick. Детали движения —
-[`MOVEMENT.md`](MOVEMENT.md). `spawn` создаёт организмы с заданной вызывающим
-кодом Physiology.
+применяет уже подготовленные команды и не является tick. `tick_count_` пока не
+инкрементируется. Детали движения — [`MOVEMENT.md`](MOVEMENT.md). `spawn`
+создаёт организмы с заданной вызывающим кодом Physiology.
 
 ## 9. Ошибки и MCU
 
@@ -154,4 +165,4 @@ Controller interface и private `move_phase` реализованы отдель
   initial, stale `OrganismId`, слишком маленький output buffer.
 - Fixed-size структуры, отсутствие исключений/RTTI/FP/ОС-зависимостей,
   детерминированный slot order.
-- `simulation.o` compile-only (after Stage 02.5b): C6 — 14 164 B, S3 — 15 328 B.
+- `simulation.o` compile-only (after Stage 02.6c): C6 — 17 532 B, S3 — 20 464 B.
