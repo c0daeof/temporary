@@ -347,8 +347,14 @@ def package(
     dist_root = dist_root.resolve()
     dist_root.mkdir(parents=True, exist_ok=True)
     published = dist_root / package_name
-    if published.exists() and published.is_symlink():
-        raise ResolverError(f"refusing symlink package path: {published}")
+    if published.is_symlink():
+        try:
+            link_target = os.readlink(published)
+        except OSError:
+            link_target = "<unreadable>"
+        raise ResolverError(
+            f"refusing symlink package path: {published} -> {link_target}")
+
 
     canonical_dirs = []
     for directory in search_dirs:

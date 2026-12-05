@@ -4,8 +4,10 @@
 tests).
 Исходная контрольная точка: `bb93a3d3e07a3500d5fa12460b08bb2d2e2b83c2`.
 Ветка: `stage/01-world-physics`.
-Статус: **на ревью**. Исходный код, CMake и тесты не изменялись; реализация не
-начата.
+Статус: **на ревью**. Архитектурный дизайн Stage 02.7 — версия 2.2.
+Технический proof Stage 02.7.1 выполнен (результаты в §13); реализация
+Stage 02.7 (SDL3/ImGui/GUI и production packaging) не начата. Core, публичный
+API, биологические правила и тесты не изменялись.
 
 Обязательное уточнение Stage 02.7: основной путь — сборка Windows x64 **из
 Linux** через MinGW-w64, с получением полностью автономного каталога, из
@@ -22,9 +24,11 @@ MinGW, SDL3 или Visual C++ Redistributable.
   audited окружении), см. 4.2.
 - `desktop/` содержит только smoke executable (`src/main.cpp`); SDL3/ImGui/GUI
   отсутствуют.
-- `CMakePresets.json`, toolchain-файлы, `vcpkg.json`/Conan отсутствуют.
+- На момент первоначального аудита `CMakePresets.json`, toolchain-файлы,
+  `vcpkg.json`/Conan отсутствовали. В Stage 02.7.1 добавлены
+  `CMakePresets.json` и `cmake/toolchains/mingw-w64.cmake` (см. §13).
 - `.gitignore` закрывает build-каталоги, бинарники, CMake noise, opencode
-  artifacts и архивы; `dist/` пока не закрыт.
+  artifacts и архивы; в Stage 02.7.1 также добавлен `dist/`.
 - `nw_core` не зависит от UI/ОС/ФС/времени; 227 Core-тестов проходят.
 - Публично доступны: `Simulation::world() const`, `organism_count()`,
   `organism(OrganismId)`, `tick_count()`, `physiology_tuning()`, `spawn_*`,
@@ -36,11 +40,11 @@ MinGW, SDL3 или Visual C++ Redistributable.
   Config/tuning и выполнить детерминированный spawn.
 - Биологический timestep — это один полный `Simulation::tick()`; duration/dt в
   Core нет. Desktop не должен передавать время в Core.
-- Windows toolchain **не установлен** и cross-build не выполнялся. `apk search`
-  на audited Alpine repos показывает доступные пакеты: `mingw-w64-gcc 15.2.0`,
-  `mingw-w64-binutils 2.45.1`, `mingw-w64-crt/headers/winpthreads 14.0.0`.
-  SDL3/ImGui не установлены. Проверка сборки на Windows невозможна в текущем
-  окружении без установки toolchain и Windows-среды.
+- На момент первоначального аудита Windows toolchain не был установлен и
+  cross-build не выполнялся. В Stage 02.7.1 установлен MinGW-w64 GCC 15.2.0
+  (binutils 2.45.1, CRT/headers/winpthreads 14.0.0), cross-build Core/probe
+  выполнен успешно (см. §13). SDL3/ImGui по-прежнему отсутствуют; запуск на
+  Windows не проверялся.
 - MSVC/Visual Studio в текущем окружении отсутствует; MSVC не является
   основным путём Stage 02.7.
 
@@ -120,7 +124,8 @@ dist/windows-x64/                 (генерируемый package; в .gitigno
     mingw-w64-headers mingw-w64-winpthreads
   ```
   Фактические версии audited repos: GCC 15.2.0, binutils 2.45.1, CRT/headers/
-  winpthreads 14.0.0. Установка и сборка здесь **не выполнялись**.
+  winpthreads 14.0.0. На момент первоначального дизайн-аудита установка и
+  сборка не выполнялись; в Stage 02.7.1 они выполнены (см. §13).
 - Основной генератор: Ninja. MSVC/Visual Studio — только дополнительный
   путь при наличии самостоятельной необходимости, не основной.
 
@@ -732,9 +737,10 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 
 ## 10. Риски и открытые вопросы
 
-1. **Cross-build не проверен**: MinGW-w64 и SDL3/ImGui не установлены; clean
-   Windows отсутствует. Точный blocker: нет toolchain/SDK/Windows VM в текущем
-   окружении. Не заявлять сборку до фактической проверки.
+1. **Cross-build проверен частично**: MinGW-w64 установлен, Windows x64
+   cross-build Core/probe успешен (§13). SDL3/ImGui ещё не подключены, clean
+   Windows отсутствует; выполнение PE на Windows не проверено. Это остаётся
+   blocker для runtime-критериев Stage 02.7.
 2. **Версии SDL3/ImGui** не выбраны; нужна проверка stable SDL3 с ImGui
    SDL3/SDLRenderer3 и фиксация SHA.
 3. **Cross-PE dependency resolution**: надёжность `install(RUNTIME_DEPENDENCIES)`
@@ -742,8 +748,10 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
    objdump+`-print-file-name` packager с отдельным validator, явной
    классификацией system/API-set/ordinary DLL и fail-closed разбором
    delay-load imports (objdump 2.45.1 не даёт надёжного готового вывода имён).
-4. **MinGW runtime model**: dynamic vs static; выбран dynamic + bundled DLL;
-   надо проверить фактические импорты и наличие `libwinpthread` (posix threads).
+4. **MinGW runtime model**: dynamic vs static; выбран dynamic + bundled DLL.
+   В Stage 02.7.1 фактические импорты probe подтвердили цепочку
+   `B.dll -> libstdc++-6.dll -> libgcc_s_seh-1.dll -> libwinpthread-1.dll`;
+   для будущего Desktop-приложения импорты всё ещё нужно проверять заново.
 5. **Read-only enumeration API** (`organism_at_slot`) не утверждён.
 6. **Demo initial population/reset** (8 организмов, default tuning) не утверждён.
 7. **Presentation constants** base ticks/sec, max ticks/frame, clamps, speed
@@ -782,12 +790,109 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 
 ## 12. Ограничения этого аудита
 
-- Исходный код, API Core, CMake, тесты и зависимости не изменялись.
+- Core, публичный API, биологические правила и тесты не изменялись. Для
+  Stage 02.7.1 добавлены opt-in probe, CMake presets/toolchain и resolver;
+  production packaging не реализован.
 - Создан/обновлён только этот документ; `docs/stages/README.md` уже ссылается
   на него.
-- Windows cross-build/SDL3/ImGui/clean Windows не выполнялись; toolchain не
-  установлен. Это зафиксировано как blocker проверки, не скрывается.
-- Проверка delay-load ограничена host `objdump` 2.45.1 и PE-файлами без
-  ненулевого delay-load directory; cross-toolchain не установлен, поэтому
-  фактический разбор delay-load на артефактах Stage 02.7 ещё не выполнялся.
-- Stage 02.7 не начат; коммит не создавался.
+- На момент первоначального дизайн-аудита Windows cross-build/SDL3/ImGui/
+  clean Windows не выполнялись. В Stage 02.7.1 Windows x64 cross-build
+  Core/probe выполнен, но SDL3/ImGui, GUI и Windows runtime по-прежнему не
+  проверялись.
+- Delay-load parser относится к Stage 02.7 и в 02.7.1 не реализован.
+  Фактический разбор delay-load на Desktop-артефактах ещё не выполнялся.
+- Stage 02.7 не завершён; коммит не создавался.
+
+## 13. Результаты Stage 02.7.1 — Toolchain Proof
+
+Это результаты технического proof-of-concept **Stage 02.7.1**, а не завершение
+Stage 02.7. SDL3/ImGui/GUI, production packaging, delay-load parser,
+lock/recovery и Windows runtime-проверка остаются за пределами этого этапа.
+
+### 13.1 Инструменты и окружение
+
+- MinGW-w64 GCC **15.2.0**, target `x86_64-w64-mingw32`.
+- MinGW-w64 binutils **2.45.1**, `objdump` поддерживает `pei-x86-64`.
+- CRT/headers/winpthreads **14.0.0**.
+- CMake **4.2.3**, Ninja **1.9**.
+- `-print-sysroot` на Alpine пуст; sysroot автоматически определён как
+  `/usr/x86_64-w64-mingw32` через данные компилятора и проверку `include/` и
+  `lib/`. Runtime DLL находятся в `/usr/x86_64-w64-mingw32/bin`.
+
+### 13.2 Сборка и тесты
+
+- Native Linux configure/build: успешно.
+- Native CTest: `unit_tests` и `smoke_reproducibility` — 100% passed.
+- Core tests: **227 test(s) passed**.
+- Windows x64 cross configure/build: успешно.
+- `nw_core` собран как x86-64 COFF static archive.
+- `nw_tests.exe`, `neuralworld_smoke.exe`, `NeuralWorldProbe.exe` и probe DLL
+  собраны как Windows PE32+ x86-64.
+- `nw_tests.exe` не запускался: Windows VM/Wine/QEMU в окружении отсутствуют.
+
+### 13.3 PE audit
+
+- Probe: `pei-x86-64`, machine **0x8664**, magic **0x20b** (PE32+).
+- Импорты probe: system/API-set DLL, `A.dll`, `C.dll`.
+- `A.dll` и `C.dll` импортируют `B.dll`; `B.dll` импортирует
+  `libstdc++-6.dll`/`libgcc_s_seh-1.dll`.
+- `libstdc++-6.dll` импортирует `libgcc_s_seh-1.dll` и
+  `libwinpthread-1.dll`.
+- В proof-пакете нет ELF-файлов.
+
+### 13.4 Рекурсивный resolver
+
+Временно реализован независимый proof-resolver обычных DLL-импортов:
+
+- рекурсивный обход импортов от probe executable;
+- разрешение только в явно переданных каталогах probe/runtime, без CWD, PATH,
+  `/usr/lib` и `/lib`;
+- дедупликация по имени и каноническому пути; общая `B.dll` скопирована один
+  раз для A и C;
+- проверка PE32+/x86-64 до копирования;
+- отказ при отсутствующей и несовместимой DLL;
+- staging внутри `dist/`, публикация только после проверки;
+- проверка цикла `CycleA.dll -> CycleB.dll -> CycleA.dll`.
+
+### 13.5 Proof-пакет
+
+`dist/windows-x64/`:
+
+```text
+NeuralWorldProbe.exe
+A.dll
+B.dll
+C.dll
+libgcc_s_seh-1.dll
+libstdc++-6.dll
+libwinpthread-1.dll
+manifest.json
+```
+
+ZIP/архив не создавался.
+
+### 13.6 Негативные тесты
+
+Пройдены:
+
+- отсутствующая `B.dll` → ошибка, неполный пакет не публикуется, предыдущий
+  пакет сохраняется;
+- DLL в CWD/PATH, но не в разрешённых каталогах, не находится;
+- несовместимая PE32/i386 DLL отклоняется;
+- повторная упаковка удаляет stale-файл;
+- cycle-граф завершается;
+- symlink на существующий каталог в позиции published отклоняется;
+- dangling symlink в позиции published отклоняется;
+- в обоих symlink-случаях ссылка и её цель не изменяются;
+- staging/temp не остаются внутри `dist/`.
+
+### 13.7 Ограничения Stage 02.7.1
+
+- Windows runtime не проверялся: нет Windows VM, Wine или QEMU.
+- System DLL allowlist временный, не окончательный.
+- Resolver временный: нет production lock/recovery, production validator и
+  окончательной политики system/API-set DLL.
+- Delay-load parser не реализован и относится к Stage 02.7.
+- SDL3, Dear ImGui и GUI не подключались.
+- Минимум CMake 3.21 следует из preset schema v3, но фактически проверен
+  только CMake 4.2.3.

@@ -215,6 +215,48 @@ def test_incompatible(args: argparse.Namespace, work: Path) -> None:
     print("PASS incompatible: non-x86-64 DLL rejected before publication")
 
 
+def test_symlink_published(args: argparse.Namespace, work: Path) -> None:
+    for case_name, dangling in (("existing", False), ("dangling", True)):
+        dist_root = work / f"dist-symlink-{case_name}"
+        dist_root.mkdir(parents=True)
+        published = dist_root / "windows-x64"
+        target = work / f"symlink-target-{case_name}"
+        if not dangling:
+            target.mkdir()
+            marker = target / "target-marker.txt"
+            marker.write_text("do-not-touch", encoding="utf-8")
+        os.symlink(target, published, target_is_directory=not dangling)
+        check(published.is_symlink(), f"{case_name} symlink was not created")
+
+        result = resolver_cli(
+            args,
+            args.probe,
+            dist_root,
+            [args.probe_dir, args.runtime_dir],
+        )
+        check(result.returncode != 0, f"{case_name} symlink was not rejected")
+        check(
+            "refusing symlink package path" in result.stderr,
+            f"{case_name} symlink diagnostic is unclear:\n{result.stderr}",
+        )
+        check(published.is_symlink(), f"{case_name} symlink was modified or removed")
+        if dangling:
+            check(not target.exists(), "dangling symlink target was created")
+        else:
+            marker = target / "target-marker.txt"
+            check(marker.is_file(), "symlink target contents were removed")
+            check(
+                marker.read_text(encoding="utf-8") == "do-not-touch",
+                "symlink target contents were modified",
+            )
+            check(
+                {p.name for p in target.iterdir()} == {"target-marker.txt"},
+                "packaging wrote into the symlink target",
+            )
+        assert_no_staging(dist_root)
+    print("PASS symlink: existing and dangling published symlinks rejected safely")
+
+
 def test_cycle(args: argparse.Namespace, work: Path) -> None:
     dist_root = work / "dist-cycle"
     result = resolver_cli(
@@ -257,6 +299,7 @@ def main(argv: list[str] | None = None) -> int:
         test_positive_and_stale(args, args.work_dir)
         test_missing_and_search_restrictions(args, args.work_dir)
         test_incompatible(args, args.work_dir)
+        test_symlink_published(args, args.work_dir)
         test_cycle(args, args.work_dir)
     except AssertionError as error:
         print(f"FAIL: {error}", file=sys.stderr)
