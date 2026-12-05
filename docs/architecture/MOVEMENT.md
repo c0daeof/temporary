@@ -28,8 +28,8 @@ Status move_phase(
   32 байта moved).
 - Tick physiology списывает `tuning.move_cost_per_tick` только при
   `moved[slot] == 1`; blocked и None не оплачиваются.
-- `move_phase` private; публичного `Simulation::tick()` нет. Controller не
-  вызывается и не хранится.
+- `move_phase` private; вызывается из публичного `Simulation::tick()`.
+  Controller не вызывается внутри move_phase и не хранится.
 - `moved` полностью обнуляется при входе в функцию. `moved[slot] = 1` только
   после подтверждённого успешного `World::move_body()`.
 

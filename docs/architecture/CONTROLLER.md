@@ -55,8 +55,9 @@ public:
   предыдущей обработанной Move-фазы (при spawn — `None`).
 - Death marking сбрасывает intent в `None` (согласно lifecycle design).
 
-Stage 02.4b только читает `Organism::intent` в `gather_sensors`; движение и
-обновление intent не реализованы.
+`gather_sensors` читает `Organism::intent`; Move-фаза полного
+`Simulation::tick()` (Stage 02.6d) обновляет intent, включая blocked moves, а
+death marking сбрасывает его в `None`.
 
 ## 4. ScriptedController (test-only)
 

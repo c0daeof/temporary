@@ -764,3 +764,28 @@ TEST(tick_failure_does_not_increment_counter) {
     CHECK_EQ(controller.calls, std::size_t{0});
     CHECK_EQ(sim.tick_count(), std::uint64_t{0});
 }
+
+TEST(tick_preflight_validates_dead_slot_before_removal) {
+    Simulation sim = make_simulation(16, 16, 1);
+    clear_world(sim);
+    CHECK(install(sim, 0, 5, 5));
+    Organism* organism = organism_slot(sim, 0);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) return;
+    organism->phys.alive = false;
+    organism->phys.health = 0;
+    organism->body = BodyId{0, 999}; // corrupt dead-at-start body
+
+    CountingController controller;
+    const std::uint64_t sim_hash = sim.state_hash();
+    const std::uint64_t world_hash = sim.world().state_hash();
+    const nw::Status status = sim.tick(controller);
+    CHECK(!status.ok());
+    CHECK(status.code == nw::ErrorCode::InvalidArgument);
+    CHECK_EQ(controller.calls, std::size_t{0});
+    CHECK_EQ(sim.state_hash(), sim_hash);
+    CHECK_EQ(sim.world().state_hash(), world_hash);
+    CHECK_EQ(sim.tick_count(), std::uint64_t{0});
+    CHECK_EQ(sim.organism_count(), std::size_t{1});
+    CHECK(sim.organism(OrganismId{0, 1}) != nullptr);
+}

@@ -112,7 +112,7 @@ Blocked — не ошибка. Rollback нет; после частичного 
 
 ## 9. Тесты
 
-30 новых тестов `tests/test_tick.cpp`; всего **226** тестов.
+31 новый тест `tests/test_tick.cpp`; всего **227** тестов.
 
 Покрыто: tick без организмов; счётчик +1/последовательно/saturating; ошибки без
 инкремента; uninitialized/stale body/invalid id/invalid physiology/wrong body
@@ -124,11 +124,16 @@ Controller; multiple deaths; survivor physiology до removal; soil stabilizatio
 после removal; invalid MoveDir и invalid later command без мутаций; determinism
 двух Simulation; 500-tick run; slot-order conflict; counter на ошибке.
 
+Review-коррекция добавила `tick_preflight_validates_dead_slot_before_removal`:
+dead-at-start (`alive=false`, `health=0`) с испорченным BodyId → preflight
+`InvalidArgument` до Controller/removal; Controller не вызван; Simulation/World
+hashes и tick counter неизменны; слот остаётся Active.
+
 ## 10. Валидация (фактические результаты)
 
-- GCC 15.2.0 Release: 0 warnings/errors; CTest 2/2; **226 tests passed**.
-- Clang 22.1.3 Release: 0 warnings/errors; CTest 2/2; 226 passed.
-- ASan+UBSan Debug: 0 warnings/errors; CTest 2/2; 226 passed; без находок.
+- GCC 15.2.0 Release: 0 warnings/errors; CTest 2/2; **227 tests passed**.
+- Clang 22.1.3 Release: 0 warnings/errors; CTest 2/2; 227 passed.
+- ASan+UBSan Debug: 0 warnings/errors; CTest 2/2; 227 passed; без находок.
 - ESP32-C6 compile-only: 7/7 Core sources OK, 0 warnings; `simulation.o` 20 928 B.
 - ESP32-S3 compile-only: 7/7 OK, 0 warnings; `simulation.o` 25 204 B.
 - GCC/Clang tick determinism: identical output; 10 ticks:
@@ -136,6 +141,18 @@ Controller; multiple deaths; survivor physiology до removal; soil stabilizatio
   E=79700; age=10; intents E.
 
 Runtime MCU/RAM не измерялся.
+
+## 10.1. Review-коррекции
+
+- `MOVEMENT.md`: убрано «публичного tick нет / Controller не вызывается»;
+  указано, что move_phase вызывается из tick.
+- `CONTROLLER.md`: убрано «движение/intent не реализованы»; описано обновление
+  intent Move-фазой и death marking.
+- `ORGANISM_PHYSIOLOGY.md`: удаление тела больше не «ответственность будущей
+  Simulation»; указана Removal-фаза Stage 02.6d.
+- `SENSORS.md`: подтверждено использование Sensors в Sense-фазе tick.
+- Добавлен регрессионный тест `tick_preflight_validates_dead_slot_before_removal`.
+- Биологическая логика и World physics не изменялись.
 
 ## 11. Память/ограничения
 
