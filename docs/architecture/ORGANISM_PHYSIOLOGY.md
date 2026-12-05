@@ -1,0 +1,149 @@
+# NeuralWorld — Organism and Fixed-Point Physiology (Stage 02.2)
+
+Версия: 1.0 (реализовано).
+Документ описывает фактическую реализацию биологической сущности и физиологии
+Stage 02.2. Симуляция, реестр организмов, движение, сенсоры и контроллеры не
+реализованы.
+
+## 1. Границы и зависимости
+
+- `Organism` и физиология находятся в Core и не зависят от World, UI, ОС, ФС,
+  времени и ESP-IDF.
+- `BodyId` вынесен в `core/include/neuralworld/body_id.h`, чтобы биологические
+  заголовки могли хранить `BodyId` по значению, не включая `world.h`.
+- `World` остаётся владельцем физического состояния и валидации `BodyId`.
+  Организм хранит только значение `BodyId` и никогда его не разыменовывает.
+- Нет динамических контейнеров, указателей на World/контроллер, исключений,
+  RTTI и floating-point в физиологии.
+
+Файлы:
+
+- `core/include/neuralworld/body_id.h`
+- `core/include/neuralworld/milli.h`
+- `core/include/neuralworld/physiology_tuning.h`
+- `core/include/neuralworld/organism.h`
+- `core/src/organism.cpp`
+- `tests/test_organism.cpp`
+
+## 2. Модель данных
+
+```cpp
+struct OrganismId { std::uint32_t slot; std::uint32_t generation; };
+
+enum class MoveDir : std::uint8_t { None, N, NE, E, SE, S, SW, W, NW };
+
+struct Physiology {
+    Milli energy;
+    Milli max_energy;
+    Milli health;
+    Milli max_health;
+    std::uint64_t age_ticks;
+    bool alive;
+};
+
+struct Organism {
+    OrganismId id;
+    BodyId body;
+    Physiology phys;
+    MoveDir intent; // данные; движение реализуется позже
+};
+```
+
+- `MoveDir`/`intent` — только данные для будущего этапа движения; логика
+  движения, `ActionCommand` и `Controller` отсутствуют.
+- Голод не хранится: `hunger_milli(phys)` возвращает `max_energy - energy`
+  (0..max_energy).
+- Организм не дублирует геометрию тела: только `BodyId`.
+
+## 3. Fixed-point представление
+
+```cpp
+using Milli = std::int32_t;
+kMilliPerUnit = 1000;          // 1.0 == 1000
+kMaxPhysiologyMilli = 1000000; // 1000.0, provisional cap
+```
+
+- Единицы: тысячные доли; диапазон `[0, 1 000 000]`.
+- Промежуточная арифметика — `int64_t`; результат клампится.
+- Округление `milli_mul_div`: усечение к нулю; знаменатель `<= 0` даёт 0.
+- `milli_from_whole`/`milli_to_whole` — насыщающее преобразование и усечение.
+- `milli_add_sat`/`milli_sub_sat`/`clamp_milli` — насыщение/кламп.
+- Floating-point в физиологии не используется.
+
+## 4. PhysiologyTuning (provisional)
+
+Единый агрегат `PhysiologyTuning` в `physiology_tuning.h`; значения по умолчанию
+`kDefaultPhysiologyTuning`. Функции физиологии не содержат магических чисел.
+
+| Поле | Единица | Диапазон | Назначение | Гипотеза |
+|---|---|---|---|---|
+| `default_max_energy` | milli | 1..1 000 000 | предел энергии | задаёт масштаб голодания |
+| `default_max_health` | milli | 1..1 000 000 | предел здоровья | задаёт запас урона |
+| `initial_energy` | milli | 0..max_energy | стартовая энергия | 80 000 ≈ 8 000 тиков при basal 10 |
+| `initial_health` | milli | 1..max_health | стартовое здоровье | полное здоровье |
+| `basal_cost_per_tick` | milli/tick | 0..1 000 000 | базовый расход | основной долгосрочный расход |
+| `starvation_damage_per_tick` | milli/tick | 0..1 000 000 | урон при нуле энергии | 50/tick убивает полное здоровье за ~2 000 тиков |
+| `regeneration_per_tick` | milli/tick | 0..1 000 000 | восстановление при энергии > 0 | медленнее урона голодом |
+| `move_cost_per_tick` | milli/tick | 0..1 000 000 | зарезервировано для движения | 2× basal |
+
+Значения по умолчанию: `100000, 100000, 80000, 100000, 10, 50, 10, 20`.
+Все значения **provisional** и не являются экспериментально подтверждёнными
+биологическими константами. Валидация: неотрицательность, `max > 0`,
+`max <= kMaxPhysiologyMilli`, `initial_* <= max_*`, `initial_health > 0`.
+
+## 5. Физиология: формулы и порядок
+
+`advance_physiology(phys, tuning, activity_cost_milli = 0)` для живого организма:
+
+1. `cost = basal_cost_per_tick + max(0, activity_cost_milli)`;
+2. `energy = clamp(energy - cost, 0, max_energy)`;
+3. если `energy == 0`: `health -= starvation_damage_per_tick` (регенерации нет);
+   иначе `health += regeneration_per_tick`;
+4. `health = clamp(health, 0, max_health)`;
+5. `age_ticks++` с насыщением на `UINT64_MAX`;
+6. если `health == 0`: `alive = false`.
+
+- `activity_cost_milli` — явный параметр, который будущий этап движения будет
+  передавать (сейчас 0). Отрицательное значение трактуется как 0.
+- Мёртвый организм не обновляется: энергия, здоровье и возраст не меняются.
+- `apply_damage(phys, amount)` уменьшает здоровье с клампом; `amount <= 0`
+  игнорируется; при нуле здоровья — логическая смерть.
+- Физическое удаление тела не входит в этот этап.
+
+## 6. Жизненный цикл
+
+- Смерть — логическое состояние (`alive = false`), не удаление тела.
+- Инициализация: `initialize_organism` создаёт живого организма с `age=0`,
+  заданными начальными значениями и валидной физиологией.
+- Инвариант: живой организм имеет `health > 0`; мёртвый — `health == 0`.
+- Мёртвый не чувствует, не движется и не тратит энергию (обновления
+  прекращаются).
+- Удаление тела и освобождение слота — ответственность будущей Simulation.
+
+## 7. Детерминизм и MCU
+
+- Только целочисленные операции; no RNG, no environment, no sensors.
+- Одинаковые входные данные и последовательность обновлений дают одинаковый
+  результат (проверено GCC/Clang).
+- Фиксированный размер структур, без аллокаций, указателей и исключений.
+- `organism.o`: C6 — 4 132 B, S3 — 4 904 B (compile-only).
+
+## 8. Тестовое покрытие
+
+21 новый тест (`tests/test_organism.cpp`):
+
+- Milli: масштаб, преобразования, клампы, насыщение сложения/вычитания,
+  усечение умножения/деления, int64-промежутки, невалидный знаменатель.
+- Tuning: валидность значений по умолчанию и отказ при некорректных полях.
+- Инициализация организма: поля, идентификаторы, BodyId, границы, отказ при
+  невалидном tuning.
+- Физиология: расход, activity cost, клампы, голодание/смерть, регенерация,
+  мёртвое состояние, насыщение возраста, детерминизм, инварианты,
+  неизменность идентификаторов, производный голод.
+
+## 9. Явно не реализовано
+
+Simulation, реестр организмов, спавн/размещение, движение, `ActionCommand`,
+`Controller`, `ScriptedController`, сенсоры, коллизии, удаление тела, среда,
+нейросети, обучение/эволюция. `World` не изменялся по поведению; `BodyId`
+вынесен в отдельный заголовок без изменения семантики.

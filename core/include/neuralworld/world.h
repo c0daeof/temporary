@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "neuralworld/body_id.h"
 #include "neuralworld/limits.h"
 #include "neuralworld/rng.h"
 #include "neuralworld/status.h"
@@ -24,17 +25,6 @@ struct Body {
     int y = 0;
     int width = 1;
     int height = 1;
-};
-
-// Stable physical-body handle. A slot may be reused after removal, but the
-// generation changes so old handles can never address the new body.
-struct BodyId {
-    static constexpr std::uint32_t kInvalidSlot = 0xFFFFFFFFu;
-
-    std::uint32_t slot = kInvalidSlot;
-    std::uint32_t generation = 0;
-
-    bool is_valid() const { return slot != kInvalidSlot; }
 };
 
 class World {

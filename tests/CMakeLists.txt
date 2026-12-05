@@ -2,6 +2,7 @@ add_executable(nw_tests
     test_main.cpp
     test_config.cpp
     test_log.cpp
+    test_organism.cpp
     test_rng.cpp
     test_world.cpp
 )

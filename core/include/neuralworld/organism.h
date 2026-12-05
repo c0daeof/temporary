@@ -1,0 +1,84 @@
+#ifndef NEURALWORLD_ORGANISM_H
+#define NEURALWORLD_ORGANISM_H
+
+#include <cstdint>
+
+#include "neuralworld/body_id.h"
+#include "neuralworld/milli.h"
+#include "neuralworld/physiology_tuning.h"
+#include "neuralworld/status.h"
+
+namespace nw {
+
+// Stable biological identity. Managed by the future simulation registry.
+struct OrganismId {
+    std::uint32_t slot = 0;
+    std::uint32_t generation = 0;
+};
+
+// Data only on this stage. Movement is not implemented yet; the enum exists so
+// the later controller/movement stage can fill the field without changing the
+// physiology layer.
+enum class MoveDir : std::uint8_t {
+    None = 0,
+    N,
+    NE,
+    E,
+    SE,
+    S,
+    SW,
+    W,
+    NW,
+};
+
+struct Physiology {
+    Milli energy = 0;
+    Milli max_energy = 0;
+    Milli health = 0;
+    Milli max_health = 0;
+    std::uint64_t age_ticks = 0;
+    bool alive = false;
+};
+
+// Plain-data biological entity. It holds a BodyId value but never dereferences,
+// validates or manipulates World. Physical state remains World's responsibility.
+struct Organism {
+    OrganismId id{};
+    BodyId body{};
+    Physiology phys{};
+    MoveDir intent = MoveDir::None;
+};
+
+// True if all physiological ranges and the alive/dead invariant hold.
+bool physiology_is_valid(const Physiology& phys);
+
+// Builds an initial, alive organism from tuning values. Validates the tuning;
+// on failure returns an error and leaves `out` zero-initialized.
+Status initialize_organism(Organism& out, OrganismId id, BodyId body,
+                           const PhysiologyTuning& tuning);
+
+// Energy deficit in milli-units. Derived from energy; never stored.
+Milli hunger_milli(const Physiology& phys);
+
+// Applies damage to health. Dead organisms are unaffected. Health reaching zero
+// sets the logical death state.
+void apply_damage(Physiology& phys, Milli amount);
+
+// Advances one biological tick for a living organism.
+//
+// Order:
+//   1. spend basal + max(0, activity_cost_milli) energy (clamped at 0);
+//   2. if energy == 0: subtract starvation damage; else add regeneration;
+//   3. clamp health into [0, max_health];
+//   4. increment age (saturating at UINT64_MAX);
+//   5. health == 0 -> alive = false.
+//
+// Dead organisms are not updated. No random numbers or environmental inputs.
+// `activity_cost_milli` is an explicit cost injected by the future movement
+// stage; this stage passes 0. Tuning is expected to be valid.
+void advance_physiology(Physiology& phys, const PhysiologyTuning& tuning,
+                        Milli activity_cost_milli = 0);
+
+} // namespace nw
+
+#endif // NEURALWORLD_ORGANISM_H

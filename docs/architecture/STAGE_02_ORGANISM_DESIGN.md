@@ -1,9 +1,10 @@
 # Stage 02 — First Living Organism — Design and Implementation Plan
 
 Версия: 3.0 (approved architecture, final specification).
-Статус: **архитектура утверждена**. Stage 02.1 (stable `BodyId` migration)
-реализован и описан в
-[`../reports/STAGE_02_1_REPORT.md`](../reports/STAGE_02_1_REPORT.md); остальные
+Статус: **архитектура утверждена**. Stage 02.1 (stable `BodyId` migration) и
+Stage 02.2 (organism + fixed-point physiology) реализованы и описаны в
+[`../reports/STAGE_02_1_REPORT.md`](../reports/STAGE_02_1_REPORT.md) и
+[`../reports/STAGE_02_2_REPORT.md`](../reports/STAGE_02_2_REPORT.md); остальные
 фазы Stage 02 не начаты.
 Документ фиксирует утверждённые решения по миграции `BodyId`, ёмкостям,
 детерминированному размещению, инъекции контроллера, provisional-константам и

@@ -66,8 +66,9 @@
 
 - `Body { int x, y, width, height; }` — прямоугольник, `(x, y)` — верхний
   левый угол; размеры в клетках.
-- `BodyId { uint32 slot; uint32 generation; }` — стабильный дескриптор тела.
-  Индексный API удалён полностью; deprecated-обёрток нет.
+- `BodyId { uint32 slot; uint32 generation; }` — стабильный дескриптор тела,
+  объявленный в `core/include/neuralworld/body_id.h` (чтобы биологические типы
+  не включали `world.h`). Индексный API удалён полностью; deprecated-обёрток нет.
 - Реестр тел — фиксированная ёмкость `nw::kMaxBodies = 64`
   (`core/include/neuralworld/limits.h`), слоты `std::array`, без динамических
   аллокаций в операциях реестра.
