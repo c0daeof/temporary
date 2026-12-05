@@ -4,15 +4,18 @@
 Статус: **архитектура утверждена**. Stage 02.1 (stable `BodyId`), Stage 02.2
 (organism + fixed-point physiology), Stage 02.3
 (Simulation/registry/spawning), Stage 02.4a (Sensors), Stage 02.4b
-(Controller interface) и Stage 02.5b (private movement helper) реализованы.
-Полный tick, Sense/Decide integration, физиология/death/removal и последующие
-этапы не начаты. Отчёты:
+(Controller interface), Stage 02.5b (movement helper), Stage 02.6b (moved),
+Stage 02.6c (tuning/tick counter) и Stage 02.6d (полный tick) реализованы.
+RNG/шум/нейросети/генетика/размножение и последующие этапы не начаты. Отчёты:
 [`02.1`](../reports/STAGE_02_1_REPORT.md),
 [`02.2`](../reports/STAGE_02_2_REPORT.md),
 [`02.3`](../reports/STAGE_02_3_REPORT.md),
 [`02.4a`](../reports/STAGE_02_4A_REPORT.md),
 [`02.4b`](../reports/STAGE_02_4B_REPORT.md),
-[`02.5b`](../reports/STAGE_02_5B_REPORT.md).
+[`02.5b`](../reports/STAGE_02_5B_REPORT.md),
+[`02.6b`](../reports/STAGE_02_6B_REPORT.md),
+[`02.6c`](../reports/STAGE_02_6C_REPORT.md),
+[`02.6d`](../reports/STAGE_02_6D_REPORT.md).
 Документ фиксирует утверждённые решения по миграции `BodyId`, ёмкостям,
 детерминированному размещению, инъекции контроллера, provisional-константам и
 сенсорным пробам.
@@ -204,9 +207,9 @@ inline constexpr Milli kMaxPhysiologyMilli = 1000000; // provisional safe cap
   `health = clamp(health - damage + regen, 0, max_health)`.
 - Регенерация и урон голодом взаимоисключающие.
 - Если расход опускает энергию до нуля, урон голодом применяется в том же тике.
-- `move_cost_per_tick` — зарезервированный tuning для будущего этапа движения;
-  он **не** списывается автоматически каждый тик. Этап движения сможет
-  передавать его явно как `activity_cost_milli` за фактическое перемещение.
+- `move_cost_per_tick` — стоимость одного успешного физического шага. Tick
+  передаёт его как `activity_cost_milli` только при `moved[slot] == 1`;
+  blocked/None не оплачиваются. Basal cost списывается каждый living tick.
 - Деление (если нужно) — целочисленное, усечение к нулю для неотрицательных;
   правило фиксируется в коде/тестах.
 - Signed overflow исключён: `int64`-промежутки + клампы; FP в hot path нет.
@@ -231,7 +234,7 @@ inline constexpr Milli kMaxPhysiologyMilli = 1000000; // provisional safe cap
 | `basal_cost_per_tick` | milli/tick | 0..1000000 | базовый расход | задаёт время жизни без пищи | provisional |
 | `starvation_damage_per_tick` | milli/tick | 0..1000000 | урон при нуле энергии | ограничивает время до смерти | provisional |
 | `regeneration_per_tick` | milli/tick | 0..1000000 | восстановление здоровья при энергии > 0 | медленнее урона, без мгновенного лечения | provisional |
-| `move_cost_per_tick` | milli/tick | 0..1000000 | зарезервировано для движения | явно передаётся как activity cost | provisional |
+| `move_cost_per_tick` | milli/tick | 0..1000000 | стоимость успешного movement step | оплачивается только при `moved=1`; blocked/None — нет | provisional |
 
 - Конкретные числовые значения provisional; произвольные константы не
   фиксируются (спецификация §18).
@@ -491,8 +494,8 @@ public:
     Status spawn_initial_group(const Physiology& initial, std::uint32_t count,
                                OrganismId* out_ids, std::size_t out_capacity);
     Status remove_organism(OrganismId id);
+    Status tick(Controller& controller);
     std::uint64_t state_hash() const;
-    // tick(Controller&) добавляется на последующем этапе.
 };
 ```
 
@@ -501,8 +504,10 @@ public:
   generation не меняются.
 - `Simulation` хранит неизменяемую после create копию `PhysiologyTuning`;
   `spawn_*` не перезаписывает переданную Physiology.
-- `tick_count_` пока остаётся 0: публичного tick нет; increment (saturating)
-  появится в Stage 02.6d.
+- `tick_count_` инкрементируется после каждого успешного полного tick
+  (saturating на `UINT64_MAX`); failed tick не инкрементирует.
+- `tick(Controller&)` реализован: Sense→Decide→Move→Physiology→Death→Removal→
+  tick++. Controller не хранится и не хэшируется.
 - Simulation не хранит `Controller`.
 
 ## 14. План реализации (обновлён)

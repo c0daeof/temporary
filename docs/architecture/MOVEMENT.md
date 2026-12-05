@@ -3,8 +3,9 @@
 Версия: 1.1 (реализовано).
 Документ описывает private `Simulation::move_phase` — применение уже
 подготовленных `ActionCommand` с явным отчётом о фактических перемещениях.
-Tick, Sense/Decide, Controller invocation, физиология, смерть, removal, RNG и
-нейросети не реализованы.
+Полный `Simulation::tick()` реализован и вызывает этот helper; movement cost
+начисляется в physiology-фазе tick только по `moved[slot]`. RNG/шум/нейросети
+не реализованы.
 
 ## 1. API и staging
 
@@ -25,6 +26,8 @@ Status move_phase(
 - `commands`/`present` передаются по `const&`, `moved` — выходной массив по
   ссылке; хранилище fixed-capacity (32 байта команд + 32 байта present +
   32 байта moved).
+- Tick physiology списывает `tuning.move_cost_per_tick` только при
+  `moved[slot] == 1`; blocked и None не оплачиваются.
 - `move_phase` private; публичного `Simulation::tick()` нет. Controller не
   вызывается и не хранится.
 - `moved` полностью обнуляется при входе в функцию. `moved[slot] = 1` только

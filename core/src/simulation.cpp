@@ -1,5 +1,7 @@
 #include "neuralworld/simulation.h"
 
+#include "neuralworld/sensors.h"
+
 #include <cstdint>
 #include <limits>
 
@@ -363,6 +365,112 @@ Status Simulation::move_phase(
             return status; // invariant violation after successful preflight
         }
         moved[i] = 1;
+    }
+    return Status::success();
+}
+
+Status Simulation::tick(Controller& controller) {
+    if (world_.width() == 0) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "simulation is not initialized");
+    }
+
+    // Preflight validation (read-only, includes dead organisms).
+    for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
+        const OrganismSlot& slot = organism_slots_[i];
+        if (slot.state != SlotState::Active) {
+            continue;
+        }
+        const Organism& organism = slot.organism;
+        if (organism.id.slot != i ||
+            organism.id.generation != slot.generation) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "organism id does not match registry slot");
+        }
+        if (!physiology_is_valid(organism.phys)) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "invalid organism physiology");
+        }
+        const Body* body = world_.body(organism.body);
+        if (body == nullptr) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "invalid or stale organism body id");
+        }
+        if (body->width != 3 || body->height != 3) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "organism body must be 3x3");
+        }
+    }
+
+    std::array<Sensors, nw::kMaxOrganisms> sensors{};
+    std::array<ActionCommand, nw::kMaxOrganisms> commands{};
+    std::array<std::uint8_t, nw::kMaxOrganisms> present{};
+    std::array<std::uint8_t, nw::kMaxOrganisms> moved{};
+
+    // Sense: all living organisms before the first Controller call.
+    for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
+        OrganismSlot& slot = organism_slots_[i];
+        if (slot.state != SlotState::Active || !slot.organism.phys.alive) {
+            continue;
+        }
+        if (!gather_sensors(world_, slot.organism, sensors[i])) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "failed to gather sensors");
+        }
+    }
+
+    // Decide: all living organisms before any movement.
+    for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
+        OrganismSlot& slot = organism_slots_[i];
+        if (slot.state != SlotState::Active || !slot.organism.phys.alive) {
+            continue;
+        }
+        commands[i] = controller.decide(sensors[i], slot.organism);
+        present[i] = 1;
+    }
+
+    // Move (existing validated two-pass helper).
+    const Status move_status = move_phase(commands, present, moved);
+    if (!move_status.ok()) {
+        return move_status;
+    }
+
+    // Physiology: basal cost for every living organism; movement cost only for
+    // an actual successful displacement.
+    for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
+        OrganismSlot& slot = organism_slots_[i];
+        if (slot.state != SlotState::Active || !slot.organism.phys.alive) {
+            continue;
+        }
+        const Milli activity_cost =
+            moved[i] != 0 ? tuning_.move_cost_per_tick : 0;
+        advance_physiology(slot.organism.phys, tuning_, activity_cost);
+    }
+
+    // Death marking: no removal in this pass.
+    for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
+        OrganismSlot& slot = organism_slots_[i];
+        if (slot.state == SlotState::Active && !slot.organism.phys.alive) {
+            slot.organism.intent = MoveDir::None;
+        }
+    }
+
+    // Removal: ascending slot, after all physiology updates. Dead-at-start is
+    // removed here too.
+    for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
+        OrganismSlot& slot = organism_slots_[i];
+        if (slot.state != SlotState::Active || slot.organism.phys.alive) {
+            continue;
+        }
+        const OrganismId id = slot.organism.id;
+        const Status remove_status = remove_organism(id);
+        if (!remove_status.ok()) {
+            return remove_status;
+        }
+    }
+
+    if (tick_count_ != std::numeric_limits<std::uint64_t>::max()) {
+        ++tick_count_;
     }
     return Status::success();
 }

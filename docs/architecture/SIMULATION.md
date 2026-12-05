@@ -1,11 +1,10 @@
-# NeuralWorld — Simulation, Organism Registry and Spawning (Stage 02.3)
+# NeuralWorld — Simulation, Registry, Spawning and Full Tick (Stage 02.3 + 02.6d)
 
-Версия: 1.0 (реализовано).
+Версия: 1.2 (реализовано).
 Документ описывает `nw::Simulation`: владение World, fixed-capacity реестр
-организмов, cave-first spawning, атомарность группы и state hashing.
-Публичный tick, Sense/Decide integration, Controller invocation, физиология-
-апдейты и смерть не реализованы. Sensors (02.4a), Controller interface (02.4b)
-и private movement helper (02.5b) реализованы отдельно.
+организмов, cave-first spawning, атомарность группы, state hashing и полный
+публичный `tick(Controller&)`. Sensors/Controller/movement реализованы ранее;
+RNG, шум, нейросети и среда отсутствуют.
 
 ## 1. Владение и слои
 
@@ -35,6 +34,7 @@ public:
     Status spawn_initial_group(const Physiology& initial, std::uint32_t count,
                                OrganismId* out_ids, std::size_t out_capacity);
     Status remove_organism(OrganismId id);
+    Status tick(Controller& controller);
 
     std::uint64_t state_hash() const;
 };
@@ -44,7 +44,8 @@ public:
 `PhysiologyTuning` валидирует tuning и сохраняет точную копию. При ошибке `out`
 остаётся невалидным (`world().width() == 0`, 0 организмов, `tick_count()==0`).
 `spawn_*` по-прежнему принимает готовую `Physiology` и не перезаписывает её
-параметрами tuning. `tick_count_` в этом этапе всегда 0 (публичного tick нет).
+параметрами tuning. `tick_count_` увеличивается на 1 после каждого успешного
+полного tick (saturating на `UINT64_MAX`); failed tick не увеличивает.
 
 ## 2. Ёмкости
 
@@ -129,6 +130,47 @@ Preflight (без мутаций):
 3. Если World-удаление не удалось — слот организма **не** освобождается.
 4. Иначе слот → `Free`, payload очищается, generation не меняется.
 
+## 6.1. Полный tick
+
+```cpp
+Status tick(Controller& controller);
+```
+
+Controller инъектируется на каждый tick, не хранится в Simulation, не получает
+World/Simulation и должен быть детерминированным и `noexcept`. Все Sensors и
+все решения собираются до первого Move.
+
+Точный порядок:
+1. **Preflight validation** (read-only, все Active, включая мёртвых): id
+   slot/generation, `physiology_is_valid`, существующее тело, тело 3×3.
+2. **Sense**: `gather_sensors` для всех Active living до первого Controller.
+3. **Decide**: `controller.decide(sensors[slot], organism)` для всех Active
+   living, ascending slot; `present[slot]=1`.
+4. **Move**: `move_phase(commands, present, moved)` с полной validation.
+5. **Physiology**: для Active living ascending slot:
+   `advance_physiology(phys, tuning_, moved[slot] ? tuning_.move_cost_per_tick : 0)`.
+6. **Death marking**: для Active `!alive` → `intent = None`; удаления нет.
+7. **Removal**: для Active `!alive` ascending slot — `remove_organism(id)`.
+8. **Tick counter**: increment с насыщением на `UINT64_MAX`.
+
+- Basal cost списывается каждый living tick. Movement cost — только за
+  фактический успешный шаг (`moved[slot]=1`); blocked и None не оплачиваются.
+- Dead-at-start валидируются preflight, но не Sense/Decide/Move/Physiology;
+  удаляются в Removal.
+- Все живые завершают Physiology до первого Removal; несколько смертей
+  удаляются ascending slot.
+- Staging (локальные fixed arrays): `Sensors[32]` 2048 B, `ActionCommand[32]`
+  32 B, `present[32]` 32 B, `moved[32]` 32 B — ~2144 B. Динамики/FP/RNG/
+  unordered/pointer-order нет.
+- Failure/atomicity: preflight/Sense — без мутаций, Controller не вызван;
+  invalid MoveDir — Controller уже вызван, но Simulation не изменена; Move
+  unexpected failure — возможны частичные moves/intents; Removal failure —
+  возможны частичные removals; rollback нет. Failed tick не инкрементирует
+  counter. После частичного invariant failure caller должен остановить run.
+- Blocked — не ошибка.
+- Controller state не хэшируется/не откатывается; replay требует одинаковой
+  Simulation, tuning, последовательности и детерминированного Controller.
+
 ## 7. State hash
 
 `Simulation::state_hash()` — FNV-1a 64, явные поля, фиксированный порядок:
@@ -150,12 +192,12 @@ Preflight (без мутаций):
 
 ## 8. Что не реализовано
 
-Публичный `tick()`, Sense/Decide integration, вызов Controller из Simulation,
-физиология-апдейты, смерть/удаление по здоровью, среда, нейросети. Sensors,
-Controller interface и private `move_phase` реализованы отдельно; `move_phase`
-применяет уже подготовленные команды и не является tick. `tick_count_` пока не
-инкрементируется. Детали движения — [`MOVEMENT.md`](MOVEMENT.md). `spawn`
-создаёт организмы с заданной вызывающим кодом Physiology.
+RNG/шум сенсоров, нейросети, обучение, генетика, размножение, среда и GUI.
+Полный tick, Sense/Decide, физиология, death marking и removal реализованы;
+Controller не хранится. Детали движения — [`MOVEMENT.md`](MOVEMENT.md),
+контроллера — [`CONTROLLER.md`](CONTROLLER.md), физиологии —
+[`ORGANISM_PHYSIOLOGY.md`](ORGANISM_PHYSIOLOGY.md). RNG state не хэшируется
+(поля RNG нет).
 
 ## 9. Ошибки и MCU
 
@@ -165,4 +207,5 @@ Controller interface и private `move_phase` реализованы отдель
   initial, stale `OrganismId`, слишком маленький output buffer.
 - Fixed-size структуры, отсутствие исключений/RTTI/FP/ОС-зависимостей,
   детерминированный slot order.
-- `simulation.o` compile-only (after Stage 02.6c): C6 — 17 532 B, S3 — 20 464 B.
+- `simulation.o` compile-only (after Stage 02.6d): C6 — 20 928 B, S3 — 25 204 B.
+- Staging RAM (локальные arrays): ~2144 B; это оценка, не stack watermark MCU.

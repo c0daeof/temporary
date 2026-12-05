@@ -15,8 +15,8 @@ namespace nw {
 
 // Owns the physical world and a fixed-capacity biological registry. Simulation
 // is the only bridge between World and organisms; it never exposes a mutable
-// World reference. There is no public tick. Sensors, Controller and the private
-// move_phase are separate Stage 02.4/02.5 pieces.
+// World reference. tick(Controller&) runs the full deterministic lifecycle;
+// Sensors, Controller and move_phase are composed by that tick.
 class Simulation {
 public:
     Simulation() = default;
@@ -47,6 +47,11 @@ public:
 
     // Removes the associated physical body first, then frees the organism slot.
     Status remove_organism(OrganismId id);
+
+    // Full deterministic biological tick. Controller is injected per call and
+    // never stored. See docs/architecture/SIMULATION.md for the phase order and
+    // failure contract.
+    Status tick(Controller& controller);
 
     std::uint64_t state_hash() const;
 

@@ -22,7 +22,8 @@ public:
         const std::array<MoveDir, N>& sequence)
         : sequence_(sequence) {}
 
-    ActionCommand decide(const Sensors&, const Organism& self) const override {
+    ActionCommand decide(const Sensors&, const Organism& self) const
+        noexcept override {
         const std::size_t index = static_cast<std::size_t>(
             self.phys.age_ticks % static_cast<std::uint64_t>(N));
         return ActionCommand{sequence_[index]};

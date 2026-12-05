@@ -16,9 +16,8 @@ struct OrganismId {
     std::uint32_t generation = 0;
 };
 
-// Data only on this stage. Movement is not implemented yet; the enum exists so
-// the later controller/movement stage can fill the field without changing the
-// physiology layer.
+// Movement direction. The Move phase of Simulation::tick consumes this; the
+// physiology layer itself does not implement movement.
 enum class MoveDir : std::uint8_t {
     None = 0,
     N,
@@ -74,8 +73,9 @@ void apply_damage(Physiology& phys, Milli amount);
 //   5. health == 0 -> alive = false.
 //
 // Dead organisms are not updated. No random numbers or environmental inputs.
-// `activity_cost_milli` is an explicit cost injected by the future movement
-// stage; this stage passes 0. Tuning is expected to be valid.
+// `activity_cost_milli` is an explicit cost injected by the Move phase
+// (tuning.move_cost_per_tick only for a successful displacement). Tuning is
+// expected to be valid.
 void advance_physiology(Physiology& phys, const PhysiologyTuning& tuning,
                         Milli activity_cost_milli = 0);
 

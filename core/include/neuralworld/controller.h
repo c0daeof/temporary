@@ -15,13 +15,14 @@ struct ActionCommand {
 // Abstract decision interface. Implementations receive read-only snapshots and
 // have no access to World, Simulation, or mutable simulation state. The
 // Simulation does not own or store a Controller; it is supplied by the caller
-// to a future tick phase.
+// to each tick call. decide() is noexcept: exceptions must not cross the tick
+// boundary.
 class Controller {
 public:
     virtual ~Controller() = default;
 
     virtual ActionCommand decide(const Sensors& sensors,
-                                 const Organism& self) const = 0;
+                                 const Organism& self) const noexcept = 0;
 };
 
 } // namespace nw

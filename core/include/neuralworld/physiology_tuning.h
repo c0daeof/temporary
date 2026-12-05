@@ -62,7 +62,7 @@ inline constexpr PhysiologyTuning kDefaultPhysiologyTuning{
     10,     // basal_cost_per_tick
     50,     // starvation_damage_per_tick
     10,     // regeneration_per_tick
-    20,     // move_cost_per_tick (reserved)
+    20,     // move_cost_per_tick
 };
 
 } // namespace nw

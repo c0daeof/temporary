@@ -20,7 +20,8 @@ using nw::Organism;
 using nw::Sensors;
 
 using DecideSignature = ActionCommand (Controller::*)(const Sensors&,
-                                                      const Organism&) const;
+                                                      const Organism&) const
+    noexcept;
 
 static_assert(std::is_abstract<Controller>::value,
               "Controller must be abstract");
@@ -36,7 +37,8 @@ class FixedController final : public Controller {
 public:
     explicit FixedController(MoveDir direction) : direction_(direction) {}
 
-    ActionCommand decide(const Sensors&, const Organism&) const override {
+    ActionCommand decide(const Sensors&, const Organism&) const
+        noexcept override {
         return ActionCommand{direction_};
     }
 

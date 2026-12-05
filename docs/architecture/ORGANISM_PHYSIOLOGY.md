@@ -1,9 +1,9 @@
-# NeuralWorld — Organism and Fixed-Point Physiology (Stage 02.2)
+# NeuralWorld — Organism and Fixed-Point Physiology (Stage 02.2 + 02.6d)
 
-Версия: 1.0 (реализовано).
-Документ описывает фактическую реализацию биологической сущности и физиологии
-Stage 02.2. Симуляция, реестр организмов, движение, сенсоры и контроллеры не
-реализованы.
+Версия: 1.1 (реализовано).
+Документ описывает биологическую сущность и физиологию; с Stage 02.6d они
+интегрированы в полный `Simulation::tick`. Simulation/реестр/спавн, Sensors,
+Controller и движение реализованы; RNG/шум/нейросети отсутствуют.
 
 ## 1. Границы и зависимости
 
@@ -51,7 +51,8 @@ struct Organism {
 
 - `MoveDir`/`intent` — данные; `intent` обновляется Move-фазой (записывается до
   проверки успеха, blocked movement тоже обновляет, `None` сбрасывает).
-  Движение в этом этапе не реализовано.
+  Move-фаза полного tick реализована и обновляет intent; при смерти death
+  marking сбрасывает intent в `None`.
 - Голод не хранится: `hunger_milli(phys)` возвращает `max_energy - energy`
   (0..max_energy).
 - Организм не дублирует геометрию тела: только `BodyId`.
@@ -85,7 +86,7 @@ kMaxPhysiologyMilli = 1000000; // 1000.0, provisional cap
 | `basal_cost_per_tick` | milli/tick | 0..1 000 000 | базовый расход | основной долгосрочный расход |
 | `starvation_damage_per_tick` | milli/tick | 0..1 000 000 | урон при нуле энергии | 50/tick убивает полное здоровье за ~2 000 тиков |
 | `regeneration_per_tick` | milli/tick | 0..1 000 000 | восстановление при энергии > 0 | медленнее урона голодом |
-| `move_cost_per_tick` | milli/tick | 0..1 000 000 | зарезервировано для движения | 2× basal |
+| `move_cost_per_tick` | milli/tick | 0..1 000 000 | стоимость успешного movement step | оплачивается только при moved=1; blocked/None — нет |
 
 Значения по умолчанию: `100000, 100000, 80000, 100000, 10, 50, 10, 20`.
 Все значения **provisional** и не являются экспериментально подтверждёнными
@@ -106,10 +107,11 @@ kMaxPhysiologyMilli = 1000000; // 1000.0, provisional cap
 5. `age_ticks++` с насыщением на `UINT64_MAX`;
 6. если `health == 0`: `alive = false`.
 
-- `activity_cost_milli` — явный параметр, который будущий этап движения будет
-  передавать (сейчас 0). Отрицательное значение трактуется как 0.
-- `move_cost_per_tick` не списывается автоматически; движение передаст его как
-  `activity_cost_milli` за фактическое перемещение.
+- `activity_cost_milli` — явный параметр. Полный tick передаёт
+  `tuning.move_cost_per_tick` только при успешном физическом перемещении
+  (`moved[slot] == 1`); blocked/None передают 0. Отрицательное значение
+  трактуется как 0.
+- Basal cost списывается каждый living tick.
 - Мёртвый организм не обновляется: энергия, здоровье и возраст не меняются.
 - Дефолтный idle: `initial_energy=80000`, `basal=10/tick` → энергия 0 на тике
   8000; starvation 50/tick применяется уже на тике 8000. При
@@ -117,7 +119,8 @@ kMaxPhysiologyMilli = 1000000; // 1000.0, provisional cap
   первое совпадает с тиком истощения).
 - `apply_damage(phys, amount)` уменьшает здоровье с клампом; `amount <= 0`
   игнорируется; при нуле здоровья — логическая смерть.
-- Физическое удаление тела не входит в этот этап.
+- Полный tick выполняет Death marking и Removal после Physiology; физическое
+  тело удаляется в Removal, intent мёртвого сбрасывается в `None`.
 
 ## 6. Жизненный цикл
 
@@ -154,11 +157,12 @@ kMaxPhysiologyMilli = 1000000; // 1000.0, provisional cap
   снижает здоровье; activity cost больше энергии вызывает starvation в том же
   тике; starvation_damage=0 не уменьшает здоровье.
 
-## 9. Состояние после Stage 02.4b
+## 9. Состояние после Stage 02.6d
 
-В последующих этапах реализованы Simulation/реестр/спавн (02.3), Sensors
-(02.4a) и Controller interface + test-only ScriptedController (02.4b).
-Движение, tick pipeline, обновление физиологии в тике, смерть/удаление по
-здоровью, среда, нейросети, обучение/эволюция не реализованы. `World` не
-изменялся по поведению; `BodyId` вынесен в отдельный заголовок без изменения
-семантики.
+Реализованы Simulation/реестр/спавн (02.3), Sensors (02.4a), Controller
+interface (02.4b), movement helper (02.5b) и полный tick (02.6d):
+Sense → Decide → Move → Physiology → Death marking → Removal → tick counter.
+Движение оплачивается только при успешном `moved`; blocked/None — нет. Смерть
+при health=0, intent сбрасывается, тело удаляется после всех physiology
+обновлений. RNG/шум/нейросети/генетика/размножение/среда не реализованы.
+`World` physics не изменялась.

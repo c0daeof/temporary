@@ -228,7 +228,7 @@ ESP-проверка является **compile-only**: полная линко�
 - Интероцепция: energy/max, health/max, age, alive; плюс body_x/y и
   last_intent.
 - Невалидный/stale BodyId или не-3×3 тело → `false` и `Sensors{}`.
-- Подробности — [`SENSORS.md`](SENSORS.md). Контроллер/tick не реализованы.
+- Подробности — [`SENSORS.md`](SENSORS.md). Controller/tick реализованы в Stage 02.6b–02.6d.
 
 ## 9.5. Controller interface (Stage 02.4b)
 
