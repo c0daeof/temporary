@@ -1,0 +1,372 @@
+#include "neuralworld/world.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+
+namespace nw {
+namespace {
+
+constexpr std::uint64_t kWorldSeedSalt = 0x4E575F574F524C44ULL; // "NW_WORLD"
+
+} // namespace
+
+bool World::dimensions_valid(std::uint32_t width, std::uint32_t height) {
+    if (width == 0 || height == 0) {
+        return false;
+    }
+    const std::uint64_t total = static_cast<std::uint64_t>(width) * height;
+    if (total > kMaxCells) {
+        return false;
+    }
+    return true;
+}
+
+Status World::create(std::uint32_t width, std::uint32_t height,
+                     std::uint64_t seed, World& out) {
+    if (!dimensions_valid(width, height)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid world dimensions");
+    }
+    Rng rng(seed ^ kWorldSeedSalt);
+    return create(width, height, rng, out);
+}
+
+Status World::create(std::uint32_t width, std::uint32_t height,
+                     Rng& rng, World& out) {
+    if (!dimensions_valid(width, height)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid world dimensions");
+    }
+    World world;
+    world.width_ = width;
+    world.height_ = height;
+    generate(world, rng);
+    // Initial generated world must already be stable under the current rule.
+    (void)world.stabilize();
+    out = std::move(world);
+    return Status::success();
+}
+
+bool World::in_bounds(int x, int y) const {
+    return x >= 0 && y >= 0 &&
+           x < static_cast<int>(width_) &&
+           y < static_cast<int>(height_);
+}
+
+bool World::try_index(int x, int y, std::size_t& out) const {
+    if (!in_bounds(x, y)) {
+        return false;
+    }
+    out = static_cast<std::size_t>(y) * width_ + static_cast<std::size_t>(x);
+    return true;
+}
+
+std::size_t World::index_of(int x, int y) const {
+    return static_cast<std::size_t>(y) * width_ + static_cast<std::size_t>(x);
+}
+
+void World::coords_of(std::size_t index, int& x, int& y) const {
+    y = static_cast<int>(index / width_);
+    x = static_cast<int>(index % width_);
+}
+
+CellType World::cell(int x, int y) const {
+    if (!in_bounds(x, y)) {
+        return CellType::Empty;
+    }
+    return cells_[index_of(x, y)];
+}
+
+bool World::is_empty(int x, int y) const {
+    return in_bounds(x, y) && cells_[index_of(x, y)] == CellType::Empty;
+}
+
+bool World::is_solid(int x, int y) const {
+    if (!in_bounds(x, y)) {
+        return true;
+    }
+    return cells_[index_of(x, y)] == CellType::Soil;
+}
+
+Status World::dig(int x, int y) {
+    if (!in_bounds(x, y)) {
+        return Status::error(ErrorCode::InvalidArgument, "dig out of bounds");
+    }
+    const std::size_t idx = index_of(x, y);
+    if (cells_[idx] != CellType::Soil) {
+        return Status::error(ErrorCode::InvalidArgument, "dig target is not soil");
+    }
+    cells_[idx] = CellType::Empty;
+    return stabilize();
+}
+
+Status World::move_soil(int from_x, int from_y, int to_x, int to_y) {
+    if (!in_bounds(from_x, from_y) || !in_bounds(to_x, to_y)) {
+        return Status::error(ErrorCode::InvalidArgument, "move_soil out of bounds");
+    }
+    const int dx = to_x - from_x;
+    const int dy = to_y - from_y;
+    if (dx < -1 || dx > 1 || dy < -1 || dy > 1 || (dx == 0 && dy == 0)) {
+        return Status::error(ErrorCode::InvalidArgument, "move_soil target not adjacent");
+    }
+    const std::size_t from_idx = index_of(from_x, from_y);
+    const std::size_t to_idx = index_of(to_x, to_y);
+    if (cells_[from_idx] != CellType::Soil) {
+        return Status::error(ErrorCode::InvalidArgument, "move_soil source is not soil");
+    }
+    if (cells_[to_idx] != CellType::Empty) {
+        return Status::error(ErrorCode::InvalidArgument, "move_soil target is not empty");
+    }
+    if (body_at(to_x, to_y)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "move_soil target is occupied by a body");
+    }
+    cells_[from_idx] = CellType::Empty;
+    cells_[to_idx] = CellType::Soil;
+    return stabilize();
+}
+
+bool World::unstable(int x, int y) const {
+    if (!in_bounds(x, y)) {
+        return false;
+    }
+    if (cells_[index_of(x, y)] != CellType::Soil) {
+        return false;
+    }
+    if (y == static_cast<int>(height_) - 1) {
+        return false; // bottom row: supported by ground
+    }
+    if (blocks_soil(x, y + 1)) {
+        return false; // supported from below (soil, world edge or a body)
+    }
+    // below is empty: a soil cell falls when it is exposed from above
+    // (no soil directly above) OR when it is a narrow overhang with empty
+    // on both sides. This keeps cave ceilings (soil above) stable while
+    // still allowing unsupported overhangs to collapse.
+    const bool above_soil = (y > 0) && (cells_[index_of(x, y - 1)] == CellType::Soil);
+    const bool left_empty = (x > 0) ? (cells_[index_of(x - 1, y)] == CellType::Empty)
+                                    : true;
+    const bool right_empty = (x + 1 < static_cast<int>(width_))
+                                 ? (cells_[index_of(x + 1, y)] == CellType::Empty)
+                                 : true;
+    if (above_soil && !(left_empty && right_empty)) {
+        return false;
+    }
+    return true;
+}
+
+Status World::stabilize() {
+    const int max_passes = static_cast<int>(height_) + 2;
+    for (int pass = 0; pass < max_passes; ++pass) {
+        bool changed = false;
+        // bottom-up, left-to-right
+        for (int y = static_cast<int>(height_) - 2; y >= 0; --y) {
+            for (int x = 0; x < static_cast<int>(width_); ++x) {
+                if (!unstable(x, y)) {
+                    continue;
+                }
+                const std::size_t from = index_of(x, y);
+                const std::size_t to = index_of(x, y + 1);
+                cells_[from] = CellType::Empty;
+                cells_[to] = CellType::Soil;
+                changed = true;
+            }
+        }
+        if (!changed) {
+            break;
+        }
+    }
+    return Status::success();
+}
+
+const Body& World::body(std::size_t index) const {
+    return bodies_[index];
+}
+
+bool World::body_at(int x, int y, std::size_t ignore_index) const {
+    const std::int64_t px = x;
+    const std::int64_t py = y;
+    for (std::size_t i = 0; i < bodies_.size(); ++i) {
+        if (i == ignore_index) {
+            continue;
+        }
+        const Body& b = bodies_[i];
+        const std::int64_t x0 = b.x;
+        const std::int64_t y0 = b.y;
+        const std::int64_t x1 = x0 + static_cast<std::int64_t>(b.width);
+        const std::int64_t y1 = y0 + static_cast<std::int64_t>(b.height);
+        if (px >= x0 && px < x1 && py >= y0 && py < y1) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool World::blocks_soil(int x, int y) const {
+    if (!in_bounds(x, y)) {
+        return true;
+    }
+    if (cells_[index_of(x, y)] != CellType::Empty) {
+        return true;
+    }
+    return body_at(x, y);
+}
+
+bool World::can_place_body(const Body& b,
+                           std::size_t ignore_index) const {
+    if (b.width <= 0 || b.height <= 0) {
+        return false;
+    }
+    // Compute the far edges in int64 to avoid signed overflow, then require
+    // the whole rectangle to be inside the world before touching cells.
+    const std::int64_t x0 = b.x;
+    const std::int64_t y0 = b.y;
+    const std::int64_t x1 = x0 + static_cast<std::int64_t>(b.width);
+    const std::int64_t y1 = y0 + static_cast<std::int64_t>(b.height);
+    if (x0 < 0 || y0 < 0 ||
+        x1 > static_cast<std::int64_t>(width_) ||
+        y1 > static_cast<std::int64_t>(height_)) {
+        return false;
+    }
+    for (std::int64_t y = y0; y < y1; ++y) {
+        for (std::int64_t x = x0; x < x1; ++x) {
+            if (cells_[index_of(static_cast<int>(x), static_cast<int>(y))] !=
+                CellType::Empty) {
+                return false;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < bodies_.size(); ++i) {
+        if (i == ignore_index) {
+            continue;
+        }
+        const Body& other = bodies_[i];
+        const std::int64_t ox0 = other.x;
+        const std::int64_t oy0 = other.y;
+        const std::int64_t ox1 = ox0 + static_cast<std::int64_t>(other.width);
+        const std::int64_t oy1 = oy0 + static_cast<std::int64_t>(other.height);
+        if (x0 < ox1 && ox0 < x1 && y0 < oy1 && oy0 < y1) {
+            return false;
+        }
+    }
+    return true;
+}
+
+Status World::add_body(const Body& b) {
+    if (!can_place_body(b)) {
+        return Status::error(ErrorCode::InvalidArgument, "cannot place body");
+    }
+    bodies_.push_back(b);
+    return Status::success();
+}
+
+Status World::remove_body(std::size_t index) {
+    if (index >= bodies_.size()) {
+        return Status::error(ErrorCode::InvalidArgument, "body index out of range");
+    }
+    bodies_.erase(bodies_.begin() + static_cast<std::ptrdiff_t>(index));
+    // Freed cells may remove support from soil above; settle locally.
+    return stabilize();
+}
+
+Status World::move_body(std::size_t index, int new_x, int new_y) {
+    if (index >= bodies_.size()) {
+        return Status::error(ErrorCode::InvalidArgument, "body index out of range");
+    }
+    const Body& current = bodies_[index];
+    const std::int64_t dx = static_cast<std::int64_t>(new_x) -
+                            static_cast<std::int64_t>(current.x);
+    const std::int64_t dy = static_cast<std::int64_t>(new_y) -
+                            static_cast<std::int64_t>(current.y);
+    if (dx < -1 || dx > 1 || dy < -1 || dy > 1 || (dx == 0 && dy == 0)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "move_body must move to an adjacent cell");
+    }
+    Body candidate = current;
+    candidate.x = new_x;
+    candidate.y = new_y;
+    if (!can_place_body(candidate, index)) {
+        return Status::error(ErrorCode::InvalidArgument, "cannot move body");
+    }
+    bodies_[index].x = new_x;
+    bodies_[index].y = new_y;
+    // The vacated area may lose support; the newly occupied area blocks soil.
+    return stabilize();
+}
+
+std::uint64_t World::state_hash() const {
+    // True byte-wise FNV-1a 64 over a fixed little-endian encoding of the
+    // world state. Diagnostic/test aid only.
+    std::uint64_t hash = 14695981039346656037ULL;
+    auto mix_byte = [&hash](std::uint8_t byte) {
+        hash ^= static_cast<std::uint64_t>(byte);
+        hash *= 1099511628211ULL;
+    };
+    auto mix_u32 = [&mix_byte](std::uint32_t value) {
+        for (int i = 0; i < 4; ++i) {
+            mix_byte(static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFU));
+        }
+    };
+    mix_u32(width_);
+    mix_u32(height_);
+    for (CellType c : cells_) {
+        mix_byte(static_cast<std::uint8_t>(c));
+    }
+    mix_u32(static_cast<std::uint32_t>(bodies_.size()));
+    for (const Body& b : bodies_) {
+        mix_u32(static_cast<std::uint32_t>(b.x));
+        mix_u32(static_cast<std::uint32_t>(b.y));
+        mix_u32(static_cast<std::uint32_t>(b.width));
+        mix_u32(static_cast<std::uint32_t>(b.height));
+    }
+    return hash;
+}
+
+void World::generate(World& world, Rng& rng) {
+    // Start fully solid.
+    world.cells_.assign(static_cast<std::size_t>(world.width_) * world.height_,
+                        CellType::Soil);
+
+    // Starting cave: simple centered rectangle.
+    const int cave_w = std::max(4, static_cast<int>(world.width_) / 16);
+    const int cave_h = std::max(3, static_cast<int>(world.height_) / 16);
+    int cave_x = (static_cast<int>(world.width_) - cave_w) / 2;
+    int cave_y = (static_cast<int>(world.height_) - cave_h) / 2;
+    if (cave_x < 1) {
+        cave_x = 1;
+    }
+    if (cave_y < 1) {
+        cave_y = 1;
+    }
+    for (int y = cave_y; y < cave_y + cave_h && y < static_cast<int>(world.height_); ++y) {
+        for (int x = cave_x; x < cave_x + cave_w && x < static_cast<int>(world.width_); ++x) {
+            world.cells_[world.index_of(x, y)] = CellType::Empty;
+        }
+    }
+
+    // Natural pockets: a small number of small empty rectangles.
+    const int pockets = 8;
+    for (int i = 0; i < pockets; ++i) {
+        const int pw = 3 + static_cast<int>(rng.uniform_below(4)); // 3..6
+        const int ph = 2 + static_cast<int>(rng.uniform_below(3)); // 2..4
+        if (pw + 2 >= static_cast<int>(world.width_) ||
+            ph + 2 >= static_cast<int>(world.height_)) {
+            continue;
+        }
+        const int px = 2 + static_cast<int>(rng.uniform_below(
+                               static_cast<std::uint64_t>(world.width_) -
+                               static_cast<std::uint64_t>(pw) - 4 + 1));
+        const int py = 2 + static_cast<int>(rng.uniform_below(
+                               static_cast<std::uint64_t>(world.height_) -
+                               static_cast<std::uint64_t>(ph) - 4 + 1));
+        for (int y = py; y < py + ph && y < static_cast<int>(world.height_); ++y) {
+            for (int x = px; x < px + pw && x < static_cast<int>(world.width_); ++x) {
+                world.cells_[world.index_of(x, y)] = CellType::Empty;
+            }
+        }
+    }
+}
+
+} // namespace nw

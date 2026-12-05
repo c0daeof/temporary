@@ -1,0 +1,137 @@
+# NeuralWorld
+
+NeuralWorld — автономная эволюционирующая экосистема, в которой организмы
+воспринимают среду, принимают решения на основе наследуемых нейросетей,
+приобретают индивидуальный опыт, размножаются и эволюционируют. Сложное
+поведение должно возникать из взаимодействия генетики, физиологии, обучения,
+памяти, физического мира и естественного отбора, а не из заранее написанных
+сценариев.
+
+Единый источник требований — [`docs/PROJECT_SPECIFICATION.md`](docs/PROJECT_SPECIFICATION.md).
+План этапов — [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md).
+Правила работы агента — [`docs/AGENT_RULES.md`](docs/AGENT_RULES.md).
+
+**Текущий статус: Stage 00 (технический фундамент).** Симуляции, организмов,
+физики, нейросетей, генетики и поведения пока нет. Реализованы только
+платформенно-независимое ядро и воспроизводимая техническая обвязка.
+
+## Структура
+
+```
+CMakeLists.txt          Корневая сборка (Core + Desktop + tests)
+core/                   Платформенно-независимое ядро (C++17)
+  include/neuralworld/  Публичные заголовки
+  src/                  Реализация: config, rng, log, world
+desktop/                Host-приложение (smoke), без GUI
+tests/                  Модульные тесты и проверка воспроизводимости
+configs/                Примеры конфигурации
+docs/                   Спецификация, дорожная карта, архитектура, отчёты
+```
+
+Существующая документация и файлы `.opencode/` сохранены. Платформенное
+разделение описано в
+[`docs/architecture/TECHNICAL_BASELINE.md`](docs/architecture/TECHNICAL_BASELINE.md).
+
+## Требования к сборке
+
+- CMake >= 3.16
+- Компилятор C++17 (проверено: GCC 15.2.0 и Clang 22.1.3)
+- Ninja или Make (проверено: Ninja 1.9)
+
+На чистом Alpine Linux:
+
+```sh
+apk add --no-cache build-base gcc g++ cmake make ninja git python3 bash linux-headers
+```
+
+Сторонние библиотеки не требуются: Core использует только стандартную
+библиотеку C++17.
+
+## Точные команды
+
+Чистая конфигурация и сборка:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+```
+
+Запуск smoke-программы:
+
+```sh
+./build/desktop/neuralworld_smoke --config configs/default.cfg
+./build/desktop/neuralworld_smoke --seed 42
+```
+
+Коды возврата smoke-программы: `0` — успех, `2` — ошибка аргументов,
+конфигурации или ввода-вывода.
+
+Запуск всех тестов одной командой:
+
+```sh
+ctest --test-dir build --output-on-failure
+```
+
+Сборка только Core:
+
+```sh
+cmake --build build --target nw_core
+```
+
+## Конфигурация
+
+Минимальный формат (только технические параметры, без биологии):
+
+```ini
+# key=value, '#' начинает комментарий
+seed=123456789          # обязательно, десятичный uint64
+log_level=info          # необязательно: debug|info|warning|error|off
+world_width=256         # необязательно, 1..65536
+world_height=128        # необязательно, 1..65536
+```
+
+Неизвестные и повторяющиеся ключи, отсутствие `seed`, нечисловые значения и
+переполнение `uint64` считаются ошибкой. Разбор выполняет Core и не обращается
+к файловой системе: Desktop читает файл и передаёт текст в Core, а на ESP
+конфигурацию можно задать статически.
+
+## Детерминизм
+
+- Seed задаётся явно; системное время не используется.
+- RNG — `xoshiro256**`, инициализируемый `SplitMix64`; состояние из четырёх
+  `uint64` пригодно для сохранения в состоянии мира.
+- Распределения не используют `std::uniform_*_distribution`; равномерные
+  целые строятся явным отбором (rejection sampling).
+- Тесты содержат известные ответы (KAT), не зависящие от компилятора.
+- Проверено: повторяемость в одной сборке, идентичность вывода сборок GCC 15.2
+  и Clang 22.1 на одной платформе, compile-only сборка Core для ESP32-C6 и
+  ESP32-S3. Запуск на реальном MCU и полная межплатформенная детерминированность
+  будущей симуляции пока не доказаны.
+
+## ESP32
+
+Core компилируется для обоих целевых профилей (compile-only, без линковки
+приложения и без запуска на плате):
+
+```sh
+source /opt/esp/esp-idf/activate.sh
+riscv32-esp-elf-g++   -std=c++17 -Os -fno-exceptions -fno-rtti \
+  -march=rv32imac_zicsr_zifencei -mabi=ilp32 -Icore/include \
+  -c core/src/rng.cpp -o /tmp/rng_c6.o
+
+xtensa-esp32s3-elf-g++ -std=c++17 -Os -fno-exceptions -fno-rtti -mlongcalls \
+  -Icore/include -c core/src/rng.cpp -o /tmp/rng_s3.o
+```
+
+Провижининг toolchain на Alpine/musl выполняет
+`.opencode/skills/esp-idf-build/scripts/setup-esp-idf-alpine.sh`. Замечание:
+файл содержит CRLF-переводы строк; запускать его нужно через копию без `\r`
+(подробности и ограничения — в отчёте Stage 00).
+
+## Документы
+
+- [`docs/architecture/TECHNICAL_BASELINE.md`](docs/architecture/TECHNICAL_BASELINE.md) — технические решения Stage 00.
+- [`docs/reports/STAGE_00_REPORT.md`](docs/reports/STAGE_00_REPORT.md) — фактические результаты Stage 00.
+- [`docs/PROJECT_SPECIFICATION.md`](docs/PROJECT_SPECIFICATION.md) — спецификация.
+- [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md) — дорожная карта.
+- [`docs/AGENT_RULES.md`](docs/AGENT_RULES.md) — правила работы агента.

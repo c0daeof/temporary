@@ -1,0 +1,19 @@
+add_executable(nw_tests
+    test_main.cpp
+    test_config.cpp
+    test_log.cpp
+    test_rng.cpp
+    test_world.cpp
+)
+
+target_link_libraries(nw_tests PRIVATE nw_core)
+
+add_test(NAME unit_tests COMMAND nw_tests)
+
+add_test(
+    NAME smoke_reproducibility
+    COMMAND ${CMAKE_COMMAND}
+        -DSMOKE_EXE=$<TARGET_FILE:neuralworld_smoke>
+        -DCFG_FILE=${CMAKE_SOURCE_DIR}/configs/default.cfg
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/smoke_repro.cmake
+)

@@ -1,0 +1,33 @@
+# Build directories
+build/
+build-*/
+cmake-build-*/
+
+# Object files and binaries
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+
+# CMake noise
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+
+# Editor/OS
+.DS_Store
+*.swp
+
+# Tooling artifacts (opencode local environment)
+.opencode/node_modules/
+.opencode/package.json
+.opencode/package-lock.json
+.opencode/bun.lock
+
+# Archives / local exports
+*.zip
+*.tar
+*.tar.gz
+*.tgz

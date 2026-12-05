@@ -1,0 +1,12 @@
+add_library(nw_core STATIC
+    src/config.cpp
+    src/log.cpp
+    src/rng.cpp
+    src/world.cpp
+)
+
+target_include_directories(nw_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+)
+
+target_compile_features(nw_core PUBLIC cxx_std_17)
