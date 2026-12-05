@@ -801,8 +801,9 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 
 ## 12. Ограничения этого аудита
 
-- Core, публичный API, биологические правила, timestep, детерминизм и тесты не
-  изменялись. Фактические изменения Stage 02.7.1: `.gitignore`,
+- Core, публичный API, биологические правила, timestep, детерминизм и
+  Core-тесты не изменялись; resolver-тесты (`tools/test_windows_dll_resolver.py`)
+  дополнялись. Фактические изменения Stage 02.7.1: `.gitignore`,
   `CMakeLists.txt`; добавлены `CMakePresets.json`,
   `cmake/toolchains/mingw-w64.cmake`, `cmake/windows_system_dlls.txt`,
   `probe/` (probe executable, A/B/C и cycle fixtures),
