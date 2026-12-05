@@ -3,6 +3,9 @@ build/
 build-*/
 cmake-build-*/
 
+# Generated Windows package
+dist/
+
 # Object files and binaries
 *.o
 *.a

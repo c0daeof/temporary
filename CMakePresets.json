@@ -1,0 +1,52 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "linux-native",
+      "displayName": "Linux native (Ninja, Release)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/linux-native",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "NEURALWORLD_BUILD_WINDOWS_PROBE": "OFF"
+      }
+    },
+    {
+      "name": "windows-x64-mingw-core",
+      "displayName": "Windows x64 MinGW core/probe (Ninja, Release)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/windows-x64-mingw-core",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-w64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BUILD_TESTING": "ON",
+        "NEURALWORLD_BUILD_WINDOWS_PROBE": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "linux-native",
+      "configurePreset": "linux-native"
+    },
+    {
+      "name": "windows-x64-mingw-core",
+      "configurePreset": "windows-x64-mingw-core"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "linux-native",
+      "configurePreset": "linux-native",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

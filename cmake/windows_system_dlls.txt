@@ -1,0 +1,17 @@
+# TEMPORARY Stage 02.7.1 proof allowlist. Not the final Desktop allowlist.
+# API-set DLLs (api-ms-win-*.dll, ext-ms-win-*.dll) are handled separately.
+KERNEL32.dll
+USER32.dll
+GDI32.dll
+SHELL32.dll
+OLE32.dll
+OLEAUT32.dll
+ADVAPI32.dll
+WS2_32.dll
+IMM32.dll
+SETUPAPI.dll
+VERSION.dll
+WINMM.dll
+DXGI.dll
+D3D11.dll
+MSVCRT.dll

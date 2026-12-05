@@ -1,0 +1,3 @@
+LIBRARY CycleA
+EXPORTS
+    nw_probe_cycle_a_value

@@ -12,6 +12,9 @@ endif()
 
 include(CTest)
 
+option(NEURALWORLD_BUILD_WINDOWS_PROBE
+    "Build Stage 02.7.1 Windows PE probe and DLL fixtures" OFF)
+
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(
         -Wall
@@ -28,4 +31,8 @@ add_subdirectory(desktop)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)
+endif()
+
+if(NEURALWORLD_BUILD_WINDOWS_PROBE)
+    add_subdirectory(probe)
 endif()
