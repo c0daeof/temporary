@@ -3,14 +3,16 @@
 Версия: 3.0 (approved architecture, final specification).
 Статус: **архитектура утверждена**. Stage 02.1 (stable `BodyId`), Stage 02.2
 (organism + fixed-point physiology), Stage 02.3
-(Simulation/registry/spawning), Stage 02.4a (Sensors) и Stage 02.4b
-(Controller interface) реализованы. Move-фаза и последующие этапы не начаты.
-Отчёты:
+(Simulation/registry/spawning), Stage 02.4a (Sensors), Stage 02.4b
+(Controller interface) и Stage 02.5b (private movement helper) реализованы.
+Полный tick, Sense/Decide integration, физиология/death/removal и последующие
+этапы не начаты. Отчёты:
 [`02.1`](../reports/STAGE_02_1_REPORT.md),
 [`02.2`](../reports/STAGE_02_2_REPORT.md),
 [`02.3`](../reports/STAGE_02_3_REPORT.md),
 [`02.4a`](../reports/STAGE_02_4A_REPORT.md),
-[`02.4b`](../reports/STAGE_02_4B_REPORT.md).
+[`02.4b`](../reports/STAGE_02_4B_REPORT.md),
+[`02.5b`](../reports/STAGE_02_5B_REPORT.md).
 Документ фиксирует утверждённые решения по миграции `BodyId`, ёмкостям,
 детерминированному размещению, инъекции контроллера, provisional-константам и
 сенсорным пробам.

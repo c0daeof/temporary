@@ -27,6 +27,25 @@ void mix_u64(std::uint64_t& hash, std::uint64_t value) {
     }
 }
 
+bool direction_vector(MoveDir direction, int& dx, int& dy) {
+    switch (direction) {
+    case MoveDir::None: dx = 0; dy = 0; return true;
+    case MoveDir::N:    dx = 0; dy = -1; return true;
+    case MoveDir::NE:   dx = 1; dy = -1; return true;
+    case MoveDir::E:    dx = 1; dy = 0; return true;
+    case MoveDir::SE:   dx = 1; dy = 1; return true;
+    case MoveDir::S:    dx = 0; dy = 1; return true;
+    case MoveDir::SW:   dx = -1; dy = 1; return true;
+    case MoveDir::W:    dx = -1; dy = 0; return true;
+    case MoveDir::NW:   dx = -1; dy = -1; return true;
+    }
+    return false;
+}
+
+bool valid_present_value(std::uint8_t value) {
+    return value == 0 || value == 1;
+}
+
 } // namespace
 
 Status Simulation::create(const Config& config, Simulation& out) {
@@ -237,6 +256,93 @@ Status Simulation::remove_organism(OrganismId id) {
     slot->state = SlotState::Free;
     slot->organism = Organism{};
     --active_organisms_;
+    return Status::success();
+}
+
+Status Simulation::move_phase(
+    const std::array<ActionCommand, nw::kMaxOrganisms>& commands,
+    const std::array<std::uint8_t, nw::kMaxOrganisms>& present) {
+    if (world_.width() == 0) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "simulation is not initialized");
+    }
+    for (std::uint8_t value : present) {
+        if (!valid_present_value(value)) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "invalid presence mask value");
+        }
+    }
+
+    // Validation pass: no mutation.
+    for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
+        const OrganismSlot& slot = organism_slots_[i];
+        if (slot.state != SlotState::Active) {
+            continue;
+        }
+        const Organism& organism = slot.organism;
+        if (!organism.phys.alive) {
+            continue;
+        }
+        if (present[i] != 1) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "missing decision for living organism");
+        }
+        int dx = 0;
+        int dy = 0;
+        if (!direction_vector(commands[i].move, dx, dy)) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "invalid move direction");
+        }
+        if (organism.id.slot != i ||
+            organism.id.generation != slot.generation) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "organism id does not match registry slot");
+        }
+        const Body* body = world_.body(organism.body);
+        if (body == nullptr) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "invalid or stale organism body id");
+        }
+        if (body->width != 3 || body->height != 3) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "organism body must be 3x3");
+        }
+    }
+
+    // Apply pass: deterministic ascending slot order.
+    for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
+        OrganismSlot& slot = organism_slots_[i];
+        if (slot.state != SlotState::Active) {
+            continue;
+        }
+        Organism& organism = slot.organism;
+        if (!organism.phys.alive) {
+            continue;
+        }
+
+        organism.intent = commands[i].move;
+        if (commands[i].move == MoveDir::None) {
+            continue;
+        }
+
+        int dx = 0;
+        int dy = 0;
+        (void)direction_vector(commands[i].move, dx, dy);
+        const Body* body = world_.body(organism.body);
+        if (body == nullptr) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "invalid or stale organism body id");
+        }
+        const Body candidate{body->x + dx, body->y + dy, 3, 3};
+        if (!world_.can_place_body(candidate, organism.body)) {
+            continue; // expected blocked movement
+        }
+        const Status status =
+            world_.move_body(organism.body, candidate.x, candidate.y);
+        if (!status.ok()) {
+            return status; // invariant violation after successful preflight
+        }
+    }
     return Status::success();
 }
 

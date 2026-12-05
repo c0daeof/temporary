@@ -3,8 +3,9 @@
 Версия: 1.0 (реализовано).
 Документ описывает `nw::Simulation`: владение World, fixed-capacity реестр
 организмов, cave-first spawning, атомарность группы и state hashing.
-Движение, контроллеры, сенсоры, tick, физиология-апдейты и смерть не
-реализованы.
+Публичный tick, Sense/Decide integration, Controller invocation, физиология-
+апдейты и смерть не реализованы. Sensors (02.4a), Controller interface (02.4b)
+и private movement helper (02.5b) реализованы отдельно.
 
 ## 1. Владение и слои
 
@@ -138,9 +139,12 @@ Preflight (без мутаций):
 
 ## 8. Что не реализовано
 
-`tick()`, контроллеры, `ActionCommand`, сенсоры, движение, физиология-апдейты,
-смерть/удаление по здоровью, среда, нейросети. `spawn` создаёт организмы с
-заданной вызывающим кодом Physiology; дальнейшие тики — Stage 02.4+.
+Публичный `tick()`, Sense/Decide integration, вызов Controller из Simulation,
+физиология-апдейты, смерть/удаление по здоровью, среда, нейросети. Sensors,
+Controller interface и private `move_phase` реализованы отдельно; `move_phase`
+применяет уже подготовленные команды и не является tick. Детали движения —
+[`MOVEMENT.md`](MOVEMENT.md). `spawn` создаёт организмы с заданной вызывающим
+кодом Physiology.
 
 ## 9. Ошибки и MCU
 
@@ -150,4 +154,4 @@ Preflight (без мутаций):
   initial, stale `OrganismId`, слишком маленький output buffer.
 - Fixed-size структуры, отсутствие исключений/RTTI/FP/ОС-зависимостей,
   детерминированный slot order.
-- `simulation.o` compile-only: C6 — 11 428 B, S3 — 13 652 B.
+- `simulation.o` compile-only (after Stage 02.5b): C6 — 14 164 B, S3 — 15 328 B.

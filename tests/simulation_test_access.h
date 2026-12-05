@@ -1,0 +1,83 @@
+#ifndef NEURALWORLD_TESTS_SIMULATION_TEST_ACCESS_H
+#define NEURALWORLD_TESTS_SIMULATION_TEST_ACCESS_H
+
+#include <array>
+#include <cstdint>
+
+#include "neuralworld/controller.h"
+#include "neuralworld/simulation.h"
+#include "neuralworld/world.h"
+#include "world_test_access.h"
+
+namespace nw {
+
+// Test-only access seam declared as a friend in Simulation. Defined once in
+// this shared header to avoid ODR conflicts across test translation units.
+// Not part of the public API.
+struct SimulationTestAccess {
+    static void set_generation(Simulation& sim, std::uint32_t slot,
+                               std::uint32_t generation) {
+        if (slot < nw::kMaxOrganisms) {
+            sim.organism_slots_[slot].generation = generation;
+        }
+    }
+
+    static Status run_move_phase(
+        Simulation& sim,
+        const std::array<ActionCommand, nw::kMaxOrganisms>& commands,
+        const std::array<std::uint8_t, nw::kMaxOrganisms>& present) {
+        return sim.move_phase(commands, present);
+    }
+
+    static World& world_mut(Simulation& sim) { return sim.world_; }
+
+    static Organism* organism_slot(Simulation& sim, std::uint32_t slot) {
+        if (slot >= nw::kMaxOrganisms) {
+            return nullptr;
+        }
+        Simulation::OrganismSlot& entry = sim.organism_slots_[slot];
+        if (entry.state != Simulation::SlotState::Active) {
+            return nullptr;
+        }
+        return &entry.organism;
+    }
+
+    // Test fixture helper: clear the target 3x3 footprint, register a physical
+    // body, and install an active organism in a Free slot.
+    static bool install_organism(Simulation& sim, std::uint32_t slot, int x,
+                                 int y, const Physiology& physiology,
+                                 MoveDir intent,
+                                 std::uint32_t generation = 1) {
+        if (slot >= nw::kMaxOrganisms || generation == 0) {
+            return false;
+        }
+        Simulation::OrganismSlot& entry = sim.organism_slots_[slot];
+        if (entry.state != Simulation::SlotState::Free) {
+            return false;
+        }
+        for (int dy = 0; dy < 3; ++dy) {
+            for (int dx = 0; dx < 3; ++dx) {
+                if (!WorldTestAccess::set_cell(sim.world_, x + dx, y + dy,
+                                               CellType::Empty)) {
+                    return false;
+                }
+            }
+        }
+        BodyId body{};
+        if (!sim.world_.add_body(Body{x, y, 3, 3}, body).ok()) {
+            return false;
+        }
+        entry.generation = generation;
+        entry.state = Simulation::SlotState::Active;
+        entry.organism.id = OrganismId{slot, generation};
+        entry.organism.body = body;
+        entry.organism.phys = physiology;
+        entry.organism.intent = intent;
+        ++sim.active_organisms_;
+        return true;
+    }
+};
+
+} // namespace nw
+
+#endif // NEURALWORLD_TESTS_SIMULATION_TEST_ACCESS_H

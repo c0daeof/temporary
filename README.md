@@ -15,9 +15,10 @@ NeuralWorld — автономная эволюционирующая экоси
 Реализованы платформенно-независимое ядро, конфигурация, детерминированный RNG,
 тесты, клеточный мир, stable `BodyId` (Stage 02.1), модель организма и
 fixed-point физиология (Stage 02.2), `Simulation` с реестром организмов,
-cave-first спавном и state hashing (Stage 02.3), read-only сенсоры (Stage 02.4a)
-и Controller interface + test-only ScriptedController (Stage 02.4b). Движение,
-tick, смерть, нейросети, генетика, растения и поведение пока не реализованы.
+cave-first спавном и state hashing (Stage 02.3), read-only сенсоры (Stage 02.4a),
+Controller interface (Stage 02.4b) и private movement helper (Stage 02.5b).
+Публичный tick, физиология-апдейты, смерть, нейросети, генетика, растения и
+поведение пока не реализованы.
 
 ## Структура
 
@@ -141,6 +142,7 @@ xtensa-esp32s3-elf-g++ -std=c++17 -Os -fno-exceptions -fno-rtti -mlongcalls \
 - [`docs/architecture/SIMULATION.md`](docs/architecture/SIMULATION.md) — Simulation, реестр, спавн, атомарность.
 - [`docs/architecture/SENSORS.md`](docs/architecture/SENSORS.md) — сенсорные пробы и семантика.
 - [`docs/architecture/CONTROLLER.md`](docs/architecture/CONTROLLER.md) — Controller, ActionCommand, intent semantics.
+- [`docs/architecture/MOVEMENT.md`](docs/architecture/MOVEMENT.md) — private movement helper, конфликты, stabilization.
 - [`docs/reports/STAGE_00_REPORT.md`](docs/reports/STAGE_00_REPORT.md) — фактические результаты Stage 00.
 - [`docs/reports/STAGE_01_REPORT.md`](docs/reports/STAGE_01_REPORT.md) — фактические результаты Stage 01.
 - [`docs/reports/STAGE_02_1_REPORT.md`](docs/reports/STAGE_02_1_REPORT.md) — Stage 02.1 BodyId.
@@ -148,6 +150,7 @@ xtensa-esp32s3-elf-g++ -std=c++17 -Os -fno-exceptions -fno-rtti -mlongcalls \
 - [`docs/reports/STAGE_02_3_REPORT.md`](docs/reports/STAGE_02_3_REPORT.md) — Stage 02.3 Simulation/спавн.
 - [`docs/reports/STAGE_02_4A_REPORT.md`](docs/reports/STAGE_02_4A_REPORT.md) — Stage 02.4a сенсоры.
 - [`docs/reports/STAGE_02_4B_REPORT.md`](docs/reports/STAGE_02_4B_REPORT.md) — Stage 02.4b Controller.
+- [`docs/reports/STAGE_02_5B_REPORT.md`](docs/reports/STAGE_02_5B_REPORT.md) — Stage 02.5b movement helper.
 - [`docs/PROJECT_SPECIFICATION.md`](docs/PROJECT_SPECIFICATION.md) — спецификация.
 - [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md) — дорожная карта.
 - [`docs/AGENT_RULES.md`](docs/AGENT_RULES.md) — правила работы агента.

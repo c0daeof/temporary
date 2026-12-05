@@ -1,0 +1,144 @@
+# NeuralWorld — Movement Phase (Stage 02.5b)
+
+Версия: 1.0 (реализовано).
+Документ описывает private `Simulation::move_phase` — применение уже
+подготовленных `ActionCommand`. Tick, Sense/Decide, Controller invocation,
+физиология, смерть, removal, RNG и нейросети не реализованы.
+
+## 1. API и staging
+
+```cpp
+// simulation.h, private
+Status move_phase(
+    const std::array<ActionCommand, nw::kMaxOrganisms>& commands,
+    const std::array<std::uint8_t, nw::kMaxOrganisms>& present);
+```
+
+- Индекс массива — organism slot (0..31).
+- `present[slot]` ∈ {0,1}; проверяется для всех слотов.
+- Каждый active и living организм обязан иметь `present[slot] == 1`.
+  Отсутствующая команда — `InvalidArgument`, не `None`.
+- Команды/present для inactive и dead игнорируются (кроме глобальной проверки
+  present 0/1); dead не валидируется по command/BodyId.
+- Оба массива передаются по `const&`; хранилище fixed-capacity (32 байта
+  команд + 32 байта present).
+- `move_phase` private; публичного `Simulation::tick()` нет. Controller не
+  вызывается и не хранится.
+
+## 2. Validation pass (без мутаций)
+
+Порядок:
+1. `world_.width() == 0` → `InvalidArgument` (Simulation не инициализирована).
+2. Все `present[i]` должны быть 0 или 1.
+3. Для каждого active living организма по возрастанию slot:
+   - `present[slot] == 1`, иначе `InvalidArgument`;
+   - MoveDir — один из `None,N,NE,E,SE,S,SW,W,NW` (explicit switch), иначе
+     `InvalidArgument`;
+   - `organism.id.slot == slot` и `id.generation == slot.generation`;
+   - `world_.body(organism.body)` существует;
+   - тело ровно 3×3.
+4. Dead/inactive пропускаются полностью.
+
+Любая ошибка возвращается до первого intent/move: даже invalid в позднем слоте
+не позволяет ранним организмам измениться.
+
+## 3. Apply pass (ascending slot order)
+
+Для каждого active living организма:
+1. `organism.intent = commands[slot].move` — **до** попытки.
+2. `None` → без перемещения.
+3. `(dx,dy)` из explicit switch.
+4. Текущая позиция из `world_.body`.
+5. Candidate — 3×3 с top-left `(x+dx, y+dy)`.
+6. `world_.can_place_body(candidate, organism.body)`:
+   - `false` → штатная блокировка; intent уже обновлён; переход к следующему;
+   - `true` → `world_.move_body(...)`.
+7. Неожиданный отказ `move_body` после успешного preflight → вернуть Status
+   (нарушение инварианта); rollback не реализован.
+
+Успешный move сохраняет World stabilization (`move_body` вызывает
+`stabilize()`); более поздние организмы видят изменённый World.
+
+## 4. Направления и геометрия
+
+| Dir | dx | dy |
+|---|---:|---:|
+| N  | 0 | -1 |
+| NE | 1 | -1 |
+| E  | 1 | 0 |
+| SE | 1 | 1 |
+| S  | 0 | 1 |
+| SW | -1 | 1 |
+| W  | -1 | 0 |
+| NW | -1 | -1 |
+| None | 0 | 0 (без движения) |
+
+- Одна команда — ровно один шаг, весь 3×3.
+- Final footprint: in bounds, только Empty, без пересечения тел.
+- Нет tunnelling/teleport/multi-cell.
+- Диагональ проверяет только final footprint; swept path не проверяется.
+  Corner cutting разрешён, если final валиден; это осознанное следствие.
+- `None` сбрасывает intent в None.
+
+## 5. Детерминированные конфликты
+
+- Обработка строго ascending organism slot; не по порядку построения массива.
+- **Одинаковый/пересекающийся destination:** ранний успешный move меняет World,
+  поздний видит тело и блокируется. Ранний blocked move не резервирует
+  candidate; поздний может пройти, если его final footprint валиден относительно
+  фактического World.
+- **Swap:** невозможен. A целится в позицию B, B — в A; A блокируется телом B,
+  B — всё ещё стоящим A; оба остаются, intents обновляются.
+- **Освобождение:** 3×3 за один шаг не может полностью освободить старый
+  footprint — новый всегда перекрывает его. Поздний организм может использовать
+  только реально освобождённые клетки/колонку, если его final footprint не
+  перекрывает новое положение раннего.
+- **Точный старый footprint:** занять его вторым 3×3 в том же one-cell phase
+  геометрически невозможно (любая валидная стартовая позиция второго тела
+  перекрывает первое до/после move). Тест фиксирует ближайший валидный случай:
+  target, перекрывающий новое положение, блокируется.
+- Blocked movement — штатный исход, не Status-ошибка и без diagnostic.
+
+## 6. Ошибки и инварианты
+
+- `InvalidArgument` (до мутаций): неинициализированная Simulation, invalid
+  presence, missing decision, invalid MoveDir, несовпадение OrganismId,
+  stale/invalid BodyId, тело не 3×3.
+- Blocked — не ошибка.
+- `move_body` failure после успешного preflight — invariant violation;
+  возвращается Status, откат не выполняется.
+- Валидация всех входов до apply исключает частичные изменения при invalid
+  входе.
+
+## 7. Хэши и состояние
+
+- Успешный move меняет World hash (позиция тела, возможная стабилизация) и
+  Simulation hash (intent + World).
+- Blocked меняет только Simulation hash (intent), World hash неизменен.
+- `None` при ненулевом intent меняет только Simulation hash; World неизменен.
+- Invalid input — оба hash неизменны.
+- Идентичные начальные состояния/команды → одинаковые позиции/intents/hashes.
+- Порядок определяется slot, не порядком заполнения массивов.
+
+## 8. Память, MCU, ограничения
+
+- `commands`/`present` — fixed `std::array` по 32; без динамических контейнеров,
+  FP, RNG, timestamps, unordered и pointer-order.
+- Нормальный success/blocked путь не аллоцирует. `Status::error` использует
+  `std::string` и может аллоцировать только на exceptional/invalid путях.
+- `World::move_body` вызывает full-map `stabilize` после каждого успешного move;
+  до 32 раз за фазу. Детерминированно, но стоимость не оптимизировалась.
+- Runtime MCU/RAM не измерялись; проверка compile-only.
+- Нет tick, Sense/Decide, Controller invocation, физиологии/energy cost,
+  возраста, смерти/removal, RNG/шума, нейросетей.
+- Test seam: `tests/simulation_test_access.h` (friend) позволяет вызывать
+  private move_phase и готовить controlled fixtures; публичный API не менялся.
+
+## 9. Тесты
+
+20 новых тестов `tests/test_movement.cpp`: все 8 направлений, None, blocked
+Soil/bounds/body, diagonal corner-cut success/failure, overlapping destinations,
+blocked-command-no-reservation, swap, vacated edge, moved-footprint overlap,
+invalid direction, missing decision, stale BodyId, later-slot validation,
+dead skip, invalid presence, hash/determinism, soil-stabilization integration.
+Подробности — в `docs/reports/STAGE_02_5B_REPORT.md`.

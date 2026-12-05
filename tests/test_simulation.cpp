@@ -10,16 +10,7 @@
 #include "neuralworld/physiology_tuning.h"
 #include "neuralworld/simulation.h"
 #include "neuralworld/world.h"
-
-namespace nw {
-// Test-only access seam declared as a friend in Simulation.
-struct SimulationTestAccess {
-    static void set_generation(Simulation& sim, std::uint32_t slot,
-                               std::uint32_t generation) {
-        sim.organism_slots_[slot].generation = generation;
-    }
-};
-} // namespace nw
+#include "simulation_test_access.h"
 
 namespace {
 

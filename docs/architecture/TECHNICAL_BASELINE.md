@@ -244,6 +244,22 @@ ESP-проверка является **compile-only**: полная линко�
 - Нет tick, движения, физиология-апдейтов, RNG/шума. Подробности —
   [`CONTROLLER.md`](CONTROLLER.md).
 
+## 9.6. Movement helper (Stage 02.5b)
+
+- Private `Simulation::move_phase(const std::array<ActionCommand,32>& commands,
+  const std::array<uint8_t,32>& present)` — не публичный tick.
+- Validation pass: initialized Simulation, present 0/1, для active living —
+  decision present, valid MoveDir, OrganismId matches slot, valid 3×3 BodyId;
+  любые ошибки → `InvalidArgument` до мутаций.
+- Apply pass ascending slot: intent = command перед попыткой; None без движения;
+  `can_place_body` preflight; blocked — штатный исход; `move_body` сохраняет
+  soil stabilization; неожиданный failure — invariant Status.
+- Детерминированные конфликты: ранние успешные move блокируют поздние; blocked
+  не резервирует candidate; swap невозможен; diagonal проверяет только final
+  footprint (corner-cut разрешён).
+- Fixed arrays (32+32 байта); без динамики/FP/RNG. `Status` на exceptional paths
+  может аллоцировать `std::string`. Подробности — [`MOVEMENT.md`](MOVEMENT.md).
+
 ## 10. Открытые риски и технический долг
 
 1. Полная интеграция Core в ESP-IDF-приложение (CMake-компонент, линковка,

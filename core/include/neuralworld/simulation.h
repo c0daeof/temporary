@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include "neuralworld/config.h"
+#include "neuralworld/controller.h"
 #include "neuralworld/limits.h"
 #include "neuralworld/organism.h"
 #include "neuralworld/world.h"
@@ -14,7 +15,8 @@ namespace nw {
 
 // Owns the physical world and a fixed-capacity biological registry. Simulation
 // is the only bridge between World and organisms; it never exposes a mutable
-// World reference. Stage 02.3 has no tick/controller/sensor/movement behavior.
+// World reference. There is no public tick. Sensors, Controller and the private
+// move_phase are separate Stage 02.4/02.5 pieces.
 class Simulation {
 public:
     Simulation() = default;
@@ -72,6 +74,13 @@ private:
     // without changing World or the registry.
     Status preflight(const Physiology& initial, std::uint32_t count,
                      std::array<Body, nw::kMaxOrganisms>& positions) const;
+
+    // Applies already-staged decisions in ascending organism-slot order.
+    // Validates the complete input before mutating anything. Private; not a
+    // public Simulation API and not a tick.
+    Status move_phase(
+        const std::array<ActionCommand, nw::kMaxOrganisms>& commands,
+        const std::array<std::uint8_t, nw::kMaxOrganisms>& present);
 
     // Test-only access seam for generation-wrap retirement. Not public API.
     friend struct SimulationTestAccess;
