@@ -19,3 +19,6 @@
 | `STAGE_09.md` | Эволюция и длительные эксперименты | Не подготовлен |
 | `STAGE_10.md` | Desktop-интерфейс и сохранения (Desktop Laboratory) | Не подготовлен |
 | `STAGE_11.md` | Переносимость и ESP | Не подготовлен |
+
+Дизайн Stage 02.7: [`STAGE_02_7_DESIGN.md`](STAGE_02_7_DESIGN.md) — архитектурный
+аудит и план Desktop Foundation.
