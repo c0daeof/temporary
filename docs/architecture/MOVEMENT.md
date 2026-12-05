@@ -147,25 +147,31 @@ successful → позиция изменена, moved=1. При validation failu
 - Идентичные начальные состояния/команды → одинаковые позиции/intents/hashes.
 - Порядок определяется slot, не порядком заполнения массивов.
 
-## 8. Память, MCU, ограничения
+## 8. Память, MCU, ограничения helper
 
-- `commands`/`present` — fixed `std::array` по 32; без динамических контейнеров,
-  FP, RNG, timestamps, unordered и pointer-order.
+- `commands`/`present`/`moved` — fixed `std::array` по 32; без динамических
+  контейнеров, FP, RNG, timestamps, unordered и pointer-order.
 - Нормальный success/blocked путь не аллоцирует. `Status::error` использует
   `std::string` и может аллоцировать только на exceptional/invalid путях.
 - `World::move_body` вызывает full-map `stabilize` после каждого успешного move;
-  до 32 раз за фазу. Детерминированно, но стоимость не оптимизировалась.
+  это свойство helper’а, детерминированное, но не оптимизировалось.
+- `move_phase` остаётся **private**. Публичный интерфейс полного шага —
+  `Status Simulation::tick(Controller&)`.
+- `move_phase` только применяет уже подготовленные команды: он не выполняет
+  Sense/Decide, не вызывает Controller, не обновляет physiology/age, не
+  выполняет death marking/removal. Эти фазы реализованы в полном tick
+  (Stage 02.6d), а не в helper.
+- Стоимость успешного движения начисляется physiology-фазой tick по
+  `moved[slot]`, а не самим helper’ом.
 - Runtime MCU/RAM не измерялись; проверка compile-only.
-- Нет tick, Sense/Decide, Controller invocation, физиологии/energy cost,
-  возраста, смерти/removal, RNG/шума, нейросетей.
 - Test seam: `tests/simulation_test_access.h` (friend) позволяет вызывать
   private move_phase и готовить controlled fixtures; публичный API не менялся.
 
 ## 9. Тесты
 
-До Stage 02.6b было 20 тестов; добавлено 13 outcome-тестов: moved=1 для всех 8
-направлений, moved=0 для None/blocked Soil/bounds/body/dead/inactive, нулевые
-неактивные элементы, invalid MoveDir/missing decision/stale BodyId с полностью
-нулевым moved и неизменной Simulation, смешанный сценарий успех/блокировка по
-слотам и повторяемость moved/state_hash. Всего 33 movement-теста.
-Подробности — в `docs/reports/STAGE_02_5B_REPORT.md`.
+- Специфичные для `move_phase`: 33 теста `tests/test_movement.cpp`
+  (включая 13 outcome-тестов Stage 02.6b).
+- Полный tick: 31 тест `tests/test_tick.cpp` (Stage 02.6d), включая Sense/Decide
+  staging, movement cost, physiology, death/removal и 500-tick determinism.
+- Всего в проекте 227 тестов. Подробности: `STAGE_02_5B_REPORT.md`,
+  `STAGE_02_6B_REPORT.md`, `STAGE_02_6D_REPORT.md`.

@@ -17,7 +17,8 @@ Sense→Decide→Move→Physiology→Death→Removal, tick counter. RNG/шум/�
 - `core/include/neuralworld/organism.h` — актуальные комментарии.
 - `core/include/neuralworld/physiology_tuning.h` — move_cost без `(reserved)`.
 - `docs/architecture/SIMULATION.md`, `MOVEMENT.md`, `ORGANISM_PHYSIOLOGY.md`,
-  `CONTROLLER.md`, `STAGE_02_ORGANISM_DESIGN.md`.
+  `CONTROLLER.md`, `SENSORS.md`, `STAGE_02_ORGANISM_DESIGN.md`,
+  `TECHNICAL_BASELINE.md`.
 
 Добавлено:
 - `tests/test_tick.cpp`
