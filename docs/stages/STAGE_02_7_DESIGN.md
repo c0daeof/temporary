@@ -1,14 +1,16 @@
-# NeuralWorld — Stage 02.7 Desktop Foundation — Architecture Audit & Design
+# NeuralWorld — Stage 02.7 Desktop Foundation — Architecture Audit, Design & Dependency Proof
 
 Версия: 2.2 (initial package state, parser/resolver test split, lock/recovery
 tests).
 Базовая контрольная точка: `7636eca3641e054f162147b4371b47735c92f01b`
 (Stage 02.7.1 принят). Ветка: `stage/01-world-physics`.
 Статус: **на ревью**. Архитектурный дизайн Stage 02.7 — версия 2.2.
-Технические proof Stages 02.7.1 и 02.7.2 выполнены (результаты в §13 и §14);
-реализация Stage 02.7 (GUI, SimulationRunner, WorldView и production packaging)
-не начата. Core, публичный API, биологические правила и Core-тесты не
-изменялись.
+Stage 02.7.1 (MinGW toolchain/PE probe) и Stage 02.7.2 (opt-in SDL3 + Dear
+ImGui dependency proof) выполнены; результаты в §13 и §14. SDL3 и Dear ImGui
+подключены через opt-in integration; native Linux и Windows x64 MinGW
+compile/link проверены. GUI, SimulationRunner, WorldView, rendering loop и
+production packaging пока не реализованы. Core, публичный API, биологические
+правила и Core-тесты не изменялись.
 
 Обязательное уточнение Stage 02.7: основной путь — сборка Windows x64 **из
 Linux** через MinGW-w64, с получением полностью автономного каталога, из
@@ -28,8 +30,9 @@ MinGW, SDL3 или Visual C++ Redistributable.
   `neuralworld_smoke`, `nw_tests`; CTest: `unit_tests`,
   `smoke_reproducibility`. Windows cross-build требует CMake ≥3.21 (4.2.3 в
   audited окружении), см. 4.2.
-- `desktop/` содержит только smoke executable (`src/main.cpp`); SDL3/ImGui/GUI
-  отсутствуют.
+- `desktop/` содержит только smoke executable (`src/main.cpp`); реального GUI
+  нет. SDL3 и Dear ImGui подключены только в opt-in dependency integration
+  (`NEURALWORLD_BUILD_DESKTOP_DEPS`) и не входят в Core/smoke.
 - На момент первоначального аудита `CMakePresets.json`, toolchain-файлы,
   `vcpkg.json`/Conan отсутствовали. В Stage 02.7.1 добавлены
   `CMakePresets.json` и `cmake/toolchains/mingw-w64.cmake` (см. §13).
@@ -49,8 +52,9 @@ MinGW, SDL3 или Visual C++ Redistributable.
 - На момент первоначального аудита Windows toolchain не был установлен и
   cross-build не выполнялся. В Stage 02.7.1 установлен MinGW-w64 GCC 15.2.0
   (binutils 2.45.1, CRT/headers/winpthreads 14.0.0), cross-build Core/probe
-  выполнен успешно (см. §13). SDL3/ImGui по-прежнему отсутствуют; запуск на
-  Windows не проверялся.
+  выполнен успешно (см. §13). В Stage 02.7.2 SDL3/ImGui подключены opt-in и
+  собраны/слинкованы native и Windows x64 (§14); реального GUI нет, запуск
+  Windows PE не проверялся.
 - MSVC/Visual Studio в текущем окружении отсутствует; MSVC не является
   основным путём Stage 02.7.
 
@@ -96,7 +100,7 @@ desktop_deps_probe/
 CMakeLists.txt
 CMakePresets.json                 (новый)
 cmake/toolchains/mingw-w64.cmake  (новый)
-cmake/Dependencies.cmake          (новый; только GUI ON)
+cmake/Dependencies.cmake          (новый; opt-in dependency proof; будущий GUI ON)
 cmake/WindowsSystemDlls.cmake     (новый; конечный system allowlist)
 cmake/PackageWindows.cmake        (новый)
 core/                             без изменений архитектуры
@@ -679,8 +683,9 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
   выполняется только допустимое число полных ticks, backlog ограничивается,
   частичных/объединённых ticks нет; tick error stop.
 - GUI smoke с `SDL_VIDEODRIVER=dummy` и `--headless-frames N`/`--exit-after N`.
-- Dependency check: SDL3/ImGui только в desktop target; `nw_core`/`nw_tests`
-  не содержат Desktop include/link.
+- Dependency check: SDL3/ImGui только в opt-in `neuralworld_desktop_deps_probe`
+  (и будущем Desktop target); `nw_core`/`nw_tests` не содержат Desktop
+  include/link; default presets не загружают SDL3/ImGui.
 - Determinism: одинаковый total ticks при разных speed/кадрах → одинаковый hash.
 - Package check: рекурсивный objdump-аудит всех PE и транзитивных импортов,
   включая delay-load (PE data directory 13), все non-system DLL в dist,
@@ -806,7 +811,9 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
    packages; проверить `x86_64-w64-mingw32-g++` и PE target; CMake ≥3.21 gate;
    определить/проверить фактический sysroot без хардкода пути.
 3. **Dependencies:** `cmake/Dependencies.cmake`, pinned SDL3/ImGui; SDL3 shared;
-   ImGui static + backends; Core/tests остаются dependency-free.
+   ImGui static + backends; Core/tests остаются dependency-free. Базовая
+   opt-in интеграция и compile/link proof выполнены в Stage 02.7.2; GUI target
+   ещё не реализован.
 4. **SimulationRunner + IdleController:** time model, Start/Pause/Reset/speed,
    caps; Desktop runner tests (fake clock).
 5. **GUI shell:** SDL3 window/renderer, ImGui SDL3+SDLRenderer3, main loop.
@@ -833,13 +840,17 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
 - Stage 02.7.2 дополнительно: opt-in `NEURALWORLD_BUILD_DESKTOP_DEPS`,
   `cmake/Dependencies.cmake`, `desktop_deps_probe/`, два dependency presets;
   Core, биология и Core-тесты не менялись.
-- Production packaging, delay-load parser, lock/recovery, production validator,
-  SDL3/ImGui/GUI не реализованы. `dist/windows-x64/` — только proof-пакет,
+- SDL3 и Dear ImGui подключены через opt-in dependency integration
+  (`NEURALWORLD_BUILD_DESKTOP_DEPS`), компиляция и линковка проверены native
+  Linux и Windows x64 MinGW. Реальные GUI, окно, rendering loop,
+  SimulationRunner и WorldView не реализованы.
+- Production packaging, delay-load parser, lock/recovery и production validator
+  не реализованы. `dist/windows-x64/` — только proof-пакет Stage 02.7.1,
   созданный временным resolver-ом.
 - На момент первоначального дизайн-аудита Windows cross-build/SDL3/ImGui/
-  clean Windows не выполнялись. В Stage 02.7.1 Windows x64 cross-build
-  Core/probe выполнен, но SDL3/ImGui, GUI и Windows runtime по-прежнему не
-  проверялись.
+  clean Windows не выполнялись. В Stage 02.7.1 выполнен Windows x64 cross-build
+  Core/probe; в Stage 02.7.2 выполнены opt-in SDL3/ImGui compile/link native и
+  MinGW. Windows runtime execution по-прежнему не проверялся.
 - Delay-load parser относится к Stage 02.7 и в 02.7.1 не реализован.
   Фактический разбор delay-load на Desktop-артефактах ещё не выполнялся.
 - Stage 02.7 не завершён; коммит не создавался.
