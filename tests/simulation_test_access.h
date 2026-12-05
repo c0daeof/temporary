@@ -25,8 +25,18 @@ struct SimulationTestAccess {
     static Status run_move_phase(
         Simulation& sim,
         const std::array<ActionCommand, nw::kMaxOrganisms>& commands,
+        const std::array<std::uint8_t, nw::kMaxOrganisms>& present,
+        std::array<std::uint8_t, nw::kMaxOrganisms>& moved) {
+        return sim.move_phase(commands, present, moved);
+    }
+
+    // Compatibility wrapper for tests that do not inspect movement outcomes.
+    static Status run_move_phase(
+        Simulation& sim,
+        const std::array<ActionCommand, nw::kMaxOrganisms>& commands,
         const std::array<std::uint8_t, nw::kMaxOrganisms>& present) {
-        return sim.move_phase(commands, present);
+        std::array<std::uint8_t, nw::kMaxOrganisms> moved{};
+        return run_move_phase(sim, commands, present, moved);
     }
 
     static World& world_mut(Simulation& sim) { return sim.world_; }

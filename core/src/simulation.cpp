@@ -261,7 +261,11 @@ Status Simulation::remove_organism(OrganismId id) {
 
 Status Simulation::move_phase(
     const std::array<ActionCommand, nw::kMaxOrganisms>& commands,
-    const std::array<std::uint8_t, nw::kMaxOrganisms>& present) {
+    const std::array<std::uint8_t, nw::kMaxOrganisms>& present,
+    std::array<std::uint8_t, nw::kMaxOrganisms>& moved) {
+    for (std::uint8_t& value : moved) {
+        value = 0;
+    }
     if (world_.width() == 0) {
         return Status::error(ErrorCode::InvalidArgument,
                              "simulation is not initialized");
@@ -342,6 +346,7 @@ Status Simulation::move_phase(
         if (!status.ok()) {
             return status; // invariant violation after successful preflight
         }
+        moved[i] = 1;
     }
     return Status::success();
 }

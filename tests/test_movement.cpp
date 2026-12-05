@@ -23,6 +23,7 @@ using nw::Simulation;
 
 using Commands = std::array<ActionCommand, nw::kMaxOrganisms>;
 using Present = std::array<std::uint8_t, nw::kMaxOrganisms>;
+using Moved = std::array<std::uint8_t, nw::kMaxOrganisms>;
 
 nw::Config make_config(std::uint32_t width, std::uint32_t height,
                        std::uint64_t seed) {
@@ -99,6 +100,21 @@ bool body_position(Simulation& sim, std::uint32_t slot, Position& out) {
 nw::Status run_move_phase(Simulation& sim, const Commands& commands,
                           const Present& present) {
     return nw::SimulationTestAccess::run_move_phase(sim, commands, present);
+}
+
+nw::Status run_move_phase(Simulation& sim, const Commands& commands,
+                          const Present& present, Moved& moved) {
+    return nw::SimulationTestAccess::run_move_phase(sim, commands, present,
+                                                    moved);
+}
+
+bool all_zero(const Moved& moved) {
+    for (std::uint8_t value : moved) {
+        if (value != 0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 Commands default_commands() {
@@ -673,4 +689,300 @@ TEST(movement_soil_stabilization_affects_later_organism) {
     if (ob != nullptr) {
         CHECK(ob->intent == MoveDir::E);
     }
+}
+
+TEST(movement_outcome_success_all_eight_directions) {
+    struct Case {
+        MoveDir direction;
+        int dx;
+        int dy;
+    };
+    const Case cases[8] = {
+        {MoveDir::N, 0, -1},  {MoveDir::NE, 1, -1}, {MoveDir::E, 1, 0},
+        {MoveDir::SE, 1, 1},  {MoveDir::S, 0, 1},   {MoveDir::SW, -1, 1},
+        {MoveDir::W, -1, 0},  {MoveDir::NW, -1, -1},
+    };
+    for (const Case& c : cases) {
+        Simulation sim = make_simulation(16, 16, 1);
+        clear_world(sim);
+        CHECK(install(sim, 0, 5, 5));
+        Commands commands = default_commands();
+        Present present = default_present();
+        commands[0].move = c.direction;
+        present[0] = 1;
+        Moved moved;
+        moved.fill(0xAA);
+        CHECK(run_move_phase(sim, commands, present, moved).ok());
+        CHECK_EQ(moved[0], std::uint8_t{1});
+        for (std::size_t i = 1; i < moved.size(); ++i) {
+            CHECK_EQ(moved[i], std::uint8_t{0});
+        }
+        Position pos;
+        CHECK(body_position(sim, 0, pos));
+        CHECK_EQ(pos.x, 5 + c.dx);
+        CHECK_EQ(pos.y, 5 + c.dy);
+    }
+}
+
+TEST(movement_outcome_none_is_zero) {
+    Simulation sim = make_simulation(16, 16, 1);
+    clear_world(sim);
+    CHECK(install(sim, 0, 5, 5, MoveDir::E));
+    Commands commands = default_commands();
+    Present present = default_present();
+    commands[0].move = MoveDir::None;
+    present[0] = 1;
+    Moved moved;
+    moved.fill(0xAA);
+    CHECK(run_move_phase(sim, commands, present, moved).ok());
+    CHECK(all_zero(moved));
+    Organism* organism = organism_slot(sim, 0);
+    CHECK(organism != nullptr);
+    if (organism != nullptr) {
+        CHECK(organism->intent == MoveDir::None);
+    }
+}
+
+TEST(movement_outcome_blocked_by_soil_is_zero_and_intent_updates) {
+    Simulation sim = make_simulation(16, 16, 1);
+    clear_world(sim);
+    CHECK(install(sim, 0, 5, 5));
+    set_cell(sim, 6, 4, CellType::Soil);
+    Commands commands = default_commands();
+    Present present = default_present();
+    commands[0].move = MoveDir::N;
+    present[0] = 1;
+    Moved moved;
+    moved.fill(0xAA);
+    CHECK(run_move_phase(sim, commands, present, moved).ok());
+    CHECK(all_zero(moved));
+    Position pos;
+    CHECK(body_position(sim, 0, pos));
+    CHECK_EQ(pos.x, 5);
+    CHECK_EQ(pos.y, 5);
+    Organism* organism = organism_slot(sim, 0);
+    CHECK(organism != nullptr);
+    if (organism != nullptr) {
+        CHECK(organism->intent == MoveDir::N);
+    }
+}
+
+TEST(movement_outcome_blocked_by_world_bounds_is_zero) {
+    Simulation sim = make_simulation(16, 16, 1);
+    clear_world(sim);
+    CHECK(install(sim, 0, 0, 0));
+    Commands commands = default_commands();
+    Present present = default_present();
+    commands[0].move = MoveDir::N;
+    present[0] = 1;
+    Moved moved;
+    moved.fill(0xAA);
+    CHECK(run_move_phase(sim, commands, present, moved).ok());
+    CHECK(all_zero(moved));
+}
+
+TEST(movement_outcome_blocked_by_other_body_is_zero) {
+    Simulation sim = make_simulation(16, 16, 1);
+    clear_world(sim);
+    CHECK(install(sim, 0, 5, 5));
+    CHECK(install(sim, 1, 8, 5));
+    Commands commands = default_commands();
+    Present present = default_present();
+    commands[0].move = MoveDir::E;
+    present[0] = 1;
+    present[1] = 1;
+    Moved moved;
+    moved.fill(0xAA);
+    CHECK(run_move_phase(sim, commands, present, moved).ok());
+    CHECK(all_zero(moved));
+    Organism* organism = organism_slot(sim, 0);
+    CHECK(organism != nullptr);
+    if (organism != nullptr) {
+        CHECK(organism->intent == MoveDir::E);
+    }
+}
+
+TEST(movement_outcome_dead_organism_is_zero) {
+    Simulation sim = make_simulation(16, 16, 1);
+    clear_world(sim);
+    CHECK(install(sim, 0, 5, 5));
+    Organism* organism = organism_slot(sim, 0);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return;
+    }
+    organism->phys.alive = false;
+    organism->phys.health = 0;
+    Commands commands = default_commands();
+    Present present = default_present();
+    commands[0].move = MoveDir::E;
+    present[0] = 1;
+    Moved moved;
+    moved.fill(0xAA);
+    const std::uint64_t before = sim.state_hash();
+    CHECK(run_move_phase(sim, commands, present, moved).ok());
+    CHECK(all_zero(moved));
+    CHECK_EQ(sim.state_hash(), before);
+}
+
+TEST(movement_outcome_inactive_slots_are_zero) {
+    Simulation sim = make_simulation(16, 16, 1);
+    clear_world(sim);
+    CHECK(install(sim, 0, 5, 5));
+    Commands commands = default_commands();
+    Present present = default_present();
+    commands[0].move = MoveDir::None;
+    present[0] = 1;
+    Moved moved;
+    moved.fill(0xAA);
+    CHECK(run_move_phase(sim, commands, present, moved).ok());
+    CHECK(all_zero(moved));
+}
+
+TEST(movement_outcome_inactive_elements_remain_zero_after_success) {
+    Simulation sim = make_simulation(16, 16, 1);
+    clear_world(sim);
+    CHECK(install(sim, 0, 5, 5));
+    Commands commands = default_commands();
+    Present present = default_present();
+    commands[0].move = MoveDir::E;
+    present[0] = 1;
+    Moved moved;
+    moved.fill(0xAA);
+    CHECK(run_move_phase(sim, commands, present, moved).ok());
+    CHECK_EQ(moved[0], std::uint8_t{1});
+    for (std::size_t i = 1; i < moved.size(); ++i) {
+        CHECK_EQ(moved[i], std::uint8_t{0});
+    }
+}
+
+TEST(movement_outcome_invalid_direction_zeros_moved_and_preserves_state) {
+    Simulation sim = make_simulation(16, 16, 1);
+    clear_world(sim);
+    CHECK(install(sim, 0, 5, 5, MoveDir::E));
+    Commands commands = default_commands();
+    Present present = default_present();
+    commands[0].move = static_cast<MoveDir>(200);
+    present[0] = 1;
+    Moved moved;
+    moved.fill(0xAA);
+    const std::uint64_t before = sim.state_hash();
+    const nw::Status status = run_move_phase(sim, commands, present, moved);
+    CHECK(!status.ok());
+    CHECK(status.code == nw::ErrorCode::InvalidArgument);
+    CHECK(all_zero(moved));
+    CHECK_EQ(sim.state_hash(), before);
+}
+
+TEST(movement_outcome_missing_decision_zeros_moved_and_preserves_state) {
+    Simulation sim = make_simulation(16, 16, 1);
+    clear_world(sim);
+    CHECK(install(sim, 0, 5, 5, MoveDir::E));
+    Commands commands = default_commands();
+    Present present = default_present();
+    Moved moved;
+    moved.fill(0xAA);
+    const std::uint64_t before = sim.state_hash();
+    const nw::Status status = run_move_phase(sim, commands, present, moved);
+    CHECK(!status.ok());
+    CHECK(status.code == nw::ErrorCode::InvalidArgument);
+    CHECK(all_zero(moved));
+    CHECK_EQ(sim.state_hash(), before);
+}
+
+TEST(movement_outcome_stale_body_zeros_moved_and_preserves_state) {
+    Simulation sim = make_simulation(16, 16, 1);
+    clear_world(sim);
+    CHECK(install(sim, 0, 5, 5, MoveDir::E));
+    Organism* organism = organism_slot(sim, 0);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return;
+    }
+    organism->body = BodyId{0, 999};
+    Commands commands = default_commands();
+    Present present = default_present();
+    commands[0].move = MoveDir::E;
+    present[0] = 1;
+    Moved moved;
+    moved.fill(0xAA);
+    const std::uint64_t before = sim.state_hash();
+    const nw::Status status = run_move_phase(sim, commands, present, moved);
+    CHECK(!status.ok());
+    CHECK(status.code == nw::ErrorCode::InvalidArgument);
+    CHECK(all_zero(moved));
+    CHECK_EQ(sim.state_hash(), before);
+}
+
+TEST(movement_outcome_mixed_success_and_blocked_per_slot) {
+    Simulation sim = make_simulation(16, 16, 1);
+    clear_world(sim);
+    CHECK(install(sim, 0, 2, 2));
+    CHECK(install(sim, 1, 8, 8));
+    CHECK(install(sim, 2, 12, 2));
+    set_cell(sim, 9, 7, CellType::Soil); // blocks slot 1 north
+    Commands commands = default_commands();
+    Present present = default_present();
+    commands[0].move = MoveDir::E;
+    commands[1].move = MoveDir::N;
+    commands[2].move = MoveDir::S;
+    present[0] = 1;
+    present[1] = 1;
+    present[2] = 1;
+    Moved moved;
+    moved.fill(0xAA);
+    CHECK(run_move_phase(sim, commands, present, moved).ok());
+    CHECK_EQ(moved[0], std::uint8_t{1});
+    CHECK_EQ(moved[1], std::uint8_t{0});
+    CHECK_EQ(moved[2], std::uint8_t{1});
+    for (std::size_t i = 3; i < moved.size(); ++i) {
+        CHECK_EQ(moved[i], std::uint8_t{0});
+    }
+    Position p0;
+    Position p1;
+    Position p2;
+    CHECK(body_position(sim, 0, p0));
+    CHECK(body_position(sim, 1, p1));
+    CHECK(body_position(sim, 2, p2));
+    CHECK_EQ(p0.x, 3);
+    CHECK_EQ(p0.y, 2);
+    CHECK_EQ(p1.x, 8);
+    CHECK_EQ(p1.y, 8);
+    CHECK_EQ(p2.x, 12);
+    CHECK_EQ(p2.y, 3);
+    Organism* o1 = organism_slot(sim, 1);
+    CHECK(o1 != nullptr);
+    if (o1 != nullptr) {
+        CHECK(o1->intent == MoveDir::N);
+    }
+}
+
+TEST(movement_outcome_repeatable) {
+    Simulation a = make_simulation(16, 16, 1);
+    Simulation b = make_simulation(16, 16, 1);
+    clear_world(a);
+    clear_world(b);
+    CHECK(install(a, 0, 2, 2));
+    CHECK(install(a, 1, 8, 8));
+    CHECK(install(b, 0, 2, 2));
+    CHECK(install(b, 1, 8, 8));
+    set_cell(a, 9, 7, CellType::Soil);
+    set_cell(b, 9, 7, CellType::Soil);
+    Commands commands = default_commands();
+    Present present = default_present();
+    commands[0].move = MoveDir::E;
+    commands[1].move = MoveDir::N;
+    present[0] = 1;
+    present[1] = 1;
+    Moved ma;
+    Moved mb;
+    ma.fill(0xAA);
+    mb.fill(0xAA);
+    CHECK(run_move_phase(a, commands, present, ma).ok());
+    CHECK(run_move_phase(b, commands, present, mb).ok());
+    for (std::size_t i = 0; i < ma.size(); ++i) {
+        CHECK_EQ(ma[i], mb[i]);
+    }
+    CHECK_EQ(a.state_hash(), b.state_hash());
+    CHECK_EQ(a.world().state_hash(), b.world().state_hash());
 }

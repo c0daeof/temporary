@@ -1,9 +1,10 @@
-# NeuralWorld — Movement Phase (Stage 02.5b)
+# NeuralWorld — Movement Phase (Stage 02.5b + 02.6b outcome reporting)
 
-Версия: 1.0 (реализовано).
+Версия: 1.1 (реализовано).
 Документ описывает private `Simulation::move_phase` — применение уже
-подготовленных `ActionCommand`. Tick, Sense/Decide, Controller invocation,
-физиология, смерть, removal, RNG и нейросети не реализованы.
+подготовленных `ActionCommand` с явным отчётом о фактических перемещениях.
+Tick, Sense/Decide, Controller invocation, физиология, смерть, removal, RNG и
+нейросети не реализованы.
 
 ## 1. API и staging
 
@@ -11,19 +12,39 @@
 // simulation.h, private
 Status move_phase(
     const std::array<ActionCommand, nw::kMaxOrganisms>& commands,
-    const std::array<std::uint8_t, nw::kMaxOrganisms>& present);
+    const std::array<std::uint8_t, nw::kMaxOrganisms>& present,
+    std::array<std::uint8_t, nw::kMaxOrganisms>& moved);
 ```
 
-- Индекс массива — organism slot (0..31).
+- Индекс массивов — organism slot (0..31).
 - `present[slot]` ∈ {0,1}; проверяется для всех слотов.
 - Каждый active и living организм обязан иметь `present[slot] == 1`.
   Отсутствующая команда — `InvalidArgument`, не `None`.
 - Команды/present для inactive и dead игнорируются (кроме глобальной проверки
   present 0/1); dead не валидируется по command/BodyId.
-- Оба массива передаются по `const&`; хранилище fixed-capacity (32 байта
-  команд + 32 байта present).
+- `commands`/`present` передаются по `const&`, `moved` — выходной массив по
+  ссылке; хранилище fixed-capacity (32 байта команд + 32 байта present +
+  32 байта moved).
 - `move_phase` private; публичного `Simulation::tick()` нет. Controller не
   вызывается и не хранится.
+- `moved` полностью обнуляется при входе в функцию. `moved[slot] = 1` только
+  после подтверждённого успешного `World::move_body()`.
+
+### 1.1. Семантика moved
+
+| Случай | moved[slot] |
+|---|---|
+| Успешный `World::move_body()` | 1 |
+| `None` | 0 |
+| Blocked (Soil/bounds/body) | 0 |
+| Dead organism | 0 |
+| Inactive slot | 0 |
+| Invalid input (validation failure) | все элементы 0 |
+| Неожиданная ошибка после частичных успехов | 1 для уже перемещённых, 0 для остальных |
+
+Примеры: `None` → 0 без движения; blocked → intent обновлён, moved=0;
+successful → позиция изменена, moved=1. При validation failure (`InvalidArgument`)
+`moved` полностью нулевой, Simulation не изменена.
 
 ## 2. Validation pass (без мутаций)
 
@@ -53,8 +74,10 @@ Status move_phase(
 6. `world_.can_place_body(candidate, organism.body)`:
    - `false` → штатная блокировка; intent уже обновлён; переход к следующему;
    - `true` → `world_.move_body(...)`.
-7. Неожиданный отказ `move_body` после успешного preflight → вернуть Status
-   (нарушение инварианта); rollback не реализован.
+7. После успешного `world_.move_body(...)` выставить `moved[slot] = 1`.
+8. Неожиданный отказ `move_body` после успешного preflight → вернуть Status
+   (нарушение инварианта); rollback не реализован. Уже выставленные `moved`
+   предыдущих успешных перемещений сохраняются.
 
 Успешный move сохраняет World stabilization (`move_body` вызывает
 `stabilize()`); более поздние организмы видят изменённый World.
@@ -103,10 +126,11 @@ Status move_phase(
 
 - `InvalidArgument` (до мутаций): неинициализированная Simulation, invalid
   presence, missing decision, invalid MoveDir, несовпадение OrganismId,
-  stale/invalid BodyId, тело не 3×3.
-- Blocked — не ошибка.
+  stale/invalid BodyId, тело не 3×3. `moved` при этом полностью нулевой.
+- Blocked — не ошибка; `moved=0`, intent обновляется.
 - `move_body` failure после успешного preflight — invariant violation;
-  возвращается Status, откат не выполняется.
+  возвращается Status, откат не выполняется, `moved` отражает уже выполненные
+  перемещения.
 - Валидация всех входов до apply исключает частичные изменения при invalid
   входе.
 
@@ -136,9 +160,9 @@ Status move_phase(
 
 ## 9. Тесты
 
-20 новых тестов `tests/test_movement.cpp`: все 8 направлений, None, blocked
-Soil/bounds/body, diagonal corner-cut success/failure, overlapping destinations,
-blocked-command-no-reservation, swap, vacated edge, moved-footprint overlap,
-invalid direction, missing decision, stale BodyId, later-slot validation,
-dead skip, invalid presence, hash/determinism, soil-stabilization integration.
+До Stage 02.6b было 20 тестов; добавлено 13 outcome-тестов: moved=1 для всех 8
+направлений, moved=0 для None/blocked Soil/bounds/body/dead/inactive, нулевые
+неактивные элементы, invalid MoveDir/missing decision/stale BodyId с полностью
+нулевым moved и неизменной Simulation, смешанный сценарий успех/блокировка по
+слотам и повторяемость moved/state_hash. Всего 33 movement-теста.
 Подробности — в `docs/reports/STAGE_02_5B_REPORT.md`.

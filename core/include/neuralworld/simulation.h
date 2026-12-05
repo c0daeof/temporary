@@ -80,7 +80,8 @@ private:
     // public Simulation API and not a tick.
     Status move_phase(
         const std::array<ActionCommand, nw::kMaxOrganisms>& commands,
-        const std::array<std::uint8_t, nw::kMaxOrganisms>& present);
+        const std::array<std::uint8_t, nw::kMaxOrganisms>& present,
+        std::array<std::uint8_t, nw::kMaxOrganisms>& moved);
 
     // Test-only access seam for generation-wrap retirement. Not public API.
     friend struct SimulationTestAccess;
