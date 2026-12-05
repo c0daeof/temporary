@@ -108,6 +108,9 @@ void test_speed_clamping_and_nonfinite() {
     runner.set_speed(std::numeric_limits<double>::infinity());
     check(nearly_equal(runner.speed(), nw::desktop::SimulationRunner::kMaxSpeed),
           "infinite speed changed the current speed");
+    runner.set_speed(-std::numeric_limits<double>::infinity());
+    check(nearly_equal(runner.speed(), nw::desktop::SimulationRunner::kMaxSpeed),
+          "negative infinite speed changed the current speed");
 }
 
 void test_wall_dt_rejection_and_clamping() {
@@ -122,6 +125,9 @@ void test_wall_dt_rejection_and_clamping() {
     check(runner.simulation().tick_count() == 0, "NaN wall_dt advanced");
     runner.update(std::numeric_limits<double>::infinity());
     check(runner.simulation().tick_count() == 0, "infinite wall_dt advanced");
+    runner.update(-std::numeric_limits<double>::infinity());
+    check(runner.simulation().tick_count() == 0,
+          "negative infinite wall_dt advanced");
     check(runner.executed_ticks_last_update() == 0,
           "rejected wall_dt executed ticks");
 
