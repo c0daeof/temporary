@@ -1126,3 +1126,21 @@ Laboratory Stage 10. Реализовано: SDL3 window/renderer, Dear ImGui co
   production packaging не реализованы.
 - Screenshot-файлы являются временными артефактами проверки и не входят в
   репозиторий.
+
+### 15.6 Исправления по ревью Stage 02.7.3
+
+- `WorldView` создаётся во внутренней области видимости и уничтожается до
+  `shutdown()`, поэтому `SDL_Texture` освобождается до `SDL_DestroyRenderer`.
+  Обратный порядок cleanup для ImGui backends/context/renderer/window/SDL
+  сохранён.
+- WorldView масштабирует мир только по `min(available/world)`, допускает
+  масштаб меньше 1, центрирует изображение и не делит на ноль при отсутствии
+  доступной области.
+- `desktop_runner_tests` расширены: clamp скорости, NaN/Infinity, отрицательный/
+  нулевой/non-finite `wall_dt`, clamp большого кадра, backlog cap, Reset во
+  время Running и восстановление paused/tick=0/population=8.
+- `NEURALWORLD_BUILD_DESKTOP_DEPS` и displayName/presets явно описывают сборку
+  Desktop application + dependencies, а не только dependency probe.
+- Повторная native-проверка GUI: Start Tick 0→32, Pause Tick 47 без изменений,
+  Reset Tick 0/Paused, окно 640×420 корректно fit-масштабирует мир; Escape
+  закрывает приложение. Windows runtime всё ещё не проверялся.

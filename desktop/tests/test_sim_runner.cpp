@@ -1,7 +1,23 @@
 #include "sim_runner.h"
 
+#include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
+
+namespace nw::desktop {
+
+struct SimulationRunnerTestAccess {
+    static double accumulator(const SimulationRunner& runner) {
+        return runner.accumulator_ticks_;
+    }
+
+    static void set_accumulator(SimulationRunner& runner, double value) {
+        runner.accumulator_ticks_ = value;
+    }
+};
+
+} // namespace nw::desktop
 
 namespace {
 
@@ -12,6 +28,10 @@ void check(bool condition, const char* message) {
         std::fprintf(stderr, "[FAIL] %s\n", message);
         ++failures;
     }
+}
+
+bool nearly_equal(double a, double b) {
+    return std::abs(a - b) <= 1e-12;
 }
 
 nw::desktop::SimulationRunner make_runner() {
@@ -70,15 +90,82 @@ void test_speed_does_not_change_core_time() {
           "equal executed tick counts must preserve Core state hash");
 }
 
-void test_accumulator_bounds() {
+void test_speed_clamping_and_nonfinite() {
     nw::desktop::SimulationRunner runner = make_runner();
-    runner.set_speed(8.0);
+
+    runner.set_speed(0.0);
+    check(nearly_equal(runner.speed(), nw::desktop::SimulationRunner::kMinSpeed),
+          "speed below minimum was not clamped");
+    runner.set_speed(-10.0);
+    check(nearly_equal(runner.speed(), nw::desktop::SimulationRunner::kMinSpeed),
+          "negative speed was not clamped");
+    runner.set_speed(1000.0);
+    check(nearly_equal(runner.speed(), nw::desktop::SimulationRunner::kMaxSpeed),
+          "speed above maximum was not clamped");
+    runner.set_speed(std::numeric_limits<double>::quiet_NaN());
+    check(nearly_equal(runner.speed(), nw::desktop::SimulationRunner::kMaxSpeed),
+          "NaN speed changed the current speed");
+    runner.set_speed(std::numeric_limits<double>::infinity());
+    check(nearly_equal(runner.speed(), nw::desktop::SimulationRunner::kMaxSpeed),
+          "infinite speed changed the current speed");
+}
+
+void test_wall_dt_rejection_and_clamping() {
+    nw::desktop::SimulationRunner runner = make_runner();
     runner.start();
+
+    runner.update(-1.0);
+    check(runner.simulation().tick_count() == 0, "negative wall_dt advanced");
+    runner.update(0.0);
+    check(runner.simulation().tick_count() == 0, "zero wall_dt advanced");
+    runner.update(std::numeric_limits<double>::quiet_NaN());
+    check(runner.simulation().tick_count() == 0, "NaN wall_dt advanced");
+    runner.update(std::numeric_limits<double>::infinity());
+    check(runner.simulation().tick_count() == 0, "infinite wall_dt advanced");
+    check(runner.executed_ticks_last_update() == 0,
+          "rejected wall_dt executed ticks");
+
     runner.update(1000.0);
-    check(runner.simulation().tick_count() <=
+    check(runner.simulation().tick_count() == 7,
+          "large wall_dt was not clamped to the fixed frame budget");
+    check(runner.executed_ticks_last_update() == 7,
+          "clamped frame executed the wrong number of ticks");
+}
+
+void test_backlog_limit() {
+    nw::desktop::SimulationRunner runner = make_runner();
+    runner.start();
+    nw::desktop::SimulationRunnerTestAccess::set_accumulator(runner, 1000.0);
+    runner.update(1e-9);
+
+    check(runner.simulation().tick_count() ==
               nw::desktop::SimulationRunner::kMaxTicksPerFrame,
-          "per-frame tick cap was exceeded");
-    check(runner.simulation().tick_count() > 0, "cap prevented all ticks");
+          "backlog test did not hit the per-frame tick cap");
+    check(nearly_equal(
+              nw::desktop::SimulationRunnerTestAccess::accumulator(runner),
+              nw::desktop::SimulationRunner::kMaxAccumulatedTicks),
+          "backlog was not capped to the documented maximum");
+}
+
+void test_reset_while_running() {
+    nw::desktop::SimulationRunner runner = make_runner();
+    const std::uint64_t initial_hash = runner.simulation().state_hash();
+    runner.start();
+    runner.update(0.25);
+    check(runner.simulation().tick_count() == 7,
+          "pre-reset runner did not advance");
+
+    std::string error;
+    check(runner.reset(error), "running reset failed");
+    check(!runner.running(), "reset while running did not pause");
+    check(runner.simulation().tick_count() == 0,
+          "reset while running did not clear tick");
+    check(runner.simulation().organism_count() == 8,
+          "reset while running did not restore population");
+    check(runner.simulation().state_hash() == initial_hash,
+          "reset while running did not restore initial state hash");
+    check(runner.executed_ticks_last_update() == 0,
+          "reset while running kept the last executed-tick count");
 }
 
 } // namespace
@@ -86,7 +173,10 @@ void test_accumulator_bounds() {
 int main() {
     test_paused_start_pause_reset();
     test_speed_does_not_change_core_time();
-    test_accumulator_bounds();
+    test_speed_clamping_and_nonfinite();
+    test_wall_dt_rejection_and_clamping();
+    test_backlog_limit();
+    test_reset_while_running();
     if (failures != 0) {
         std::fprintf(stderr, "%d desktop runner check(s) failed\n", failures);
         return 1;

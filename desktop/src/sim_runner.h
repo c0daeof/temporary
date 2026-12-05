@@ -16,6 +16,8 @@ public:
     static constexpr double kMinSpeed = 0.25;
     static constexpr double kMaxSpeed = 8.0;
     static constexpr std::uint32_t kMaxTicksPerFrame = 256;
+    static constexpr double kMaxFrameDeltaSeconds = 0.25;
+    static constexpr double kMaxAccumulatedTicks = kBaseTicksPerSecond;
 
     SimulationRunner();
 
@@ -41,6 +43,8 @@ public:
     const std::string& error() const { return error_; }
 
 private:
+    friend struct SimulationRunnerTestAccess;
+
     bool create_world(std::string& error);
     bool spawn_demo_organisms(std::string& error);
     void set_error(std::string error);

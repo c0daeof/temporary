@@ -10,9 +10,6 @@ namespace nw::desktop {
 namespace {
 
 constexpr std::uint32_t kDemoOrganismCount = 8;
-constexpr double kMaxFrameDeltaSeconds = 0.25;
-constexpr double kMaxAccumulatedTicks =
-    SimulationRunner::kBaseTicksPerSecond; // one second
 
 Physiology demo_physiology(const PhysiologyTuning& tuning) {
     Physiology physiology{};
@@ -105,7 +102,8 @@ void SimulationRunner::update(double wall_dt_seconds) {
         return;
     }
 
-    const double clamped_dt = std::min(wall_dt_seconds, kMaxFrameDeltaSeconds);
+    const double clamped_dt =
+        std::min(wall_dt_seconds, SimulationRunner::kMaxFrameDeltaSeconds);
     accumulator_ticks_ += clamped_dt * kBaseTicksPerSecond * speed_;
 
     const double budget = std::floor(accumulator_ticks_);
@@ -113,7 +111,8 @@ void SimulationRunner::update(double wall_dt_seconds) {
         std::min(budget, static_cast<double>(kMaxTicksPerFrame));
     const auto ticks = static_cast<std::uint32_t>(std::max(0.0, limited));
     accumulator_ticks_ -= static_cast<double>(ticks);
-    accumulator_ticks_ = std::min(accumulator_ticks_, kMaxAccumulatedTicks);
+    accumulator_ticks_ =
+        std::min(accumulator_ticks_, SimulationRunner::kMaxAccumulatedTicks);
 
     for (std::uint32_t i = 0; i < ticks; ++i) {
         const Status status = simulation_.tick(controller_);

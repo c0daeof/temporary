@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 
@@ -84,10 +85,15 @@ void WorldView::draw(const Simulation& simulation,
     }
 
     const ImVec2 available = ImGui::GetContentRegionAvail();
+    if (available.x <= 0.0F || available.y <= 0.0F) {
+        return;
+    }
     const float width = static_cast<float>(texture_width_);
     const float height = static_cast<float>(texture_height_);
-    const float scale = std::max(
-        1.0F, std::min(available.x / width, available.y / height));
+    const float scale = std::min(available.x / width, available.y / height);
+    if (!(scale > 0.0F) || !std::isfinite(scale)) {
+        return;
+    }
     const ImVec2 draw_size(width * scale, height * scale);
     ImVec2 cursor = ImGui::GetCursorScreenPos();
     cursor.x += (available.x - draw_size.x) * 0.5F;

@@ -292,14 +292,17 @@ int main(int argc, char** argv) {
         shutdown();
         return 1;
     }
-    nw::desktop::WorldView world_view(renderer);
-    std::string render_error;
-    bool world_ready = false;
+    // WorldView owns an SDL_Texture, which must be released before the
+    // renderer is destroyed by shutdown().
+    {
+        nw::desktop::WorldView world_view(renderer);
+        std::string render_error;
+        bool world_ready = false;
 
-    bool quit = false;
-    std::uint64_t frames = 0;
-    std::uint64_t last_ticks = SDL_GetTicks();
-    while (!quit) {
+        bool quit = false;
+        std::uint64_t frames = 0;
+        std::uint64_t last_ticks = SDL_GetTicks();
+        while (!quit) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             ImGui_ImplSDL3_ProcessEvent(&event);
@@ -367,6 +370,7 @@ int main(int argc, char** argv) {
         ++frames;
         if (max_frames != 0 && frames >= max_frames) {
             quit = true;
+        }
         }
     }
 

@@ -31,7 +31,7 @@
     },
     {
       "name": "linux-native-desktop-deps",
-      "displayName": "Linux native SDL3 + Dear ImGui dependency probe (Ninja, Release)",
+      "displayName": "Linux native SDL3 + Dear ImGui Desktop application (Ninja, Release)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/linux-native-desktop-deps",
       "cacheVariables": {
@@ -43,7 +43,7 @@
     },
     {
       "name": "windows-x64-mingw-desktop-deps",
-      "displayName": "Windows x64 MinGW SDL3 + Dear ImGui dependency probe (Ninja, Release)",
+      "displayName": "Windows x64 MinGW SDL3 + Dear ImGui Desktop application (Ninja, Release)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/windows-x64-mingw-desktop-deps",
       "toolchainFile": "${sourceDir}/cmake/toolchains/mingw-w64.cmake",
@@ -66,11 +66,13 @@
     },
     {
       "name": "linux-native-desktop-deps",
-      "configurePreset": "linux-native-desktop-deps"
+      "configurePreset": "linux-native-desktop-deps",
+      "displayName": "Build Linux native SDL3 + Dear ImGui Desktop application"
     },
     {
       "name": "windows-x64-mingw-desktop-deps",
-      "configurePreset": "windows-x64-mingw-desktop-deps"
+      "configurePreset": "windows-x64-mingw-desktop-deps",
+      "displayName": "Build Windows x64 MinGW SDL3 + Dear ImGui Desktop application"
     }
   ],
   "testPresets": [

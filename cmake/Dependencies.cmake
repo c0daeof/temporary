@@ -1,6 +1,6 @@
 include(FetchContent)
 
-# Pinned upstream dependencies for the opt-in Desktop dependency proof.
+# Pinned upstream dependencies for the opt-in Desktop application and probe.
 set(NW_SDL3_GIT_TAG "4efb4a0d95e8187a77f2574d197e6843e483c5bf"
     CACHE STRING "SDL3 commit SHA")
 set(NW_IMGUI_GIT_TAG "1ddd7ee13d12cf2663ca175141e38398fab39711"

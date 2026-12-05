@@ -15,7 +15,7 @@ include(CTest)
 option(NEURALWORLD_BUILD_WINDOWS_PROBE
     "Build Stage 02.7.1 Windows PE probe and DLL fixtures" OFF)
 option(NEURALWORLD_BUILD_DESKTOP_DEPS
-    "Build opt-in SDL3 + Dear ImGui dependency probe" OFF)
+    "Build opt-in SDL3 + Dear ImGui Desktop application and dependency probe" OFF)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options(
