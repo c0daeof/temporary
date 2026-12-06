@@ -27,3 +27,5 @@
 data model, determinism/MCU constraints и план neural network.
 
 Дизайн Stage 03.2: [`STAGE_03_2_DESIGN.md`](STAGE_03_2_DESIGN.md) — вычислительный механизм сети, Q8.8 propagation и тестовая стратегия.
+
+Дизайн Stage 03.3: [`STAGE_03_3_DESIGN.md`](STAGE_03_3_DESIGN.md) — sensor encoding, action decoding и границы NeuralController/Simulation integration.

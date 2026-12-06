@@ -418,8 +418,8 @@ Stage 03.2 может быть принят, если:
   `NetworkError::InvalidInputValue`, `NetworkResult::input_channel`.
 - `core/src/neural_network.cpp` — Q8 helpers, synchronous evaluation,
   input validation, atomic commit and state reset.
-- `tests/test_neural_network.cpp` — 48 neural-network tests total
-  (26 Stage 03.1 + 22 Stage 03.2 evaluation tests).
+- `tests/test_neural_network.cpp` — 49 neural-network tests total
+  (26 Stage 03.1 + 23 Stage 03.2 evaluation tests).
 
 No CMake changes were required: evaluation is in the existing `nw_core` source
 and tests are in the existing neural-network test translation unit.
@@ -447,7 +447,7 @@ and tests are in the existing neural-network test translation unit.
 ### 12.3 Verification
 
 - Native Core CTest: 2/2 passed.
-- Full unit suite: **275 tests passed** (227 prior + 48 neural-network).
+- Full unit suite: **276 tests passed** (227 prior + 49 neural-network).
 - Desktop-enabled CTest: 3/3 passed.
 - Windows x64 MinGW cross-build: successful.
 - No new distribution package was created.
