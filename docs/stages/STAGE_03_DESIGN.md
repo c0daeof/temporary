@@ -206,27 +206,40 @@ struct Network {
 
 | Индексы | Сигнал | Кодирование Q8.8 |
 |---|---|---|
-| 0–7 | terrain N..NW | OOB = -256, Empty = 0, Soil = +256 |
-| 8–15 | neighbour_body N..NW | 0 / +256 |
-| 16 | supported | 0 / +256 |
-| 17 | last_intent = None | 256 / 0 |
-| 18–25 | last_intent N..NW | one-hot 256 |
-| 26 | energy / max_energy | 0..+256 |
-| 27 | health / max_health | 0..+256 |
-| 28–29 | body_x/body_y normalized | reserved, не используется |
-| 30 | age normalized | reserved, не используется |
-| 31 | future/proprioception | reserved |
+| 0–7 | terrain is_out_of_bounds N..NW | 0 / +256 |
+| 8–15 | terrain is_soil N..NW | 0 / +256 |
+| 16–23 | neighbour_body N..NW | 0 / +256 |
+| 24 | supported | 0 / +256 |
+| 25 | last_intent = None | 256 / 0 |
+| 26–33 | last_intent N..NW | one-hot 256 |
+| 34 | energy / max_energy | 0..+256 |
+| 35 | health / max_health | 0..+256 |
+| 36–37 | body_x/body_y normalized | reserved, не используется |
+| 38 | age normalized | reserved, не используется |
+| 39 | future/proprioception | reserved |
 
-Всего 32 канала; обязательные в первой сети — 0–27, каналы 28–31 обязаны
-быть нулевыми в schema v1. `body_x/body_y` не кодируются, потому что Controller
-не получает размеры мира; `age_ticks` не кодируется, пока нет утверждённой
-нормализации/биологического горизонта. `alive` не кодируется, потому что
-`decide` вызывается только для живых. `max_energy/max_health` используются
-только как знаменатели ratio, а не отдельные каналы.
+Всего 40 каналов; обязательные в первой сети — 0–35, каналы 36–39 обязаны
+быть нулевыми в schema v1.
+
+Категориальные значения не кодируются произвольным ordinal-числом:
+
+- terrain разбит на два бинарных канала на направление:
+  - Empty: `is_oob=0, is_soil=0`;
+  - Soil: `is_oob=0, is_soil=+256`;
+  - OOB: `is_oob=+256, is_soil=0`;
+  - комбинация `(+256,+256)` невалидна и не генерируется.
+- neighbour_body — бинарный 0/+256 для каждого направления;
+- last_intent — one-hot 9 каналов; None и 8 направлений не смешиваются.
+
+`body_x/body_y` не кодируются, потому что Controller не получает размеры мира;
+`age_ticks` не кодируется, пока нет утверждённой нормализации/биологического
+горизонта. `alive` не кодируется, потому что `decide` вызывается только для
+живых. `max_energy/max_health` используются только как знаменатели ratio, а не
+отдельные каналы.
 
 Точная кодировка:
 
-- terrain: OOB `-256`, Empty `0`, Soil `+256`;
+- terrain: два бинарных канала на направление, как выше;
 - neighbour_body/supported: `0` или `+256`;
 - last_intent: ровно один канал `+256`, остальные `0`;
 - energy/health ratio: `clamp((value * 256 + max/2) / max, 0, 256)`, `value` и
@@ -261,14 +274,14 @@ Tie-break: меньший channel index. Отрицательный output не 
 ```cpp
 inline constexpr std::uint16_t kMaxNeuronsPerNetwork = 64;
 inline constexpr std::uint16_t kMaxSynapsesPerNetwork = 192;
-inline constexpr std::uint8_t  kNeuralInputChannels = 32;
+inline constexpr std::uint8_t  kNeuralInputChannels = 40;
 inline constexpr std::uint8_t  kNeuralOutputChannels = 9;
 inline constexpr std::int16_t  kMaxWeightQ8_8 = 1024;  // 4.0
 inline constexpr std::int16_t  kMaxBiasQ8_8 = 1024;    // 4.0
 ```
 
-64/192 оставляют 41 обязательный input/output neuron и до 23 hidden. Более
-жёсткое уменьшение без измерений не делается.
+64/192 оставляют 40 input + 9 output нейронов и до 15 hidden. Более жёсткое
+уменьшение без измерений не делается.
 
 ### 3.8 Memory budget (estimated, not measured)
 
@@ -283,15 +296,26 @@ inline constexpr std::int16_t  kMaxBiasQ8_8 = 1024;    // 4.0
 | `Network` | 3,864 B | arrays 768 + 3,072 B, counts/version/revision, align 8 |
 | `NetworkSlot` | 3,880 B | Network + `OrganismId` + bound + padding |
 | 32×NetworkSlot | 124,160 B | controller worst-case |
-| Evaluation temp | 384 B | int32 accum[64] + int16 next[64] |
+| Evaluation temp | 384 B | int32 accum[64] (256 B) + int16 next[64] (128 B) |
+
+Host ABI значения выше измерены на x86_64 C++17 через `sizeof`/`offsetof`.
+Они **не гарантируют** ARM/MCU ABI: padding и alignment могут отличаться.
+Portable field-size sum (без ABI padding):
+
+- `Neuron`: 4+2+2+1+1+1+1 = 12 B;
+- `Synapse`: 4+4+4+2+1+1 = 16 B;
+- `Network`: 64×12 + 192×16 + 2+2+8+4+4 = **3,860 B**; host layout 3,864 B
+  after alignment/padding;
+- `NetworkSlot`: 3,864+8+1 = 3,873 B field sum; host layout 3,880 B;
+- 32 slots host layout = **124,160 B**.
 
 Итог: **≈124.2 KB controller storage** при 32 организмах и полной ёмкости,
-плюс ~384 B temporary на один evaluation (не на организм одновременно).
-Это оценка структуры, не измерение heap/stack/MCU. Snapshot/serialization
-overhead в этот бюджет не входит и будет оцениваться отдельно (ориентировочно
-version/header на network + полный state dump). Capacity должна проверяться в
-Stage 11; если C6/S3 бюджет не проходит, лимиты уменьшаются без изменения
-формата evaluation.
+плюс **384 B** temporary на один evaluation (не на организм одновременно;
+входные значения пишутся непосредственно в input-нейроны, отдельный input
+buffer не нужен). Это оценка структуры, не измерение heap/stack/MCU.
+Snapshot/serialization overhead в этот бюджет не входит и будет оцениваться
+отдельно. Capacity должна проверяться в Stage 11; если C6/S3 бюджет не
+проходит, лимиты уменьшаются без изменения формата evaluation.
 
 ## 4. Signal propagation
 
@@ -320,6 +344,19 @@ Stage 11; если C6/S3 бюджет не проходит, лимиты уме
 Source из Input использует текущий tick, source из Hidden/Output — previous
 tick. Это обеспечивает порядконезависимость и детерминированный recurrent
 update.
+
+Arithmetic order is fixed:
+
+- bias is loaded into the accumulator **before** any synapse;
+- synapses are visited in ascending slot order;
+- each multiplication is rounded to Q8.8 by `q8_mul` **before** accumulation;
+  products are **not** accumulated at Q16.16 and scaled only once at the end;
+- each addition uses `q8_add_sat` with the bound from §4.2;
+- after all edges, the accumulator is clamped and passed to activation.
+
+`q8_mul` reference: `q8_mul(1, 128) = 1`, while two such edges give `2` under
+per-edge rounding; accumulating the raw products first and scaling once would
+give `1`. This reference vector distinguishes the chosen algorithm.
 
 ### 4.2 Fixed-point arithmetic (exact)
 
@@ -368,6 +405,8 @@ Reference vectors:
 |---|---|
 | `q8_mul(256, 256)` | `256` |
 | `q8_mul(128, 128)` | `64` |
+| `q8_mul(1, 128)` | `1` |
+| `q8_mul(-1, 128)` | `-1` |
 | `q8_mul(-128, 128)` | `-64` |
 | `q8_mul(-129, 128)` | `-65` |
 | `Identity(300)` | `256` |
@@ -470,7 +509,8 @@ private:
    - `Simulation` сейчас не имеет `reset()`; Desktop/experiment пересоздаёт
      `Simulation`.
    - **Обязательный контракт:** при пересоздании Simulation вызывающий обязан
-     вызвать `NeuralController::reset()` до первого tick.
+     вызвать `NeuralController::reset()` до первого tick. Это ответственность
+     caller-а в текущем API, **не автоматическая гарантия Core/Simulation**.
    - Без этого возможна коллизия `OrganismId` (например, снова generation 1),
      и Controller может переиспользовать stale network. Simulation не содержит
      instance-token, поэтому Controller не может обнаружить это надёжно.
@@ -665,7 +705,10 @@ does not mutate Simulation. Errors are not repaired silently.
    - lazy bind on first decide;
    - slot reuse with new generation creates a fresh network;
    - dead/removed organism leaves network idle without evaluation;
-   - Simulation recreation without controller reset is documented as invalid;
+   - repeated construction of a new Simulation with potentially colliding
+     OrganismIds requires `NeuralController::reset()` before first tick; this
+     is a caller responsibility, not an automatic Core guarantee;
+   - test both correct reset and the documented invalid/unreset path;
    - controller reset clears all bindings/networks/state;
    - full capacity and capacity+1 failures.
 
@@ -726,8 +769,9 @@ Compile-only C6/S3, static sizes, stack budget; adjust capacity if required.
   duplicate ordered pairs forbidden; disconnected/empty valid; neuron removal
   removes incident edges; disabled edges are validated but not evaluated;
   generation wrap retires slots.
-- Input schema v1 has 32 channels, of which 0–27 are mandatory and 28–31 are
-  reserved; body position/age are intentionally not encoded yet.
+- Input schema v1 has 40 channels, of which 0–35 are mandatory and 36–39 are
+  reserved; terrain is categorical (is_oob/is_soil bits), body position/age are
+  intentionally not encoded yet.
 - Output schema v1 is 9 MoveDir channels with threshold 64 and lower-channel
   tie-break.
 - Capacity starts at 64 neurons/192 synapses/32 organisms, with actual
@@ -760,7 +804,7 @@ Compile-only C6/S3, static sizes, stack budget; adjust capacity if required.
 
 - Network state outside Simulation makes current replay incomplete until
   snapshot integration.
-- Fixed 123 KB worst-case may be too high for some MCU profiles.
+- Fixed ~124.2 KB controller worst-case may be too high for some MCU profiles.
 - `mutable` controller state can hide state from the tick hash.
 - Structural mutation without stable IDs/crossover policy can fragment future
   genetics.
