@@ -320,14 +320,22 @@ The field sum does not include those 4 bytes.
 
 **NetworkSlot field sum:**
 
-| Поле | Portable size |
-|---|---:|
-| `Network network` | 3,860 B (portable field sum above) |
-| `OrganismId organism` | 4+4 = 8 B |
-| `bool bound` | 1 B |
-| **NetworkSlot field sum** | **3,869 B** |
+| Поле | Portable size | Purpose |
+|---|---:|---|
+| `Network network` | 3,860 B | neural topology/weights/state |
+| `OrganismId.slot` (`uint32_t`) | 4 B | registry slot key |
+| `OrganismId.generation` (`uint32_t`) | 4 B | rejects stale slot reuse |
+| `bool bound` | 1 B | whether this slot has an initialized network |
+| **NetworkSlot field sum** | **3,869 B** | no ABI padding included |
 
-Host `sizeof(NetworkSlot) = 3,880 B`. Difference from portable sum: **11 B**:
+The earlier shorthand “OrganismId 4 B” is incomplete: `OrganismId` here is the
+existing NeuralWorld type with **two** `uint32_t` fields. The second 4 B
+(`generation`) is an explicit field, not padding. Therefore:
+
+`3,860 (Network) + 4 (slot) + 4 (generation) + 1 (bound) = 3,869 B`.
+
+Host `sizeof(NetworkSlot) = 3,880 B`. Difference from the corrected portable
+sum is **11 B**:
 
 - 4 B internal padding inside `Network` (3,860 → host 3,864);
 - 7 B tail padding so `NetworkSlot` is aligned to 8 B (3,873 → 3,880).
@@ -335,8 +343,9 @@ These are ABI layout bytes, not fields and not included in the portable sum.
 
 Host `sizeof(std::array<NetworkSlot,32>) = 124,160 B`; this is the host
 controller worst-case. The corresponding portable field-sum arithmetic is
-`32 × 3,869 = 123,808 B`, but array stride/alignment is ABI-specific, so it is
-not used as an MCU measurement.
+`32 × 3,869 = 123,808 B`. Host padding beyond that portable sum is
+**124,160 - 123,808 = 352 B**, exactly `32 × 11 B`. Array stride/alignment is
+ABI-specific, so this host total is not used as an MCU measurement.
 
 Итог: **≈124.2 KB host controller storage** при 32 организмах и полной
 ёмкости, плюс **384 B** temporary на один evaluation (не на организм
