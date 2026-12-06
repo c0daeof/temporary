@@ -1,11 +1,11 @@
 # NeuralWorld — Stage 03.3: Sensor/Action Interface Design
 
-Версия: 1.0 (design-only).
+Версия: 1.1 (design + Stage 03.3 implementation).
 Базовая контрольная точка: `05ee0efffd6d80508ca3676e6cc12148a5b574fb`.
 Ветка: `main`.
 
-Статус: **design proposal на ревью**. Sensor encoding, action decoding и
-NeuralController в Stage 03.3 ещё не реализованы.
+Статус: design утверждён; encoder/decoder реализованы в Core и ожидают review.
+NeuralController и Simulation integration остаются будущими этапами.
 
 ## 1. Цель и предлагаемая граница этапа
 
@@ -342,7 +342,8 @@ ImGui. Network evaluation remains the Stage 03.2 384 B temp path.
 
 ### Sensor encoding tests
 
-1. Empty/default Sensors → all 40 channels 0.
+1. Default Sensors (`last_intent=None`) → only channel 25 is 256; all other
+   channels are 0.
 2. Terrain OOB per direction → `is_oob=256`, `is_soil=0`.
 3. Terrain Soil per direction → `is_oob=0`, `is_soil=256`.
 4. Terrain Empty → both 0.
@@ -418,3 +419,49 @@ Stage 03.3 accepted when:
 - Body position/age/proprioception channels and schema v2.
 - Sensor noise and future sensory expansion.
 - Learning, memory, genetic mutations and crossover.
+
+## 12. Stage 03.3 implementation status
+
+Реализация выполнена в Core, без Simulation/Controller/Desktop integration.
+
+### 12.1 Files
+
+- `core/include/neuralworld/neural_io.h` — публичные `encode_sensors` и
+  `decode_action`.
+- `core/src/neural_io.cpp` — 40-канальный encoder, Q8.8 ratio и 9-канальный
+  decoder.
+- `tests/test_neural_io.cpp` — 14 Core-only tests.
+- `core/CMakeLists.txt` — `src/neural_io.cpp` добавлен в `nw_core`.
+- `tests/CMakeLists.txt` — `test_neural_io.cpp` добавлен в `nw_tests`.
+
+### 12.2 Implemented semantics
+
+- `encode_sensors` сначала полностью перезаписывает `out = NeuralInputs{}`.
+- Terrain `-1`/`1` кодируются раздельными каналами `is_oob`/`is_soil`;
+  неизвестные значения дают оба нуля.
+- `neighbour_body != 0` и `supported != 0` дают 256.
+- `last_intent` кодируется one-hot; None и неизвестное enum-значение дают
+  канал 25.
+- Energy/health ratio использует int64 формулу
+  `(value * 256 + max / 2) / max` с half-up rounding и clamp `[0,256]`.
+- Reserved каналы 36–39 всегда 0.
+- `decode_action` выбирает единственный строгий положительный максимум;
+  all-zero/all-negative, любые ties и уникальный максимум на канале 8 дают
+  `MoveDir::None`. Threshold не используется.
+- Обе функции `noexcept`, не мутируют входы и не используют heap/FP/RNG.
+
+### 12.3 Verification
+
+- Native Core CTest: 2/2 passed.
+- Full unit suite: **290 tests passed** (276 prior + 14 neural_io).
+- Desktop-enabled CTest: 3/3 passed.
+- Windows x64 MinGW cross-build: successful.
+- No heap/FP/OS/SDL/ImGui symbols in `neural_io.cpp.o`.
+- `git diff --check` passed.
+- No distribution package was created.
+
+### 12.4 Remaining limitations
+
+- `NeuralController`, `NetworkFactory` и initial topology не реализованы.
+- Simulation/Desktop integration и Controller state hash/snapshot отложены.
+- Body position, age и proprioception остаются reserved (schema v1).
