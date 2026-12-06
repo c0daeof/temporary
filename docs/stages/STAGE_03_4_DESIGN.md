@@ -1,10 +1,10 @@
 # NeuralWorld — Stage 03.4: NetworkFactory and NeuralController Design
 
-Версия: 1.0 (design proposal).
+Версия: 1.1 (final design for review).
 Базовая контрольная точка: `312b1054c3ca4d0745c207e00f3012b569aadd15`.
 Ветка: `main`.
 
-Статус: **design proposal на ревью**. Реализация Stage 03.4 не начата.
+Статус: **design finalized для ревью**. Реализация Stage 03.4 не начата.
 `NetworkFactory`, `NeuralController`, CMake, исходный код и тесты в рамках
 этой задачи не изменялись.
 
@@ -124,27 +124,58 @@ Hidden. Начальная сеть Stage 03.4 должна укладывать
   production API.
 - `STAGE_03_3_DESIGN.md` уже определил границу: 03.4 — factory/controller,
   03.5 — Simulation integration и snapshot policy.
-- `STAGE_03_DESIGN.md` в одном месте всё ещё описывает threshold и более
-  раннее разделение 03.4/03.5; для Stage 03.4 приоритет имеет фактический
-  API и задание текущего этапа.
+- `STAGE_03_DESIGN.md` является историческим architecture baseline. В нём
+  были устаревшие threshold/tie-break, `Input < 32` и раннее разделение
+  03.4/03.5; в рамках этой задачи они минимально исправлены, а документ
+  явно помечен как historical. Приоритет имеют фактические API и
+  Stage 03.2–03.4 документы.
 
 ### 2.7 Выявленные расхождения
 
-Найдены только документальные расхождения, не требующие изменения
+Найдены только документальные расхождения, не требующие изменения кода
 предыдущих этапов:
 
-1. `STAGE_03_DESIGN.md` описывает `kActionThresholdQ8_8 = 64` и tie-break по
+1. `STAGE_03_DESIGN.md` описывал `kActionThresholdQ8_8 = 64` и tie-break по
    меньшему channel index; фактический Stage 03.3 использует no-threshold и
-   ties → `None`. Stage 03.4 следует фактическому коду.
-2. В одном фрагменте `STAGE_03_DESIGN.md` указано `Input < 32`; фактическая
-   константа и validator используют `kNeuralInputChannels = 40`.
-3. В `STAGE_03_DESIGN.md` roadmap Stage 03.4 назван только factory, а
+   ties → `None`. Формулировка исправлена, legacy constant помечена как
+   неиспользуемая.
+2. В одном фрагменте `STAGE_03_DESIGN.md` было указано `Input < 32`;
+   фактическая константа и validator используют `kNeuralInputChannels = 40`.
+   Формулировка исправлена.
+3. В `STAGE_03_DESIGN.md` roadmap Stage 03.4 был назван только factory, а
    controller integration отнесена к 03.5. Текущее задание и
    `STAGE_03_3_DESIGN.md` определяют 03.4 как factory + controller, а 03.5
-   как интеграцию в Simulation.
+   как интеграцию в Simulation. Roadmap уточнён.
 
-Эти расхождения фиксируются здесь; ранее принятые документы не
-переписываются без отдельного согласования.
+Эти расхождения фиксируются здесь и минимально исправлены в
+`STAGE_03_DESIGN.md` без изменения исходного кода, тестов или CMake.
+
+### 2.8 Network ID ownership и замена объекта
+
+Проверка публичного API:
+
+- `Network::add_neuron`/`add_synapse` возвращают `NeuronId`/`SynapseId`
+  вызывающему; `neuron`, `synapse`, `remove_neuron`, `remove_synapse`,
+  `set_synapse_enabled` принимают эти ID.
+- ID имеют смысл только для конкретного экземпляра `Network`; глобального
+  ID или реестра Network нет.
+- `NeuralController` не публикует `Network` слотов и не возвращает
+  `NeuronId`/`SynapseId`. Factory получает `Network&`, но не должна
+  сохранять ID после возврата.
+- В текущем коде нет сценария, где старый ID покидает Controller и затем
+  используется после смены `OrganismId`. Однако будущие diagnostics,
+  genome/learning, test access или внутренний кэш фабрики могут хранить ID.
+- `Network::clear()` сохраняет generation history, поэтому старые ID
+  остаются недействительными внутри того же объекта.
+- Присваивание `network = Network{}` создаёт новый объект с generation 0;
+  при повторном добавлении те же ID (`slot, generation 1`) могут снова
+  стать валидными. Если внешний потребитель сохранил старый ID, возникнет
+  alias. Controller сегодня таких ссылок не выдаёт, но вариант B требует
+  дополнительного формального ограничения на всё будущее API.
+- Поэтому выбран **Вариант A**: тот же объект `Network`, `clear()` и
+  сохранение generation history. Это не даёт выигрыша по памяти или
+  скорости, но сохраняет инвариант Stage 03.1 и безопасен для будущих
+  internal consumers.
 
 ## 3. NetworkFactory
 
@@ -190,20 +221,28 @@ struct NetworkFactory {
 
 ### 3.2 Контракт factory
 
-1. `out` полностью заменяется результатом; частичная старая сеть не
-   сохраняется.
-2. При успехе `out` — валидная сеть (`Network::validate() == ok`).
-3. При ошибке factory возвращает non-ok `NetworkResult`; Controller
-   игнорирует содержимое `out`, очищает его и помечает binding как failed.
-4. Одинаковые `NetworkFactory` (включая seed), `context` и одинаковое
-   начальное состояние должны давать одинаковую сеть.
-5. Factory не знает о Simulation, World, Sensors, Desktop или ОС.
-6. Factory не должна оставлять внешних ссылок на `NeuronId`/`SynapseId`.
-7. Default factory детерминированно обнуляет `out` присваиванием
-   `out = Network{}`. Это важно, чтобы IDs начинались с generation 1, а не
-   зависели от generation history прежней сети. Controller также передаёт
-   factory свежий `Network`, поэтому контракт одинаков для default и
-   custom factory.
+1. Factory не заменяет объект `Network` целиком и не выполняет
+   `out = Network{}`: это сбросило бы generation history, которую Stage 03.1
+   сохраняет намеренно. Factory строит topology в уже очищенном `out`.
+2. Controller перед вызовом factory выполняет `out.clear()`. Default factory
+   также вызывает `out.clear()` в начале, поэтому одинаково безопасна при
+   прямом вызове. `clear()` удаляет topology/state, но сохраняет generation
+   history.
+3. При успехе `out` — валидная сеть (`Network::validate() == ok`).
+4. При ошибке factory возвращает non-ok `NetworkResult`; Controller
+   игнорирует содержимое `out`, очищает его через `clear()` и помечает
+   binding как `Failed`.
+5. Одинаковые `NetworkFactory` (включая seed), `context` и одинаковая
+   generation history должны давать одинаковую логическую топологию и
+   одинаковое поведение. Численные `NeuronId`/`SynapseId` после повторного
+   использования slot могут иметь большие generation; они не являются
+   внешним стабильным API.
+6. Factory не знает о Simulation, World, Sensors, Desktop или ОС.
+7. Factory не должна сохранять или публиковать `NeuronId`/`SynapseId` за
+   пределами переданного `Network`; Controller не экспортирует эти ID.
+8. Default factory сохраняет generation history, а не начинает её заново.
+   На свежем Controller первый binding всё равно даёт generation 1 для всех
+   49 neurons, потому что слоты созданы значением по умолчанию.
 
 ### 3.3 Предлагаемая начальная топология
 
@@ -228,6 +267,12 @@ Default factory создаёт **нейтральную сеть без нача
 
 - Input channel `c`: slot `c`, generation 1;
 - Output channel `c`: slot `40 + c`, generation 1.
+
+При повторном bind после смены `OrganismId` или `NeuralController::reset()`
+`Network::clear()` сохраняет generation history, поэтому численные ID будут
+иметь большие generation. Логическая топология, weights и поведение
+детерминированы; ID являются локальными для экземпляра `Network` и не
+попадают во внешний API Controller.
 
 `Network` с 49 neurons и 0 synapses валиден. При любых валидных `Sensors`
 все Output остаются 0, поэтому `decode_action` возвращает
@@ -254,7 +299,7 @@ Default factory создаёт **нейтральную сеть без нача
 NetworkResult build_default_network(
     Network& out, const NetworkBuildContext& context) noexcept {
     (void)context;
-    out = Network{};
+    out.clear();
 
     for (std::uint8_t channel = 0; channel < kNeuralInputChannels;
          ++channel) {
@@ -262,7 +307,7 @@ NetworkResult build_default_network(
         const NetworkResult result = out.add_neuron(
             NeuronKind::Input, Activation::Identity, channel, 0, id);
         if (!result.ok()) {
-            out = Network{};
+            out.clear();
             return result;
         }
     }
@@ -273,21 +318,22 @@ NetworkResult build_default_network(
         const NetworkResult result = out.add_neuron(
             NeuronKind::Output, Activation::Identity, channel, 0, id);
         if (!result.ok()) {
-            out = Network{};
+            out.clear();
             return result;
         }
     }
 
     const NetworkResult validation = out.validate();
     if (!validation.ok()) {
-        out = Network{};
+        out.clear();
     }
     return validation;
 }
 ```
 
-Factory не бросает исключений и не выделяет память. `out = Network{}` и
-`Network` assignment используют только fixed arrays.
+Factory не бросает исключений и не выделяет память. `Network::clear()`
+удаляет topology и state, но сохраняет generation history; поэтому factory
+не должна выполнять присваивание `out = Network{}`.
 
 ### 3.5 Ошибки factory
 
@@ -361,8 +407,9 @@ private:
 - `organism` хранит полный `OrganismId`, включая generation.
 - Валидность binding определяется точным совпадением и `slot`, и
   `generation`; одного generation недостаточно.
-- При смене generation слот полностью сбрасывается; state, weights и
-  recurrent outputs старого организма не переносятся.
+- При смене generation topology, state, weights и recurrent outputs старого
+  организма сбрасываются; generation history внутри `Network` сохраняется и
+  продолжает защищать от повторного использования старых ID.
 - `Network` остаётся внутри Controller и не попадает в `Organism` или
   `Simulation`.
 
@@ -390,20 +437,20 @@ ActionCommand decide(const Sensors& sensors, const Organism& self) const noexcep
         return ActionCommand{};
     }
 
-    slot.network = Network{};
+    slot.network.clear();
     slot.organism = self.id;
     slot.state = SlotState::Failed;
 
     NetworkBuildContext context{factory_.seed, self.id};
     const NetworkResult build_result = factory_.build(slot.network, context);
     if (!build_result.ok()) {
-        slot.network = Network{};
+        slot.network.clear();
         return ActionCommand{};
     }
 
     const NetworkResult validation = slot.network.validate();
     if (!validation.ok()) {
-        slot.network = Network{};
+        slot.network.clear();
         return ActionCommand{};
     }
 
@@ -452,7 +499,8 @@ binding, не в hot path каждого tick.
 
 1. `self.id.slot` в диапазоне `[0,31]`.
 2. Слот `Empty` или относится к другому `OrganismId`.
-3. Сеть полностью заменяется на `Network{}`.
+3. Сеть очищается через `Network::clear()`; generation history
+   сохраняется.
 4. Создаётся новый binding на `self.id`.
 5. Вызывается factory с `context = {factory_.seed, self.id}`.
 6. При успехе и успешной validation state становится `Bound`.
@@ -478,17 +526,20 @@ Controller не создаётся.
 
 - `self.id.slot >= kMaxOrganisms` → `None` без изменения слотов;
 - `!self.phys.alive` → `None` без создания/обновления сети;
-- invalid/unknown generation трактуется как обычное значение `uint32_t` и
-  сравнивается точно; Controller не изобретает generation и не проверяет
-  registry.
+- invalid `OrganismId` на уровне Controller — только `slot >= 32`.
+  Controller не имеет доступа к registry Simulation и не проверяет, что
+  организм реально существует. Любой `slot < 32` с любым `uint32_t`
+  generation является допустимым ключом binding; generation сравнивается
+  точно и не изобретается Controller-ом.
 
 ### 5.2 Конструкция Controller
 
 - Все слоты `Empty`; ни одна сеть не создана.
 - `factory_` сохраняется по значению; seed сохраняется внутри factory.
 - Если `factory_.build == nullptr`, конструктор подставляет
-  `build_default_network` (safe default), либо design review может выбрать
-  failed state; рекомендуется safe default.
+  `build_default_network`. Это выбранное поведение: null pointer не
+  приводит к разыменованию и не создаёт неявный Failed; явная ошибка
+  factory моделируется через non-ok `NetworkResult`.
 - Никаких вызовов Simulation, World, Sensors при конструкции нет.
 
 ### 5.3 Повторный `decide` того же организма
@@ -509,16 +560,18 @@ Controller не создаётся.
   Память фиксирована и не освобождается.
 - Состояние мёртвого организма не должно переходить новому организму:
   новый organism в том же slot получает другой generation, что вызывает
-  полный сброс.
+  сброс topology/state через `Network::clear()`; generation history при этом
+  сохраняется.
 
 ### 5.5 Повторное использование slot
 
 - Новый организм получает `OrganismId{slot, generation+1}`.
 - `Bound`/`Failed` binding относится к старому generation; при несовпадении
-  Controller делает `slot.network = Network{}`, создаёт новый binding и
+  Controller выполняет `slot.network.clear()`, создаёт новый binding и
   вызывает factory.
-- Старые weights, topology, recurrent outputs и failed status не
-  переносятся.
+- `clear()` сохраняет generation history сети. Старые weights, topology,
+  recurrent outputs и failed status не переносятся; старые `NeuronId`/
+  `SynapseId` остаются недействительными.
 - Если factory снова терпит ошибку, новый binding получает `Failed` для
   нового generation; следующий `decide` с тем же id вернёт `None` без
   повторных попыток.
@@ -526,24 +579,39 @@ Controller не создаётся.
   получает такой id в штатном tick. Если такой id передан напрямую, он
   трактуется как обычный `uint32_t` binding; это не нарушает память, но не
   является поддерживаемым Simulation lifecycle.
+- Внутри одного слота `Network::clear()` сохраняет generation history.
+  После `kMaxGeneration` (0xFFFF) neuron/synapse slots становятся retired и
+  больше не переиспользуются; default factory вернёт `CapacityExhausted`,
+  binding станет `Failed`. `reset()` не восстанавливает generation history.
+  Это сознательная цена варианта A; на практике требуется более 65 тысяч
+  rebind одного и того же Network, но поведение должно быть явно
+  детерминированным.
 
 ### 5.6 `reset()` и пересоздание Simulation
 
 `NeuralController::reset()`:
 
 - переводит все слоты в `Empty`;
-- очищает `Network` каждого слота через `Network{}` (полный сброс
-  generations/topology/state, а не только recurrent outputs);
+- очищает `Network` каждого слота через `Network::clear()`; удаляются
+  topology/weights/recurrent outputs, но generation history сохраняется;
 - очищает `organism`;
 - не меняет `factory_`/seed;
 - не трогает Simulation, World и Organism.
 
-Используется assignment `Network{}`, а не `Network::clear()`: `clear`
-сохраняет generation history, что полезно при внешних `NeuronId`, но эти ID
-не покидают Controller. Свежие generation делают результат `reset()` и
-rebind эквивалентным новому Controller с тем же factory/seed.
+Выбран **Вариант A**: `clear()` сохраняет generation history. Все
+`NeuronId`/`SynapseId` локальны для конкретного экземпляра `Network`;
+публичный API Controller не возвращает их и не позволяет получить доступ к
+сетям слотов. Поэтому сброс generation history не дал бы видимой выгоды, но
+ослабил бы защиту на случай будущих internal consumers, диагностики,
+genome/learning или test access. Цена — generation numbers растут при
+rebind/reset; это допустимо, пока не появится доказанная потребность в
+точном восстановлении ID.
 
-После `reset()` первый `decide` снова создаёт сети лениво и детерминированно.
+После `reset()` первый `decide` снова создаёт сети лениво. Логическая
+топология и действия детерминированы, но numeric ID/generation могут быть
+больше, чем у нового Controller: generation history намеренно не
+сбрасывается. Если в будущем понадобится побитовая идентичность свежему
+Controller, это потребует отдельного lifecycle-решения.
 
 При пересоздании `Simulation` вызывающий обязан вызвать
 `NeuralController::reset()` до первого tick, если `OrganismId` могут
@@ -597,8 +665,9 @@ rebind эквивалентным новому Controller с тем же factory
   неопределённым порядком.
 - Одинаковые factory+seed+`OrganismId` на свежем Controller дают одинаковую
   топологию и IDs.
-- После `reset()` используется `Network{}`, поэтому generation history
-  сетей не сохраняется и результат совпадает с новым Controller.
+- После `reset()` используется `Network::clear()`, поэтому логическая
+  топология и поведение детерминированы, а generation history сохраняется;
+  numeric ID могут отличаться от нового Controller.
 - Одинаковый `OrganismId` и одинаковая последовательность `Sensors` дают
   одинаковую последовательность действий при одинаковом factory/seed и
   отсутствии ошибок.
@@ -647,8 +716,8 @@ Stack per `decide` (ориентировочно, без call frame и лока�
 | Итого данных | ~498 B |
 
 - `Network` строится непосредственно в слоте; отдельная копия 3,864 B на
-  стеке не требуется. При `reset()`/rebind используется assignment
-  `Network{}` в слот.
+  стеке не требуется. При `reset()`/rebind используется `Network::clear()`
+  для уже находящейся в слоте сети.
 - Нет heap, динамических контейнеров, FP, OS, SDL/ImGui.
 - `NeuralController` большой (≈124 KB host); его следует создавать один раз
   (member/static), а не на маленьком стеке MCU.
@@ -667,17 +736,22 @@ Stack per `decide` (ориентировочно, без call frame и лока�
    все `Activation::Identity`, bias 0; Hidden отсутствуют.
 3. Детерминированные ID на свежей сети: Input slot 0–39/generation 1,
    Output slot 40–48/generation 1.
-4. `out` с предварительно заполненной сетью полностью заменяется; старые
-   neurons/synapses не остаются.
-5. Повторный вызов с тем же контекстом даёт одинаковые counts/channels/IDs.
-6. Default factory игнорирует seed/`OrganismId`; topology остаётся
+4. `out` с предварительно заполненной сетью очищается: старые
+   neurons/synapses не остаются, counts соответствуют 49/0.
+5. `Network::clear()` сохраняет generation history: после предварительного
+   использования ID новых neurons имеют увеличенную generation; старые ID
+   остаются недействительными.
+6. Повторный вызов на свежей сети с тем же контекстом даёт одинаковые
+   counts/channels/IDs; логическая топология детерминирована.
+7. Default factory игнорирует seed/`OrganismId`; topology остаётся
    одинаковой.
-7. Default network с произвольными валидными Sensors даёт все Output 0 и
+8. Default network с произвольными валидными Sensors даёт все Output 0 и
    `decode_action` → `None`.
-8. Factory error propagation: custom factory с non-ok result/повреждённой
+9. Factory error propagation: custom factory с non-ok result/повреждённой
    сетью → Controller не публикует binding и возвращает `None`.
-9. Error path очищает `out`; после ошибки `active_neuron_count`/
-   `active_synapse_count` не оставляют частичную топологию.
+10. Error path очищает `out`; после ошибки `active_neuron_count`/
+    `active_synapse_count` не оставляют частичную топологию, generation
+    history сохраняется.
 
 ### 9.2 NeuralController lifecycle
 
@@ -686,12 +760,13 @@ Stack per `decide` (ориентировочно, без call frame и лока�
 3. First decide создаёт binding и возвращает `None` на default network.
 4. Повторный decide того же OrganismId использует ту же сеть.
 5. Два разных slot имеют независимые сети и recurrent state.
-6. Slot reuse с новым generation сбрасывает сеть; старые outputs не
-   переносятся.
+6. Slot reuse с новым generation сбрасывает topology/outputs; generation
+   history Network сохраняется, а старые `NeuronId`/`SynapseId` остаются
+   недействительными.
 7. `Failed` binding не повторяет factory для того же id; новый generation
    или `reset()` повторяет попытку.
-8. `reset()` очищает все bindings; после него тот же id снова создаёт
-   свежую сеть.
+8. `reset()` очищает все bindings и recurrent state; после него тот же id
+   снова создаёт сеть с сохранённой generation history.
 9. Все 32 валидных slot доступны; slot 31 работает, slot 32 → `None`.
 10. Controller можно вызвать через `Controller&`; сигнатура и
     `noexcept` не изменились.
@@ -778,21 +853,25 @@ Stage 03.4 может быть принят, если:
 9. Simulation integration, snapshot/replay, genetics/learning и Desktop
    изменения отсутствуют и явно отложены.
 
-## 13. Открытые вопросы
+## 13. Закрытые вопросы и отложенные решения
 
-1. **Начальная топология.** Предлагается 40 Input + 9 Output, 0 Hidden,
-   0 synapses, все веса/bias 0. Нужно подтвердить, что этот neutral
-   baseline предпочтительнее минимальной seeded/sparse сети с ненулевыми
-   весами.
-2. **Reserved channels 36–39.** Предлагается создавать для них Input
-   neurons, чтобы все 40 каналов были представлены единообразно. Нужно
-   подтвердить, что это предпочтительнее создавать только обязательные
-   0–35.
-3. **Failed latching.** Предлагается не повторять factory для того же
-   `OrganismId` после ошибки; повторная попытка — только при смене
-   generation или `reset()`. Нужно подтвердить.
-4. **Alive check.** Предлагается возвращать `None` при
-   `!self.phys.alive` без изменения слота, даже если Controller вызван
-   напрямую вне Simulation. Нужно подтвердить.
-5. **Snapshot/hash.** Controller state hash и snapshot/replay в Stage 03.4
-   не реализуются; остаётся ли это в Stage 03.5/03.6?
+Решения Stage 03.4 зафиксированы:
+
+1. **Начальная топология:** 40 Input + 9 Output, 0 Hidden, 0 synapses,
+   все bias 0, Identity. Это neutral baseline.
+2. **Reserved channels 36–39:** Input neurons создаются для всех 40
+   каналов schema v1.
+3. **Failed latching:** ошибка не повторяется для того же полного
+   `OrganismId`; повторная попытка — только при новом generation или
+   `reset()`.
+4. **Alive check:** `decide` проверяет `self.phys.alive`; мёртвый организм
+   получает `None` без изменения слота.
+5. **Network lifecycle:** выбран Вариант A — `Network::clear()` с
+   сохранением generation history.
+6. **State hash, snapshot и replay:** в Stage 03.4 не реализуются. Они
+   переносятся в проектирование Stage 03.5 вместе с интеграцией
+   `NeuralController` в Simulation. Stage 03.4 сохраняет фиксированные
+   slots, полный `OrganismId` binding и доступ к сетям внутри Controller,
+   чтобы такая интеграция оставалась возможной.
+
+Открытых вопросов, блокирующих Stage 03.4, не осталось.

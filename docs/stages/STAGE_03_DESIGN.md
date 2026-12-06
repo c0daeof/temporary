@@ -1,12 +1,18 @@
 # NeuralWorld — Stage 03.0: Neural Network Architecture and Design
 
-Версия: 1.1 (design + Stage 03.1 data model implementation).
-Базовая контрольная точка: `259ca047502cf2261fdb1db401a9fda02e6417f3`.
-Ветка: `stage/01-world-physics`.
+Версия: 1.2 (historical Stage 03.0 architecture; synchronized with Stage
+03.1–03.3 implementation and Stage 03.4 design).
+Базовая контрольная точка: `259ca047502cf2261fdb1db401a9fda02e6417f3`
+(historical).
+Ветка: `stage/01-world-physics` (historical).
 
-Статус: design утверждён; Stage 03.1 data model/validation реализованы.
-Signal propagation, activations, sensor encoding, action decoding, controller
-integration, genetics and learning остаются будущими этапами.
+Статус: **historical architecture baseline**. Stage 03.1–03.2 реализовали
+data model/evaluation, Stage 03.3 — sensor encoding/action decoding, Stage
+03.4 design находится в `STAGE_03_4_DESIGN.md`. При конфликте приоритет
+имеют фактические API и более поздние stage-документы. Устаревшие места про
+action threshold/tie-break и число Input channels ниже исправлены; roadmap и
+remaining questions помечены как исторические/уточнённые последующими
+этапами.
 
 ## 1. Repository audit
 
@@ -255,18 +261,22 @@ struct Network {
 | 0–7 | N, NE, E, SE, S, SW, W, NW |
 | 8 | None/rest |
 
-Decoder:
+Decoder (actual Stage 03.3 semantics):
 
-1. Выбрать максимальный `output_q8_8` среди активных output-нейронов.
-2. При равенстве выбрать меньший channel index (детерминированный tie-break).
-3. Если победитель — None, или его значение меньше
-   `kActionThresholdQ8_8 = 64` (0.25), вернуть `MoveDir::None`.
-4. Иначе вернуть соответствующее направление.
+1. Выбрать максимальный `output_q8_8` среди активных output-нейронов;
+   отсутствующий channel даёт 0.
+2. Если максимум ≤ 0, вернуть `MoveDir::None`.
+3. Если максимальное значение разделено двумя или более каналами, вернуть
+   `MoveDir::None`.
+4. Если единственный максимум — channel 8 (None/rest), вернуть `MoveDir::None`.
+5. Если единственный положительный максимум — channel 0–7, вернуть
+   соответствующее направление.
 
-Tie-break: меньший channel index. Отрицательный output не выбирается как
-действие. Threshold — presentation/decoder constant, не биологический параметр;
-он фиксируется в тестах Stage 03. Будущая форма `ActionCommand` для других
-действий — отдельное расширение output schema v2.
+Threshold отсутствует: unique positive value 1 уже выбирает направление.
+`kActionThresholdQ8_8 = 64` остаётся неиспользуемой legacy-константой и
+decoder-ом не применяется. Tie-break по меньшему channel index **не**
+используется; любые ties дают `None`. Будущая форма `ActionCommand` для
+других действий — отдельное расширение output schema v2.
 
 ### 3.7 Capacity
 
@@ -484,7 +494,7 @@ Relu(x)     = clamp(x, 0, 256);
 
 - Input neurons use Identity.
 - Hidden neurons may use Identity or Relu.
-- Output neurons may use Identity or Relu; decoder applies threshold.
+- Output neurons may use Identity or Relu; decoder does not apply a threshold.
 
 `TanhApprox` and `SigmoidApprox` remain reserved enum values but are **not
 accepted by the Stage 03 validator** and are not implemented. They are not
@@ -692,7 +702,8 @@ format or Simulation hash change is implemented in Stage 03.0.
    - kind is one of Input/Hidden/Output;
    - activation is Identity/ReLU for Stage 03;
    - flags only contain known bits;
-   - channel is valid for kind (Input < 32, Output < 9, Hidden ignored);
+   - channel is valid for kind:
+     Input < `kNeuralInputChannels` (40), Output < 9, Hidden ignored;
 4. channel uniqueness: at most one active Input per input channel and at most
    one active Output per output channel;
 5. for each synapse slot ascending:
@@ -746,8 +757,8 @@ does not mutate Simulation. Errors are not repaired silently.
 5. **Input/output mapping**
    - terrain/neighbour/supported/last_intent/energy/health → каналы;
    - OOB/ratio clamping;
-   - output tie-break;
-   - threshold → None;
+   - output ties → None;
+   - unique positive maximum → direction, without threshold;
    - invalid/missing output;
    - schema v1 mandatory/zero reserved channels;
    - unknown schema version rejection.
@@ -789,16 +800,18 @@ tests. Без evaluation.
 ### 03.2 Fixed-point propagation and activations
 Q8.8 helpers, synchronous step, activation KAT, overflow/saturation tests.
 
-### 03.3 Sensor input encoder and action decoder
-Input channel mapping, normalization/clamping, MoveDir output/tie/threshold.
+### 03.3 Sensor input encoder and action decoder (implemented)
+Input channel mapping, normalization/clamping, MoveDir output. Actual decoder
+has no threshold; ties/None maxima return `None`.
 
-### 03.4 Initial network factory
-Deterministic sparse topology from seed, input/output protocol, reset. Explicit
-decision on initial topology; no genome yet.
+### 03.4 NetworkFactory and NeuralController (design; implementation pending)
+Deterministic neutral default topology (40 Input + 9 Output, no Hidden/synapses),
+per-slot binding, generation reset, `decide`/`reset`, Core-only tests. No
+Simulation integration. Current design: `STAGE_03_4_DESIGN.md`.
 
-### 03.5 NeuralController integration
-Per-slot binding, generation reset, `decide`, `reset`, controller state hash;
-tests with Scripted/controlled networks.
+### 03.5 Simulation/Desktop integration and reproducibility
+Explicit NeuralController integration into Simulation/Desktop, controller state
+hash/snapshot policy, combined replay/reset coordination.
 
 ### 03.6 Reproducibility and snapshot extension
 Network hash, state snapshot hooks, future learning/mutation records. No
@@ -830,15 +843,20 @@ Compile-only C6/S3, static sizes, stack budget; adjust capacity if required.
 - Input schema v1 has 40 channels, of which 0–35 are mandatory and 36–39 are
   reserved; terrain is categorical (is_oob/is_soil bits), body position/age are
   intentionally not encoded yet.
-- Output schema v1 is 9 MoveDir channels with threshold 64 and lower-channel
-  tie-break.
+- Output schema v1 is 9 MoveDir channels. Actual Stage 03.3 decoder uses no
+  threshold and returns `None` for ties; the old threshold/lower-index rule was
+  superseded.
 - Capacity starts at 64 neurons/192 synapses/32 organisms, with actual
   estimated controller storage ~124.2 KB; not an MCU measurement.
 
 ### 10.2 Remaining unresolved questions
 
-1. **Initial topology/seed:** exact deterministic factory scheme and whether
-   seed derives from config seed, OrganismId, or future genome.
+Historical note: items 1 and 9 below were resolved by Stage 03.4 with the
+neutral 40+9 factory and zero initial weights. The list is retained as a
+historical record; current decisions are in `STAGE_03_4_DESIGN.md`.
+
+1. **Initial topology/seed (resolved Stage 03.4):** neutral 40 Input + 9
+   Output factory; seed reserved for future genome/PRNG, not used now.
 2. **Future stateful interface:** when to replace/ supplement const `decide`
    with explicit begin/end tick or non-const evaluation for snapshot/learning.
 3. **Sensor schema v2:** normalized body position, proprioception and age
@@ -853,8 +871,8 @@ Compile-only C6/S3, static sizes, stack budget; adjust capacity if required.
    mutation ordering, disabled-edge semantics.
 8. **Snapshot/hash:** format/versioning, controller state hashing, Simulation +
    Controller combined replay, save/load validation.
-9. **Initial weights:** deterministic sparse factory vs zero weights; need
-   evidence that initial behavior is not a hidden script.
+9. **Initial weights (resolved Stage 03.4):** zero weights/no synapses; neutral
+   baseline, not a hidden script.
 10. **Performance:** actual network step cost per organism/tick on C6/S3 and
     whether per-neuron adjacency lists are needed beyond scanning 192 synapses.
 

@@ -23,8 +23,8 @@
 Дизайн Stage 02.7: [`STAGE_02_7_DESIGN.md`](STAGE_02_7_DESIGN.md) — архитектурный
 аудит и план Desktop Foundation.
 
-Дизайн Stage 03.0: [`STAGE_03_DESIGN.md`](STAGE_03_DESIGN.md) — архитектура,
-data model, determinism/MCU constraints и план neural network.
+Дизайн Stage 03.0: [`STAGE_03_DESIGN.md`](STAGE_03_DESIGN.md) — исторический
+architecture baseline; актуальные уточнения — в Stage 03.2–03.4.
 
 Дизайн Stage 03.2: [`STAGE_03_2_DESIGN.md`](STAGE_03_2_DESIGN.md) — вычислительный механизм сети, Q8.8 propagation и тестовая стратегия.
 
