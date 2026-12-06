@@ -131,26 +131,51 @@ last_intent — one-hot.
 
 ### 3.3 Exact normalization
 
-- `terrain`: только `-1`, `0`, `1` являются контрактом `gather_sensors`.
-  Неизвестное значение трактуется как Empty (`is_oob=0`, `is_soil=0`), без
-  ошибки/недетерминизма.
-- `neighbour_body`/`supported`: `!=0` → 256, иначе 0.
-- Last intent: explicit switch; неизвестное enum-значение → None (безопасный
-  fallback, но такой value не должен появляться из `Sensors`).
-- Energy/health ratio:
+`encode_sensors` имеет публичный API, поэтому обязан безопасно и
+детерминированно обрабатывать любой объект `Sensors`, а не только результат
+`gather_sensors`:
+
+- `terrain`: `-1` → OOB; `0` → Empty; `1` → Soil; любое другое значение →
+  Empty (`is_oob=0`, `is_soil=0`).
+- `neighbour_body`: `0` → 0; любое ненулевое (включая отрицательное/больше 1)
+  → 256.
+- `supported`: `0` → 0; любое ненулевое → 256.
+- `last_intent`: None и N..NW — one-hot; неизвестное enum-значение → None.
+- Energy/health ratio для неотрицательных `value`/`max`:
   ```text
-  if (max <= 0 || value <= 0) 0
-  else if (value >= max) 256
-  else min(256, (value*256 + max/2) / max)
+  if (max <= 0 || value <= 0) result = 0
+  else if (value >= max) result = 256
+  else result = min(256, (value * 256 + max / 2) / max)
   ```
-  Вычисления через `int64_t`; результат в `[0,256]`. Ratios не являются
-  биологическими константами.
+  Все промежуточные значения — `int64_t`; деление целочисленное; дробная
+  половина округляется вверх; итог ограничен `[0,256]`. При `Milli` максимум
+  `value*256 = 256,000,000`, поэтому int64 безопасен с большим запасом.
+
+  Reference vectors (max = 1000):
+
+  | value | результат |
+  |---:|---:|
+  | 0 | 0 |
+  | 250 | 64 |
+  | 500 | 128 |
+  | 750 | 192 |
+  | 1000 | 256 |
+  | 2 (чуть выше половины 0/1) | 1 |
+  | value > max (1200) | 256 |
+  | max = 0 | 0 |
+  | value = 0 | 0 |
+  | value < 0 или max < 0 | 0 |
+- Неотрицательность проверяется до формулы; отрицательные `value`/`max`
+  дают 0.
 - `body_x/body_y`, `age_ticks`, `alive` не кодируются в v1:
   - Controller не получает world dimensions для нормализации позиции;
   - возрастная нормализация не утверждена;
   - `decide` вызывается только для живых.
 - Reserved channels 36–39 всегда 0. Будущие изменения требуют новой
   `input_schema_version`; нельзя переинтерпретировать старые сети.
+- `out` полностью перезаписывается: сначала `out = NeuralInputs{}`, затем
+  заполняются все 40 каналов. Все итоговые значения гарантированно находятся
+  в `[0,256]`; error return не вводится.
 
 ### 3.4 Determinism/resource requirements
 
@@ -188,18 +213,51 @@ ActionCommand decode_action(const NeuralOutputs& outputs) noexcept;
 
 ### 4.3 Exact decoder
 
-1. Scan all 9 channels in ascending index.
-2. Select strictly larger value; on equality keep the **lower channel index**.
-   Thus tie between direction and None favors the lower-index direction.
-3. If winner channel is 8 (None), or best value is below
-   `kActionThresholdQ8_8 = 64`, return `MoveDir::None`.
-4. Otherwise return the corresponding direction.
-5. Negative/zero best value always gives None.
-6. Missing Output neuron leaves channel 0; a network with no Output neurons
+No activity threshold is introduced in the first Stage 03.3 design. A weak but
+positive signal remains meaningful.
+
+1. Scan all 9 channels and find the maximum value.
+2. Count how many channels have exactly that maximum.
+3. If maximum ≤ 0, return `MoveDir::None`.
+4. If the maximum is shared by two or more channels, return `MoveDir::None`.
+5. If the unique maximum is channel 8 (None/rest), return `MoveDir::None`.
+6. If the unique maximum is channel 0–7, return the corresponding direction.
+7. Missing Output neuron leaves channel 0; a network with no Output neurons
    therefore yields None.
-7. Decoder does not mutate inputs, Network or Simulation; no error return.
+8. Decoder does not mutate inputs, Network or Simulation; no error return.
+
+Consequences:
+
+- a unique positive value of 1 still selects its direction;
+- a unique value of 63 still selects its direction;
+- direction/direction ties return None;
+- direction/None ties return None;
+- a unique maximum on None returns None;
+- all-zero and all-negative outputs return None;
+- equal inputs always produce equal actions; no RNG or hidden state.
 
 `decode_action` uses only `NeuralOutputs` and fixed mapping; no heap/FP/RNG.
+
+Pseudo-code:
+
+```cpp
+NeuralValue best = outputs.values[0];
+std::uint8_t best_channel = 0;
+std::uint8_t best_count = 1;
+for (std::uint8_t channel = 1; channel < 9; ++channel) {
+    if (outputs.values[channel] > best) {
+        best = outputs.values[channel];
+        best_channel = channel;
+        best_count = 1;
+    } else if (outputs.values[channel] == best) {
+        ++best_count;
+    }
+}
+if (best <= 0 || best_count != 1 || best_channel == 8) {
+    return ActionCommand{MoveDir::None};
+}
+return ActionCommand{move_for_channel(best_channel)};
+```
 
 ## 5. NeuralController — design only, deferred
 
@@ -291,23 +349,31 @@ ImGui. Network evaluation remains the Stage 03.2 384 B temp path.
 5. Each neighbour_body direction → corresponding channel 256.
 6. supported 0/1.
 7. Last intent None and all 8 directions → exactly one correct channel 256.
-8. Energy ratio 0, 50%, 100%, max0.
-9. Health ratio boundaries.
-10. Reserved channels 36–39 always 0.
-11. Output pre-filled with nonzero → all 40 overwritten/defined.
-12. Determinism: same Sensors twice → identical NeuralInputs.
+8. Energy ratio vectors: 0%, 25%, 50%, 75%, 100%, value just above a half
+   between integer results, max0, value0, value>max, negative value/max.
+9. Exact ratio formula `(value*256 + max/2)/max` with int64 and half-up
+   rounding; clamped to 256.
+10. Health ratio same vectors/boundaries.
+11. Terrain unknown value → Empty; neighbour/supported nonzero → 256; unknown
+    last_intent → None.
+12. Reserved channels 36–39 always 0; all 40 outputs in `[0,256]`.
+13. Output pre-filled with nonzero → all 40 overwritten/defined.
+14. Determinism: same Sensors twice → identical NeuralInputs.
 
 ### Action decoding tests
 
 1. All channels 0 → None.
-2. Each channel 0–7 at 256 → exact MoveDir.
-3. Channel 8 at 256 → None.
-4. Equal values → lower channel index.
-5. Direction/None tie → lower-index direction.
-6. Best value below threshold 64 → None.
-7. Negative/zero outputs → None.
-8. Multiple outputs, deterministic winner.
-9. Repeated decode → identical ActionCommand.
+2. All channels negative → None.
+3. Each channel 0–7 at 256 → exact MoveDir.
+4. Unique positive value 1 on a direction → that direction.
+5. Unique positive value 63 on a direction → that direction.
+6. Channel 8 unique maximum 256 → None.
+7. Two directions share maximum → None.
+8. Direction and None share maximum → None.
+9. Three channels share maximum → None.
+10. Unique maximum direction → corresponding direction.
+11. Multiple outputs with unique winner → deterministic winner.
+12. Repeated decode → identical ActionCommand.
 
 ### Integration boundary tests
 
@@ -334,7 +400,8 @@ Stage 03.3 accepted when:
 1. 40-channel encoder exactly matches schema v1.
 2. All reserved channels deterministic zero.
 3. Ratios use integer arithmetic and bounded Q8.8.
-4. 9-channel decoder is deterministic, thresholded and tie-defined.
+4. 9-channel decoder is deterministic, has no activity threshold, and rejects
+   all ties/None maxima.
 5. No new action types.
 6. Encoder/decoder have no heap/FP/RNG/OS/Desktop dependency.
 7. Core and Desktop-enabled tests pass.
