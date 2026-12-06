@@ -418,8 +418,8 @@ Stage 03.2 может быть принят, если:
   `NetworkError::InvalidInputValue`, `NetworkResult::input_channel`.
 - `core/src/neural_network.cpp` — Q8 helpers, synchronous evaluation,
   input validation, atomic commit and state reset.
-- `tests/test_neural_network.cpp` — 39 neural-network tests total
-  (26 Stage 03.1 + 13 Stage 03.2 evaluation tests).
+- `tests/test_neural_network.cpp` — 48 neural-network tests total
+  (26 Stage 03.1 + 22 Stage 03.2 evaluation tests).
 
 No CMake changes were required: evaluation is in the existing `nw_core` source
 and tests are in the existing neural-network test translation unit.
@@ -437,6 +437,9 @@ and tests are in the existing neural-network test translation unit.
   parameters, counters, revision and schema are unchanged.
 - All 40 input channels are validated before mutation; invalid input leaves
   `NeuralOutputs` and persistent state unchanged.
+- All Output channels are validated before committing `next_output`; an invalid
+  Output channel returns `InvalidChannel` without changing persistent state or
+  `NeuralOutputs`. Regression test covers this atomicity.
 - Q8.8 multiplication uses per-edge round-half-away-from-zero; accumulator
   uses int64 saturation with `±1,048,576` fail-safe.
 - Recurrent state is per-Network; no global/static state.
@@ -444,7 +447,7 @@ and tests are in the existing neural-network test translation unit.
 ### 12.3 Verification
 
 - Native Core CTest: 2/2 passed.
-- Full unit suite: **266 tests passed** (227 prior + 39 neural-network).
+- Full unit suite: **275 tests passed** (227 prior + 48 neural-network).
 - Desktop-enabled CTest: 3/3 passed.
 - Windows x64 MinGW cross-build: successful.
 - No new distribution package was created.

@@ -419,6 +419,18 @@ NetworkResult Network::evaluate(const NeuralInputs& inputs,
             activate(neuron.activation, clamp_accum(accum[slot]));
     }
 
+    // Validate all output channels before committing persistent state.
+    for (std::uint16_t slot = 0; slot < kMaxNeuronsPerNetwork; ++slot) {
+        const Neuron& neuron = neurons_[slot];
+        if (neuron.id.slot != slot || neuron.kind != NeuronKind::Output) {
+            continue;
+        }
+        if (neuron.channel >= kNeuralOutputChannels) {
+            return make_error(NetworkError::InvalidChannel, neuron.id, {},
+                              slot);
+        }
+    }
+
     for (std::uint16_t slot = 0; slot < kMaxNeuronsPerNetwork; ++slot) {
         Neuron& neuron = neurons_[slot];
         if (neuron.id.slot != slot || neuron.kind == NeuronKind::Input) {
@@ -432,10 +444,6 @@ NetworkResult Network::evaluate(const NeuralInputs& inputs,
         const Neuron& neuron = neurons_[slot];
         if (neuron.id.slot != slot || neuron.kind != NeuronKind::Output) {
             continue;
-        }
-        if (neuron.channel >= kNeuralOutputChannels) {
-            return make_error(NetworkError::InvalidChannel, neuron.id, {},
-                              slot);
         }
         outputs.values[neuron.channel] = neuron.output_q8_8;
     }
