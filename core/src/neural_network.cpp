@@ -97,6 +97,63 @@ bool Network::valid_channel(NeuronKind kind, std::uint8_t channel) noexcept {
     return false;
 }
 
+
+std::int32_t Network::q8_mul(std::int16_t a, std::int16_t b) noexcept {
+    const std::int32_t product =
+        static_cast<std::int32_t>(a) * static_cast<std::int32_t>(b);
+    return product >= 0 ? (product + 128) / 256
+                        : (product - 128) / 256;
+}
+
+std::int32_t Network::q8_add_sat(std::int32_t accum,
+                                 std::int32_t addend) noexcept {
+    const std::int64_t sum =
+        static_cast<std::int64_t>(accum) + static_cast<std::int64_t>(addend);
+    if (sum > 1048576) {
+        return 1048576;
+    }
+    if (sum < -1048576) {
+        return -1048576;
+    }
+    return static_cast<std::int32_t>(sum);
+}
+
+std::int32_t Network::clamp_accum(std::int32_t value) noexcept {
+    if (value > 1048576) {
+        return 1048576;
+    }
+    if (value < -1048576) {
+        return -1048576;
+    }
+    return value;
+}
+
+NeuralValue Network::activate(Activation activation,
+                               std::int32_t value) noexcept {
+    switch (activation) {
+    case Activation::Identity:
+        if (value < -256) {
+            return -256;
+        }
+        if (value > 256) {
+            return 256;
+        }
+        return static_cast<NeuralValue>(value);
+    case Activation::Relu:
+        if (value < 0) {
+            return 0;
+        }
+        if (value > 256) {
+            return 256;
+        }
+        return static_cast<NeuralValue>(value);
+    case Activation::TanhApprox:
+    case Activation::SigmoidApprox:
+        return 0;
+    }
+    return 0;
+}
+
 void Network::bump_revision() noexcept {
     if (topology_revision_ != UINT64_MAX) {
         ++topology_revision_;
@@ -274,6 +331,115 @@ NetworkResult Network::set_synapse_enabled(SynapseId id,
 const Synapse* Network::synapse(SynapseId id) const noexcept {
     const std::uint16_t slot = find_synapse_slot(id);
     return slot == kInvalidNetworkSlot ? nullptr : &synapses_[slot];
+}
+
+
+void Network::reset_state() noexcept {
+    for (std::uint16_t slot = 0; slot < kMaxNeuronsPerNetwork; ++slot) {
+        Neuron& neuron = neurons_[slot];
+        if (neuron.id.slot != slot) {
+            continue;
+        }
+        if (neuron.kind == NeuronKind::Hidden ||
+            neuron.kind == NeuronKind::Output) {
+            neuron.output_q8_8 = 0;
+        }
+    }
+}
+
+NetworkResult Network::evaluate(const NeuralInputs& inputs,
+                                NeuralOutputs& outputs) noexcept {
+    for (std::uint8_t channel = 0; channel < kNeuralInputChannels;
+         ++channel) {
+        const NeuralValue value = inputs.values[channel];
+        if (value < -256 || value > 256) {
+            NetworkResult result;
+            result.error = NetworkError::InvalidInputValue;
+            result.input_channel = channel;
+            return result;
+        }
+    }
+
+    std::array<std::int32_t, kMaxNeuronsPerNetwork> accum{};
+    std::array<NeuralValue, kMaxNeuronsPerNetwork> next_output{};
+
+    for (std::uint16_t slot = 0; slot < kMaxNeuronsPerNetwork; ++slot) {
+        const Neuron& neuron = neurons_[slot];
+        if (neuron.id.slot != slot || neuron.kind == NeuronKind::Input) {
+            continue;
+        }
+        accum[slot] = neuron.bias_q8_8;
+    }
+
+    for (std::uint16_t slot = 0; slot < kMaxSynapsesPerNetwork; ++slot) {
+        const Synapse& synapse = synapses_[slot];
+        if (synapse.id.slot != slot ||
+            (synapse.flags & kSynapseFlagEnabled) == 0) {
+            continue;
+        }
+        if (synapse.from.slot >= kMaxNeuronsPerNetwork ||
+            synapse.to.slot >= kMaxNeuronsPerNetwork) {
+            return make_error(NetworkError::InvalidEndpoint, synapse.from,
+                              synapse.id, slot);
+        }
+        const Neuron& source = neurons_[synapse.from.slot];
+        const Neuron& target = neurons_[synapse.to.slot];
+        if (source.id.slot != synapse.from.slot ||
+            source.id.generation != synapse.from.generation ||
+            target.id.slot != synapse.to.slot ||
+            target.id.generation != synapse.to.generation) {
+            return make_error(NetworkError::InvalidEndpoint, synapse.from,
+                              synapse.id, slot);
+        }
+        if (target.kind == NeuronKind::Input) {
+            return make_error(NetworkError::InputHasIncoming, synapse.to,
+                              synapse.id, slot);
+        }
+        NeuralValue source_value = 0;
+        if (source.kind == NeuronKind::Input) {
+            if (source.channel >= kNeuralInputChannels) {
+                return make_error(NetworkError::InvalidChannel, synapse.from,
+                                  synapse.id, slot);
+            }
+            source_value = inputs.values[source.channel];
+        } else {
+            source_value = source.output_q8_8;
+        }
+        accum[synapse.to.slot] =
+            q8_add_sat(accum[synapse.to.slot],
+                       q8_mul(synapse.weight_q8_8, source_value));
+    }
+
+    for (std::uint16_t slot = 0; slot < kMaxNeuronsPerNetwork; ++slot) {
+        const Neuron& neuron = neurons_[slot];
+        if (neuron.id.slot != slot || neuron.kind == NeuronKind::Input) {
+            continue;
+        }
+        next_output[slot] =
+            activate(neuron.activation, clamp_accum(accum[slot]));
+    }
+
+    for (std::uint16_t slot = 0; slot < kMaxNeuronsPerNetwork; ++slot) {
+        Neuron& neuron = neurons_[slot];
+        if (neuron.id.slot != slot || neuron.kind == NeuronKind::Input) {
+            continue;
+        }
+        neuron.output_q8_8 = next_output[slot];
+    }
+
+    outputs.values = {};
+    for (std::uint16_t slot = 0; slot < kMaxNeuronsPerNetwork; ++slot) {
+        const Neuron& neuron = neurons_[slot];
+        if (neuron.id.slot != slot || neuron.kind != NeuronKind::Output) {
+            continue;
+        }
+        if (neuron.channel >= kNeuralOutputChannels) {
+            return make_error(NetworkError::InvalidChannel, neuron.id, {},
+                              slot);
+        }
+        outputs.values[neuron.channel] = neuron.output_q8_8;
+    }
+    return NetworkResult{};
 }
 
 void Network::clear() noexcept {

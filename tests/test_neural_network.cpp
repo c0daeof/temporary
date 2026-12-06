@@ -26,6 +26,12 @@ struct NetworkTestAccess {
     static std::uint64_t& topology_revision(Network& network) {
         return network.topology_revision_;
     }
+    static std::int32_t q8_mul(std::int16_t a, std::int16_t b) {
+        return Network::q8_mul(a, b);
+    }
+    static std::int32_t q8_add_sat(std::int32_t accum, std::int32_t addend) {
+        return Network::q8_add_sat(accum, addend);
+    }
 };
 
 } // namespace nw
@@ -488,4 +494,277 @@ TEST(network_validation_is_deterministic) {
     CHECK_EQ(ra.slot, rb.slot);
 }
 
+TEST(network_evaluation_one_source_multiple_targets) {
+    Network network;
+    const NeuronId input = add_input(network, 0);
+    const NeuronId output0 = add_output(network, 0);
+    const NeuronId output1 = add_output(network, 1);
+    add_synapse(network, input, output0, 256);
+    add_synapse(network, input, output1, 128);
+
+    nw::NeuralInputs inputs;
+    inputs.values[0] = 128;
+    nw::NeuralOutputs outputs;
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 128);
+    CHECK_EQ(outputs.values[1], 64);
+}
+
 } // namespace
+
+TEST(network_evaluation_hidden_output_latency) {
+    Network network;
+    const NeuronId input = add_input(network, 0);
+    const NeuronId hidden = add_hidden(network);
+    NeuronId output{};
+    CHECK(network.add_neuron(NeuronKind::Output, Activation::Identity, 0, 32,
+                             output).ok());
+    add_synapse(network, input, hidden, 256);
+    add_synapse(network, hidden, output, 128);
+
+    nw::NeuralInputs inputs;
+    inputs.values[0] = 128;
+    nw::NeuralOutputs outputs;
+
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(network.neuron(hidden)->output_q8_8, 128);
+    CHECK_EQ(outputs.values[0], 32);
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(network.neuron(hidden)->output_q8_8, 128);
+    CHECK_EQ(outputs.values[0], 96);
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 96);
+}
+
+TEST(network_evaluation_multiple_inputs) {
+    Network network;
+    const NeuronId a = add_input(network, 0);
+    const NeuronId b = add_input(network, 1);
+    const NeuronId output = add_output(network, 0);
+    add_synapse(network, a, output, 256);
+    add_synapse(network, b, output, 256);
+
+    nw::NeuralInputs inputs;
+    inputs.values[0] = 128;
+    inputs.values[1] = -64;
+    nw::NeuralOutputs outputs;
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 64);
+}
+
+TEST(network_evaluation_per_edge_rounding) {
+    Network network;
+    const NeuronId a = add_input(network, 0);
+    const NeuronId b = add_input(network, 1);
+    const NeuronId output = add_output(network, 0);
+    add_synapse(network, a, output, 1);
+    add_synapse(network, b, output, 1);
+
+    nw::NeuralInputs inputs;
+    inputs.values[0] = 128;
+    inputs.values[1] = 128;
+    nw::NeuralOutputs outputs;
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 2);
+}
+
+TEST(network_evaluation_activations_and_bounds) {
+    Network identity;
+    NeuronId identity_id{};
+    CHECK(identity.add_neuron(NeuronKind::Output, Activation::Identity, 0, 512,
+                              identity_id).ok());
+    nw::NeuralInputs inputs;
+    nw::NeuralOutputs outputs;
+    CHECK(identity.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 256);
+
+    Network relu;
+    NeuronId relu_id{};
+    CHECK(relu.add_neuron(NeuronKind::Output, Activation::Relu, 0, -128,
+                          relu_id).ok());
+    CHECK(relu.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 0);
+}
+
+TEST(network_evaluation_negative_weight_and_max_weight) {
+    Network negative;
+    const NeuronId in_neg = add_input(negative, 0);
+    const NeuronId out_neg = add_output(negative, 0);
+    add_synapse(negative, in_neg, out_neg, -128);
+    nw::NeuralInputs inputs;
+    inputs.values[0] = 256;
+    nw::NeuralOutputs outputs;
+    CHECK(negative.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], -128);
+
+    Network saturated;
+    const NeuronId in_max = add_input(saturated, 0);
+    const NeuronId out_max = add_output(saturated, 0);
+    add_synapse(saturated, in_max, out_max, 1024);
+    CHECK(saturated.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 256);
+}
+
+TEST(network_evaluation_q8_helpers) {
+    CHECK_EQ(nw::NetworkTestAccess::q8_mul(256, 256), 256);
+    CHECK_EQ(nw::NetworkTestAccess::q8_mul(1, 128), 1);
+    CHECK_EQ(nw::NetworkTestAccess::q8_mul(-1, 128), -1);
+    CHECK_EQ(nw::NetworkTestAccess::q8_mul(-129, 128), -65);
+    CHECK_EQ(nw::NetworkTestAccess::q8_add_sat(197632, 1024), 198656);
+    CHECK_EQ(nw::NetworkTestAccess::q8_add_sat(1048000, 1024), 1048576);
+    CHECK_EQ(nw::NetworkTestAccess::q8_add_sat(-1048000, -1024), -1048576);
+}
+
+TEST(network_evaluation_disabled_and_removed_synapse) {
+    Network network;
+    const NeuronId input = add_input(network, 0);
+    const NeuronId output = add_output(network, 0);
+    const SynapseId synapse = add_synapse(network, input, output, 256);
+
+    nw::NeuralInputs inputs;
+    inputs.values[0] = 128;
+    nw::NeuralOutputs outputs;
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 128);
+
+    CHECK(network.set_synapse_enabled(synapse, false).ok());
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 0);
+    CHECK(network.set_synapse_enabled(synapse, true).ok());
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 128);
+    CHECK(network.remove_synapse(synapse).ok());
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 0);
+}
+
+TEST(network_evaluation_self_loop) {
+    Network network;
+    const NeuronId input = add_input(network, 0);
+    const NeuronId output = add_output(network, 0);
+    add_synapse(network, input, output, 256);
+    add_synapse(network, output, output, 128);
+
+    nw::NeuralInputs inputs;
+    nw::NeuralOutputs outputs;
+    inputs.values[0] = 128;
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 128);
+    inputs.values[0] = 0;
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 64);
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 32);
+}
+
+TEST(network_evaluation_two_neuron_cycle) {
+    Network network;
+    const NeuronId input = add_input(network, 0);
+    const NeuronId a = add_output(network, 0);
+    const NeuronId b = add_output(network, 1);
+    add_synapse(network, input, a, 256);
+    add_synapse(network, a, b, 256);
+    add_synapse(network, b, a, 128);
+
+    nw::NeuralInputs inputs;
+    nw::NeuralOutputs outputs;
+    inputs.values[0] = 128;
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 128);
+    CHECK_EQ(outputs.values[1], 0);
+    inputs.values[0] = 0;
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 0);
+    CHECK_EQ(outputs.values[1], 128);
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 64);
+    CHECK_EQ(outputs.values[1], 0);
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 0);
+    CHECK_EQ(outputs.values[1], 64);
+}
+
+TEST(network_evaluation_reset_state) {
+    Network network;
+    const NeuronId input = add_input(network, 0);
+    const NeuronId output = add_output(network, 0);
+    add_synapse(network, input, output, 256);
+    nw::NeuralInputs inputs;
+    inputs.values[0] = 128;
+    nw::NeuralOutputs outputs;
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 128);
+
+    const std::uint16_t neurons_before = network.active_neuron_count();
+    const std::uint16_t synapses_before = network.active_synapse_count();
+    const std::uint64_t revision_before =
+        nw::NetworkTestAccess::topology_revision(network);
+    network.reset_state();
+    CHECK_EQ(network.neuron(output)->output_q8_8, 0);
+    CHECK_EQ(network.active_neuron_count(), neurons_before);
+    CHECK_EQ(network.active_synapse_count(), synapses_before);
+    CHECK_EQ(nw::NetworkTestAccess::topology_revision(network),
+             revision_before);
+    CHECK(network.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 128);
+    network.reset_state();
+    network.reset_state();
+    CHECK(network.validate().ok());
+}
+
+TEST(network_evaluation_independent_networks) {
+    Network a;
+    Network b;
+    const NeuronId a_in = add_input(a, 0);
+    const NeuronId a_out = add_output(a, 0);
+    const NeuronId b_in = add_input(b, 0);
+    const NeuronId b_out = add_output(b, 0);
+    add_synapse(a, a_in, a_out, 256);
+    add_synapse(b, b_in, b_out, 256);
+
+    nw::NeuralInputs inputs;
+    inputs.values[0] = 128;
+    nw::NeuralOutputs outputs;
+    CHECK(a.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 128);
+    outputs.values.fill(0);
+    CHECK(b.evaluate(inputs, outputs).ok());
+    CHECK_EQ(outputs.values[0], 128);
+    CHECK_EQ(a.neuron(a_out)->output_q8_8, 128);
+    CHECK_EQ(b.neuron(b_out)->output_q8_8, 128);
+}
+
+TEST(network_evaluation_invalid_input_is_atomic) {
+    Network network;
+    const NeuronId output = add_output(network, 0);
+    nw::NeuralInputs inputs;
+    nw::NeuralOutputs outputs;
+    CHECK(network.evaluate(inputs, outputs).ok());
+    const nw::NeuralValue before = network.neuron(output)->output_q8_8;
+    outputs.values.fill(7);
+    const std::uint64_t revision = nw::NetworkTestAccess::topology_revision(network);
+    const std::uint16_t neuron_count = network.active_neuron_count();
+    const std::uint16_t synapse_count = network.active_synapse_count();
+
+    inputs.values[0] = 257;
+    const nw::NetworkResult first = network.evaluate(inputs, outputs);
+    CHECK(first.error == NetworkError::InvalidInputValue);
+    CHECK_EQ(first.input_channel, 0);
+    for (const nw::NeuralValue value : outputs.values) {
+        CHECK_EQ(value, 7);
+    }
+    CHECK_EQ(network.neuron(output)->output_q8_8, before);
+    CHECK_EQ(nw::NetworkTestAccess::topology_revision(network), revision);
+    CHECK_EQ(network.active_neuron_count(), neuron_count);
+    CHECK_EQ(network.active_synapse_count(), synapse_count);
+
+    inputs.values[0] = 0;
+    inputs.values[39] = -257;
+    const nw::NetworkResult last = network.evaluate(inputs, outputs);
+    CHECK(last.error == NetworkError::InvalidInputValue);
+    CHECK_EQ(last.input_channel, 39);
+    for (const nw::NeuralValue value : outputs.values) {
+        CHECK_EQ(value, 7);
+    }
+    CHECK_EQ(network.neuron(output)->output_q8_8, before);
+}

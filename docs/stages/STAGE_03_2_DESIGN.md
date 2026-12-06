@@ -1,11 +1,12 @@
 # NeuralWorld — Stage 03.2: Neural Network Evaluation Design
 
-Версия: 1.0 (design-only).
+Версия: 1.1 (design + Stage 03.2 evaluation implementation).
 Базовая контрольная точка: `9cb8fc3880b15d34436e29ea55a5cc1e75db7299`.
 Ветка: `main`.
 
-Статус: **design proposal на ревью**. Вычислительный механизм, API, Core,
-CMake, Desktop и тесты в Stage 03.2 ещё не изменялись.
+Статус: design утверждён; evaluation/Q8.8 runtime реализованы. Sensor encoding,
+action decoding, Controller/Simulation integration, mutations, genetics and
+learning остаются будущими этапами.
 
 ## 1. Цель и границы
 
@@ -333,6 +334,7 @@ fields + ABI alignment). Evaluation добавляет только stack-local:
 | Latency Input→Hidden (w256,bias0)→Output (w128,bias32), input128 | eval1 H=128,O=32; eval2 H=128,O=96; eval3 O=96 |
 | Два Input→Output, значения 128 и −64, w=256 | output=64 |
 | Input на два входа, w=1, оба входа 128 | output=2 (per-edge rounding) |
+| One source → two Output channels, w=256 и w=128 | out0=128, out1=64 |
 | Identity, bias=512, без входа | output=256 |
 | ReLU, bias=−128 | output=0 |
 | Weight positive/negative: input=256, w=256 и w=−128 | output=128 |
@@ -398,11 +400,61 @@ Stage 03.2 может быть принят, если:
 
 ## 11. Открытые вопросы
 
-1. Оставлять ли `NeuralInputs`/`NeuralOutputs` в `neural_network.h` или выделить
-   отдельный заголовок.
-2. Нужно ли `evaluate` проверять `validate()` при каждом вызове или только
-   документировать precondition (текущая рекомендация — precondition, O(N+E)).
-3. Нужно ли учитывать disabled neuron (сейчас neurons не имеют disable flag;
+1. Нужно ли `evaluate` проверять `validate()` при каждом вызове или только
+   документировать precondition (текущая реализация — precondition, O(N+E)).
+2. Нужно ли учитывать disabled neuron (сейчас neurons не имеют disable flag;
    только synapses).
-4. Порядок и формат будущего snapshot/output state hash (не Stage 03.2).
-5. Точная стоимость evaluation на C6/S3 должна быть измерена в Stage 11.
+3. Порядок и формат будущего snapshot/output state hash (не Stage 03.2).
+4. Точная стоимость evaluation на C6/S3 должна быть измерена в Stage 11.
+
+## 12. Stage 03.2 implementation status
+
+Реализация выполнена в Core, без Simulation/Controller/Desktop integration.
+
+### 12.1 Files
+
+- `core/include/neuralworld/neural_network.h` — `NeuralInputs`,
+  `NeuralOutputs`, `Network::evaluate`, `Network::reset_state`,
+  `NetworkError::InvalidInputValue`, `NetworkResult::input_channel`.
+- `core/src/neural_network.cpp` — Q8 helpers, synchronous evaluation,
+  input validation, atomic commit and state reset.
+- `tests/test_neural_network.cpp` — 39 neural-network tests total
+  (26 Stage 03.1 + 13 Stage 03.2 evaluation tests).
+
+No CMake changes were required: evaluation is in the existing `nw_core` source
+and tests are in the existing neural-network test translation unit.
+
+### 12.2 Implemented semantics
+
+- Input source reads `NeuralInputs.values[channel]` directly; input output is
+  not persistent.
+- Hidden/Output sources read previous persistent `output_q8_8`.
+- Direct Input→Output has no additional delay.
+- `Input→Hidden→Output` has one-evaluation Hidden→Output delay.
+- Synchronous `next_output` commit after all neurons are computed.
+- Disabled synapses skipped; self-loops and multi-neuron cycles supported.
+- `reset_state` zeros Hidden/Output outputs only; topology, IDs, generations,
+  parameters, counters, revision and schema are unchanged.
+- All 40 input channels are validated before mutation; invalid input leaves
+  `NeuralOutputs` and persistent state unchanged.
+- Q8.8 multiplication uses per-edge round-half-away-from-zero; accumulator
+  uses int64 saturation with `±1,048,576` fail-safe.
+- Recurrent state is per-Network; no global/static state.
+
+### 12.3 Verification
+
+- Native Core CTest: 2/2 passed.
+- Full unit suite: **266 tests passed** (227 prior + 39 neural-network).
+- Desktop-enabled CTest: 3/3 passed.
+- Windows x64 MinGW cross-build: successful.
+- No new distribution package was created.
+- Temporary evaluation storage: 384 B (`int32 accum[64]` + `int16 next[64]`).
+- No heap, FP, OS, SDL/ImGui or new dependencies in evaluation.
+
+### 12.4 Remaining limitations
+
+- No Sensor encoding/action decoding or organism/Controller integration.
+- No full `validate()` inside each `evaluate`; graph must be validated by the
+  caller after structural mutation.
+- No network state hash/snapshot or mutation/genetics/learning yet.
+- MCU runtime/cost not measured; Stage 11 is required.

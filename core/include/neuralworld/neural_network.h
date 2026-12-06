@@ -83,6 +83,7 @@ enum class NetworkError : std::uint8_t {
     InvalidSynapseFlags,
     CounterMismatch,
     InvalidSchemaVersion,
+    InvalidInputValue,
 };
 
 struct NetworkResult {
@@ -90,8 +91,17 @@ struct NetworkResult {
     NeuronId neuron{};
     SynapseId synapse{};
     std::uint16_t slot = kInvalidNetworkSlot;
+    std::uint8_t input_channel = 0xFF;
 
     bool ok() const noexcept { return error == NetworkError::None; }
+};
+
+struct NeuralInputs {
+    std::array<NeuralValue, kNeuralInputChannels> values{};
+};
+
+struct NeuralOutputs {
+    std::array<NeuralValue, kNeuralOutputChannels> values{};
 };
 
 class Network {
@@ -118,6 +128,10 @@ public:
         return active_synapses_;
     }
 
+    NetworkResult evaluate(const NeuralInputs& inputs,
+                           NeuralOutputs& outputs) noexcept;
+    void reset_state() noexcept;
+
     void clear() noexcept;
     NetworkResult validate() const noexcept;
 
@@ -139,6 +153,12 @@ private:
     static bool valid_kind(NeuronKind kind) noexcept;
     static bool valid_activation(Activation activation) noexcept;
     static bool valid_channel(NeuronKind kind, std::uint8_t channel) noexcept;
+    static std::int32_t q8_mul(std::int16_t a, std::int16_t b) noexcept;
+    static std::int32_t q8_add_sat(std::int32_t accum,
+                                   std::int32_t addend) noexcept;
+    static std::int32_t clamp_accum(std::int32_t value) noexcept;
+    static NeuralValue activate(Activation activation,
+                                std::int32_t value) noexcept;
     void bump_revision() noexcept;
 };
 
