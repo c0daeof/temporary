@@ -47,7 +47,7 @@ struct RatioCase {
 
 void check_ratio_channel(std::uint8_t channel, Milli max_energy,
                          Milli max_health) {
-  const std::array<RatioCase, 10> cases{{
+  const std::array<RatioCase, 11> cases{{
       {0, 1000, 0},
       {250, 1000, 64},
       {500, 1000, 128},
@@ -58,6 +58,7 @@ void check_ratio_channel(std::uint8_t channel, Milli max_energy,
       {500, 0, 0},
       {0, 500, 0},
       {-100, 1000, 0},
+      {500, -1000, 0},
   }};
   for (const RatioCase& item : cases) {
     Sensors sensors{};
