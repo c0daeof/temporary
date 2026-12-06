@@ -125,6 +125,7 @@ enum class NeuronKind : std::uint8_t {
 enum class Activation : std::uint8_t {
     Identity = 0,
     Relu = 1,
+    // Reserved future values; rejected by Stage 03 validator until implemented.
     TanhApprox = 2,
     SigmoidApprox = 3,
 };
@@ -146,8 +147,10 @@ membrane/leaky-переменная не вводится в первой вер
 не скрытая семантика.
 
 `NeuronId` с generation нужен для стабильных ссылок при удалении/повторном
-использовании слота и для будущего crossover. Точный размер ID — открытый
-вопрос; допустим компактный slot+generation.
+использовании слота и для будущего crossover. Размер ID фиксирован
+(`slot + generation`, 4 байта). В первой реализации допустимы только
+`Identity` и `Relu`; `TanhApprox`/`SigmoidApprox` зарезервированы и не
+принимаются validator-ом до отдельной реализации и KAT-тестов.
 
 ### 3.3 Synapse
 
@@ -180,6 +183,8 @@ struct Network {
     std::uint16_t active_neurons = 0;
     std::uint16_t active_synapses = 0;
     std::uint64_t topology_revision = 0; // mutation/version marker
+    std::uint32_t input_schema_version = 1;
+    std::uint32_t output_schema_version = 1;
 };
 ```
 
@@ -191,6 +196,9 @@ struct Network {
   добавлены/удалены.
 - Сеть без hidden-узлов, без связей или с disconnected components валидна;
   отсутствие сигнала не является runtime-ошибкой.
+- `input_schema_version`/`output_schema_version` фиксируют протокол каналов.
+  Validator отклоняет неизвестную версию; изменение Sensors/действий обязано
+  повышать версию, а не переинтерпретировать старую сеть.
 
 ### 3.5 Input channels
 
@@ -201,14 +209,28 @@ struct Network {
 | 0–7 | terrain N..NW | OOB = -256, Empty = 0, Soil = +256 |
 | 8–15 | neighbour_body N..NW | 0 / +256 |
 | 16 | supported | 0 / +256 |
-| 17–25 | last_intent one-hot | None + 8 направлений |
+| 17 | last_intent = None | 256 / 0 |
+| 18–25 | last_intent N..NW | one-hot 256 |
 | 26 | energy / max_energy | 0..+256 |
 | 27 | health / max_health | 0..+256 |
-| 28–31 | reserved | 0 |
+| 28–29 | body_x/body_y normalized | reserved, не используется |
+| 30 | age normalized | reserved, не используется |
+| 31 | future/proprioception | reserved |
 
-Это 32 канала. Точный набор может быть изменён до реализации; особенно
-открыты position/proprioception и age (см. §10). Входные значения обязаны быть
-ограничены диапазоном, чтобы не переполнять propagation.
+Всего 32 канала; обязательные в первой сети — 0–27, каналы 28–31 обязаны
+быть нулевыми в schema v1. `body_x/body_y` не кодируются, потому что Controller
+не получает размеры мира; `age_ticks` не кодируется, пока нет утверждённой
+нормализации/биологического горизонта. `alive` не кодируется, потому что
+`decide` вызывается только для живых. `max_energy/max_health` используются
+только как знаменатели ratio, а не отдельные каналы.
+
+Точная кодировка:
+
+- terrain: OOB `-256`, Empty `0`, Soil `+256`;
+- neighbour_body/supported: `0` или `+256`;
+- last_intent: ровно один канал `+256`, остальные `0`;
+- energy/health ratio: `clamp((value * 256 + max/2) / max, 0, 256)`, `value` и
+  `max` неотрицательны, вычисление в `int64_t`; при `max == 0` — `0`.
 
 ### 3.6 Output channels
 
@@ -223,43 +245,53 @@ Decoder:
 
 1. Выбрать максимальный `output_q8_8` среди активных output-нейронов.
 2. При равенстве выбрать меньший channel index (детерминированный tie-break).
-3. Если победитель — None или значение ниже provisional threshold, вернуть
-   `MoveDir::None`.
+3. Если победитель — None, или его значение меньше
+   `kActionThresholdQ8_8 = 64` (0.25), вернуть `MoveDir::None`.
 4. Иначе вернуть соответствующее направление.
 
-Threshold, допустимость отрицательных выходов и форма `ActionCommand` для
-будущих действий — открытые решения. Stage 03 не добавляет новых действий.
+Tie-break: меньший channel index. Отрицательный output не выбирается как
+действие. Threshold — presentation/decoder constant, не биологический параметр;
+он фиксируется в тестах Stage 03. Будущая форма `ActionCommand` для других
+действий — отдельное расширение output schema v2.
 
 ### 3.7 Capacity
 
-Предварительные пределы (не финальные):
+Предварительные пределы (не финальные, подлежат MCU-измерению):
 
 ```cpp
 inline constexpr std::uint16_t kMaxNeuronsPerNetwork = 64;
 inline constexpr std::uint16_t kMaxSynapsesPerNetwork = 192;
 inline constexpr std::uint8_t  kNeuralInputChannels = 32;
 inline constexpr std::uint8_t  kNeuralOutputChannels = 9;
+inline constexpr std::int16_t  kMaxWeightQ8_8 = 1024;  // 4.0
+inline constexpr std::int16_t  kMaxBiasQ8_8 = 1024;    // 4.0
 ```
 
-Сеть на организм имеет собственные fixed arrays. `NeuralController` хранит
-`std::array<Network, kMaxOrganisms>`; сети для неактивных слотов могут быть
-пустыми.
+64/192 оставляют 41 обязательный input/output neuron и до 23 hidden. Более
+жёсткое уменьшение без измерений не делается.
 
-### 3.8 Memory budget (provisional)
+### 3.8 Memory budget (estimated, not measured)
 
-Оценка на один network:
+Измерено на host C++17 через `sizeof`/`offsetof` для предлагаемых структур:
 
-- `Neuron`: около 12 B; 64 = 768 B.
-- `Synapse`: около 16 B; 192 = 3072 B.
-- counts/revision: около 32 B.
-- Итого: около **3.9 KB/network**.
+| Объект | Размер | Комментарий |
+|---|---:|---|
+| `NeuronId` | 4 B | `slot u16 + generation u16` |
+| `Neuron` | 12 B | offsets: id 0, bias 4, output 6, kind 8, activation 9, channel 10, flags 11; align 2 |
+| `SynapseId` | 4 B | `slot + generation` |
+| `Synapse` | 16 B | id 0, from 4, to 8, weight 12, flags 14, reserved 15; align 2 |
+| `Network` | 3,864 B | arrays 768 + 3,072 B, counts/version/revision, align 8 |
+| `NetworkSlot` | 3,880 B | Network + `OrganismId` + bound + padding |
+| 32×NetworkSlot | 124,160 B | controller worst-case |
+| Evaluation temp | 384 B | int32 accum[64] + int16 next[64] |
 
-На `kMaxOrganisms=32`: около **123 KB** для сетей worst-case, плюс
-`std::array<int32_t, 64>` accumulator (~256 B) и `int16_t` next outputs
-(~128 B) на время одного evaluation. Это предварительная upper-bound оценка,
-а не измерение; placement (статический объект/стек) и фактический C6/S3 budget
-должны быть проверены в Stage 11. Если бюджет не проходит, capacity может быть
-уменьшена без изменения архитектуры.
+Итог: **≈124.2 KB controller storage** при 32 организмах и полной ёмкости,
+плюс ~384 B temporary на один evaluation (не на организм одновременно).
+Это оценка структуры, не измерение heap/stack/MCU. Snapshot/serialization
+overhead в этот бюджет не входит и будет оцениваться отдельно (ориентировочно
+version/header на network + полный state dump). Capacity должна проверяться в
+Stage 11; если C6/S3 бюджет не проходит, лимиты уменьшаются без изменения
+формата evaluation.
 
 ## 4. Signal propagation
 
@@ -276,9 +308,8 @@ inline constexpr std::uint8_t  kNeuralOutputChannels = 9;
    - disabled/невалидные пропустить (валидность должна быть проверена заранее);
    - source value: для Input — текущий вход, для Hidden/Output — предыдущий
      `output_q8_8`;
-   - `product = weight_q8_8 * source_q8_8` в `int32_t`;
-   - `accum[to] += product / 256` с saturating clamp;
-   - clamp/overflow policy фиксируется тестами.
+   - `accum[to] = q8_add_sat(accum[to], q8_mul(weight, source))`;
+   - `q8_mul` использует round-half-away-from-zero из §4.2, не `>> 8`;
 5. Для каждого не-input нейрона в порядке slot:
    - `a = clamp_accum(accum[slot])`;
    - `next_output = activation(a)`;
@@ -290,85 +321,167 @@ Source из Input использует текущий tick, source из Hidden/O
 tick. Это обеспечивает порядконезависимость и детерминированный recurrent
 update.
 
-### 4.2 Fixed-point
+### 4.2 Fixed-point arithmetic (exact)
 
-- Q8.8: 256 = 1.0. Weight/bias/output — `int16_t`.
-- Accumulator — `int32_t`; operations с насыщением; никакого UB signed
-  overflow.
-- Умножение: `int32_t product = static_cast<int32_t>(weight) * value;`
-  затем деление на 256. Округление (truncation vs round-to-nearest) должно
-  быть зафиксировано и покрыто KAT-тестами.
-- Валидируемый диапазон весов должен быть уже полного `int16`, например
-  `[-8, 8]` в Q8.8, чтобы сумма 192 произведений оставалась в `int32`.
-  Точный диапазон — открытое решение.
-- Входы/активации ограничиваются `[-1, 1]` (Q8.8 -256..+256) для
-  предсказуемости. Identity/ReLU/TanhApprox/SigmoidApprox должны сохранять
-  этот инвариант.
-- Никакого FP в Core hot path. FP допустим только в Desktop visualization
-  (позиции экрана), не в network evaluation.
-- `Rng::next_double` не используется сетью.
+Representation: **signed Q8.8** in `int16_t`; 256 == 1.0.
 
-### 4.3 Activation
+| Величина | Тип | Допустимый диапазон |
+|---|---|---|
+| Input value | int16 Q8.8 | `[-256, +256]` = `[-1, 1]` |
+| Neuron output | int16 Q8.8 | `[-256, +256]` |
+| Weight | int16 Q8.8 | `[-1024, +1024]` = `[-4, 4]` |
+| Bias | int16 Q8.8 | `[-1024, +1024]` |
+| Accumulator | int32 | intermediates, saturating |
+| Fan-in | ≤ 192 | `kMaxSynapsesPerNetwork` |
 
-Начальный набор:
+Multiplication uses an explicit round-half-away-from-zero rule, without
+implementation-defined signed shifts:
 
-- `Identity`: clamp в допустимый Q8.8 диапазон;
-- `ReLU`: clamp `max(0, x)`;
-- `TanhApprox`: целочисленная saturating аппроксимация, точная формула
-  фиксируется в 03.2 и тестируется KAT;
-- `SigmoidApprox`: производная от tanh-аппроксимации или отдельная таблица.
+```cpp
+std::int32_t q8_mul(std::int16_t a, std::int16_t b) {
+    const std::int32_t product =
+        static_cast<std::int32_t>(a) * static_cast<std::int32_t>(b);
+    return product >= 0 ? (product + 128) / 256
+                        : (product - 128) / 256;
+}
+```
 
-Для MCU предпочтительны piecewise-linear/LUT или целочисленная рациональная
-аппроксимация; `expf`/`tanhf` запрещены. Точные формулы и стоимость пока
-открыты; они не должны менять архитектуру.
+- Product bound: `1024 * 256 = 262,144`, fits int32.
+- Per-edge Q8.8 bound: `q8_mul` ≤ 1024.
+- Accumulator bound: `bias 1024 + 192 * 1024 = 197,632`, fits int32.
+- Evaluation clamps accumulator to `[-1,048,576, +1,048,576]` before activation
+  as an additional fail-safe; valid inputs never reach this limit.
+- `q8_add_sat`: add in int32 then clamp to the accumulator bound. No signed
+  overflow is possible under validated ranges.
+- Weight/bias outside `[-1024,1024]` are invalid and rejected by validator.
+- Input encoding ratio is nonnegative int64:
+  `clamp((value * 256 + max/2) / max, 0, 256)`, `max > 0`; `max == 0 → 0`.
+- Bias is added first, then synapses in ascending slot order. No other order is
+  permitted.
+- No floating point, `expf`, `tanhf`, `pow`, `std::random`, or implementation-
+  dependent signed right shift in evaluation. All arithmetic uses fixed-width
+  `int16_t`/`int32_t`/`int64_t`.
+
+Reference vectors:
+
+| Expression | Expected |
+|---|---|
+| `q8_mul(256, 256)` | `256` |
+| `q8_mul(128, 128)` | `64` |
+| `q8_mul(-128, 128)` | `-64` |
+| `q8_mul(-129, 128)` | `-65` |
+| `Identity(300)` | `256` |
+| `Identity(-300)` | `-256` |
+| `Relu(-1)` | `0` |
+| `Relu(300)` | `256` |
+| ratio `80000/100000` | `205` |
+
+### 4.3 Activation functions
+
+Initial Stage 03 set is deliberately limited to:
+
+```cpp
+Identity(x) = clamp(x, -256, 256);
+Relu(x)     = clamp(x, 0, 256);
+```
+
+- Input neurons use Identity.
+- Hidden neurons may use Identity or Relu.
+- Output neurons may use Identity or Relu; decoder applies threshold.
+
+`TanhApprox` and `SigmoidApprox` remain reserved enum values but are **not
+accepted by the Stage 03 validator** and are not implemented. They are not
+needed for initial propagation, determinism, recurrence or action decoding.
+Adding them later requires exact integer formulas, KAT and MCU cost tests.
+No `expf`/`tanhf` is permitted in Core.
 
 ## 5. Organism integration
 
-### 5.1 Controller
+### 5.1 Controller state ownership
 
-Предпочтительный минимальный путь:
+Один `NeuralController` владеет независимыми сетями для всех организмов:
 
 ```cpp
+struct NetworkSlot {
+    Network network;
+    OrganismId organism{}; // slot + generation
+    bool bound = false;
+};
+
 class NeuralController final : public Controller {
 public:
     explicit NeuralController(std::uint64_t network_seed);
-    bool reset();
+    void reset(); // full controller state reset
     ActionCommand decide(const Sensors&, const Organism&) const noexcept override;
     bool state_hash(std::uint64_t& out) const;
 private:
-    // fixed-capacity per-organism networks, keyed by OrganismId.slot
+    std::uint64_t network_seed_;
+    mutable std::array<NetworkSlot, kMaxOrganisms> slots_{};
 };
 ```
 
-- `NeuralController` реализует существующий `Controller`; публичный Core API
-  не меняется.
-- Внутри — `std::array<Network, kMaxOrganisms>` и slot/generation binding.
-- При первом `decide` для нового `OrganismId` сеть инициализируется/сбрасывается
-  для generation; при reuse ID generation различается.
-- `decide` `const`, но network state обновляется через `mutable` state. Это
-  технический компромисс текущего interface; альтернатива — future lifecycle
-  hook/non-const phase (§10).
-- Controller не получает World/Simulation и не меняет их.
-- `reset()` нужен для Desktop Reset и тестов; Simulation пока не вызывает его
-  сам.
-- `state_hash()` нужен для replay/снимков и не является частью
-  `Simulation::state_hash()` без отдельного решения.
+- Index — `OrganismId.slot`; валидность — точное совпадение `generation`.
+- Один слот — одна сеть; организмы не делят сети и state.
+- `Network` не является частью `Organism`; Controller state внешний.
+- `decide` остаётся `const`; сеть обновляется через `mutable slots_`.
+  Это принятое на Stage 03 решение. Оно не меняет публичный `Controller`, но
+  означает, что `decide` логически обновляет recurrent state. Future explicit
+  stateful interface (`begin_tick`/non-const decide) предпочтителен для
+  snapshot/learning, но не вводится в Stage 03.
 
-### 5.2 Evaluation и lifecycle
+### 5.2 Concrete lifecycle
 
-1. `Simulation` выполняет `gather_sensors` для всех living.
-2. Для каждого living в ascending slot вызывает `decide`.
-3. `NeuralController`:
-   - проверяет slot/generation;
-   - сбрасывает/создаёт сеть для нового организма;
-   - кодирует Sensors в input channels;
+1. **Controller construction**
+   - `network_seed` задаёт deterministic factory seed.
+   - все `bound=false`, networks пусты; никакого глобального RNG.
+
+2. **Organism creation / first decision**
+   - `Simulation` спавнит организм с `OrganismId{slot,generation}`.
+   - Controller не получает отдельного spawn callback.
+   - При первом `decide`:
+     - если `slot >= kMaxOrganisms` → `None` (защитная проверка);
+     - если `!bound` или `generation` не совпадает → очистить слот, создать
+       новую сеть через factory(`network_seed`, slot, generation), установить
+       `bound=true`, `organism=id`;
+     - если generation совпадает → использовать существующую сеть.
+
+3. **Decision**
+   - Controller проверяет/создаёт сеть;
+   - кодирует Sensors в schema v1;
    - выполняет один synchronous network step;
-   - декодирует `ActionCommand`.
-4. `Simulation` применяет Move/Physiology.
-5. Network не меняет позицию, здоровье, энергию и intent напрямую.
+   - декодирует `ActionCommand`;
+   - не меняет World/Organism/Simulation.
 
-При смерти организма сеть остаётся в слоте до повторного использования; при
-новом generation она должна быть полностью пересоздана/сброшена.
+4. **Organism death/removal**
+   - Simulation не сообщает Controller об удалении.
+   - Сеть остаётся в слоте, но `decide` для мёртвого/удалённого организма не
+     вызывается.
+   - Слот считается stale по `OrganismId`; повторное использование слота с
+     новым generation приведёт к полному reset сети при следующем `decide`.
+   - Если generation становится `UINT32_MAX` и слот retired, контроллер просто
+     никогда не получит этот id; память остаётся занятой в fixed array.
+
+5. **Slot reuse**
+   - Новый организм получает тот же slot с generation+1.
+   - `decide` видит `generation != slot.organism.generation` → полный
+     `Network::clear` + factory, без переноса старых выходов/весов.
+
+6. **Simulation reset**
+   - `Simulation` сейчас не имеет `reset()`; Desktop/experiment пересоздаёт
+     `Simulation`.
+   - **Обязательный контракт:** при пересоздании Simulation вызывающий обязан
+     вызвать `NeuralController::reset()` до первого tick.
+   - Без этого возможна коллизия `OrganismId` (например, снова generation 1),
+     и Controller может переиспользовать stale network. Simulation не содержит
+     instance-token, поэтому Controller не может обнаружить это надёжно.
+   - `reset()` очищает все slots, networks, bindings и factory state; порядок:
+     stop run → destroy/recreate Simulation → controller.reset() → start.
+   - Будущий `Simulation::reset()` (если появится) должен координировать
+     Controller reset или предоставлять epoch token; это unresolved integration.
+
+7. **Controller reset**
+   - `reset()` не трогает Simulation; он только очищает mutable network state.
+   - После reset первый `decide` создаёт сети заново.
 
 ### 5.3 Initial construction
 
@@ -378,6 +491,7 @@ private:
 - hidden-нейроны и связи создаются из seed/будущего генома;
 - пустая/минимальная сеть допустима;
 - топология инициализируется без скрытого глобального RNG;
+- factory принимает `(network_seed, OrganismId slot, OrganismId generation)`;
 - factory возвращает `Status`/bool и не аллоцирует.
 
 Для Stage 03 допустим provisional sparse seeded graph, но не скриптовый
@@ -398,18 +512,40 @@ private:
 - Все ошибки в `noexcept` controller: invalid state → безопасный `None`/
   контролируемый флаг, без исключений.
 
-### 6.2 Reproducibility
+### 6.2 State ownership and snapshot boundary
 
-Для одинаковых:
+State is split explicitly:
 
-- seed/config/tuning,
-- initial Organism/Sensors,
-- Controller network seed и initial network state,
-- tick order и command sequence
+**Simulation-owned (already existing):**
+- World cells, bodies/registries;
+- organism registry, identities/generations;
+- physiology, intent, tick_count;
+- World/Simulation diagnostic hash.
 
-`state_hash`, outputs и controller network hash должны совпадать. Network state
-обязательно должен быть частью будущего replay/snapshot; текущий
-`Simulation::state_hash()` его не содержит.
+**Controller-owned (new Stage 03):**
+- `NetworkSlot` bindings (`OrganismId` slot/generation);
+- neuron slots, synapse slots, weights, biases, outputs;
+- topology revision and input/output schema versions;
+- controller network seed/factory state needed for reconstruction.
+
+Current `Simulation::state_hash()` does **not** include controller state; this
+is not changed in Stage 03.0. Consequences:
+
+- same Simulation state with different controller state may produce different
+  actions;
+- complete deterministic replay requires both Simulation and Controller state;
+- a future snapshot must serialize the controller's `NetworkSlot` array,
+  including bindings and all network fields;
+- future `NeuralController::state_hash()` must use explicit field ordering and
+  fixed-width integers, never raw object bytes/padding/pointers;
+- future save/load must validate restored `OrganismId` bindings against the
+  restored Simulation and reject stale/missing networks;
+- reset order is explicit: stop → recreate/reset Simulation → controller.reset()
+  → first tick. A future `Simulation::reset()` must coordinate this or provide
+  an epoch token.
+
+Snapshot overhead is not included in §3.8 and is future work. No serialization
+format or Simulation hash change is implemented in Stage 03.0.
 
 ### 6.3 MCU
 
@@ -417,29 +553,64 @@ private:
 - `int32` accumulator, `int16` weights/values, Q8.8.
 - Проверка размеров структур и stack usage на C6/S3 в Stage 11.
 - Activation formulas без `expf`/`tanhf`.
-- Оценка 123 KB worst-case может быть слишком большой для некоторых профилей;
-  capacity должна быть конфигурируемой на compile-time до утверждения лимитов.
+- Оценка ~124.2 KB controller worst-case может быть слишком большой для
+  некоторых профилей; capacity должна быть конфигурируемой на compile-time
+  до утверждения лимитов.
 
-## 7. Validation and invalid structures
+## 7. Graph validity and validation
 
-`Network::validate()` (design) проверяет:
+### 7.1 Decided graph rules
 
-- active slot counts ≤ limits;
-- каждый active NeuronId валиден и generation совпадает;
-- kind ∈ {Input,Hidden,Output};
-- Input channel ∈ [0, kNeuralInputChannels), Output channel ∈
-  [0, kNeuralOutputChannels);
-- input-нейрон не имеет входящих связей;
-- synapses refer to active, valid neurons;
-- duplicate `(from,to)` отсутствует;
-- weight/bias в допустимом Q8.8 диапазоне;
-- activation/flags валидны;
-- capacity не превышена.
+- **Input neurons:** may have outgoing synapses; incoming synapses are invalid.
+- **Hidden neurons:** may have incoming and outgoing synapses.
+- **Output neurons:** may have incoming and outgoing synapses (feedback is
+  allowed).
+- **Duplicate ordered pairs:** forbidden. One `(from,to)` pair may exist at most
+  once, even if one copy is disabled. Parallel edges are not supported.
+- **Disconnected neurons/components:** valid; they produce zero/default output
+  and do not fail validation.
+- **Empty network:** valid; decoder returns `None`.
+- **Neuron removal:** atomically removes all incident synapses (including
+  disabled ones), clears payload, increments generation, and never leaves
+  dangling references.
+- **Stale neuron IDs:** detected by slot range, state `Active`, and exact
+  generation equality.
+- **Generation wrap:** if generation is `UINT16_MAX`, slot is retired and never
+  reused; connections to it are invalid. This mirrors existing Core registry
+  policy.
+- **Disabled synapses:** endpoints, IDs, generation and weight are still
+  validated; disabled edges are skipped only during evaluation. Removal of a
+  neuron removes disabled incident edges too.
 
-Disconnected/isolated neurons и отсутствие hidden не являются ошибкой.
-Invalid network rejects at construction/mutation. В runtime evaluation
-предполагает валидную сеть; если controller обнаруживает нарушение, он
-возвращает `None` и не портит Simulation.
+### 7.2 Deterministic validation procedure
+
+`Network::validate()` checks in this fixed order and returns the first error:
+
+1. active neuron/synapse counts ≤ fixed capacities;
+2. active synapse count ≤ capacity; active neuron count ≤ capacity;
+3. for each neuron slot ascending:
+   - slot is `Active`; idle slot payload is ignored;
+   - `NeuronId.slot == index`, `generation` matches;
+   - kind is one of Input/Hidden/Output;
+   - activation is Identity/ReLU for Stage 03;
+   - flags only contain known bits;
+   - channel is valid for kind (Input < 32, Output < 9, Hidden ignored);
+4. channel uniqueness: at most one active Input per input channel and at most
+   one active Output per output channel;
+5. for each synapse slot ascending:
+   - slot is `Active`; `SynapseId` slot/generation match;
+   - `from` and `to` resolve to active neurons with exact generation;
+   - `from.kind != Input` (no incoming to input);
+   - `from` and `to` may be equal (self-connection allowed);
+   - weight magnitude ≤ `kMaxWeightQ8_8`;
+   - duplicate `(from.slot,to.slot)` does not exist, including disabled edges;
+   - flags only contain known bits;
+6. `input_schema_version == 1`, `output_schema_version == 1`;
+7. network-level invariants (counts, no dangling references).
+
+Invalid network is rejected at construction/mutation. Evaluation assumes a
+validated network; if a controller detects a violation, it returns `None` and
+does not mutate Simulation. Errors are not repaired silently.
 
 ## 8. Test plan (Core-only)
 
@@ -448,8 +619,12 @@ Invalid network rejects at construction/mutation. В runtime evaluation
 1. **Data model/capacity**
    - add/remove neuron и synapse; slot reuse/generation;
    - max и max+1;
-   - duplicate edge rejection;
-   - invalid IDs/kind/channel/weights.
+   - duplicate edge rejection (including disabled duplicate);
+   - invalid IDs/generation/kind/channel/weights/bias;
+   - input incoming rejection; output outgoing acceptance;
+   - neuron/synapse removal and incident-edge cleanup;
+   - generation wrap retirement and dangling-ID rejection;
+   - disconnected/empty valid network.
 
 2. **Signal propagation**
    - один input → один output с Identity;
@@ -460,9 +635,10 @@ Invalid network rejects at construction/mutation. В runtime evaluation
    - saturation/overflow boundaries.
 
 3. **Activation**
-   - KAT для Identity/ReLU/TanhApprox/SigmoidApprox;
-   - quantization boundaries;
-   - no FP dependency.
+   - KAT для Identity и ReLU;
+   - reference vectors из §4.2;
+   - TanhApprox/SigmoidApprox должны быть отклонены validator-ом в Stage 03;
+   - quantization boundaries и absence of FP dependency.
 
 4. **Recurrence**
    - self-loop и cycle сохраняют состояние между ticks;
@@ -474,7 +650,9 @@ Invalid network rejects at construction/mutation. В runtime evaluation
    - OOB/ratio clamping;
    - output tie-break;
    - threshold → None;
-   - invalid/missing output.
+   - invalid/missing output;
+   - schema v1 mandatory/zero reserved channels;
+   - unknown schema version rejection.
 
 6. **Determinism**
    - одинаковый network seed/inputs → одинаковый output/hash;
@@ -482,11 +660,14 @@ Invalid network rejects at construction/mutation. В runtime evaluation
    - одинаковый Controller run при одинаковом tick order;
    - сравнение GCC/Clang.
 
-7. **Capacity/Reset**
+7. **Controller lifecycle/capacity**
    - full network;
-   - reset after active evaluation;
-   - generation reuse;
-   - controller reset clears state.
+   - lazy bind on first decide;
+   - slot reuse with new generation creates a fresh network;
+   - dead/removed organism leaves network idle without evaluation;
+   - Simulation recreation without controller reset is documented as invalid;
+   - controller reset clears all bindings/networks/state;
+   - full capacity and capacity+1 failures.
 
 8. **Snapshot/reproducibility (extension)**
    - encode/decode state hash;
@@ -525,35 +706,55 @@ serialization format unless approved.
 ### 03.7 MCU compile/memory validation
 Compile-only C6/S3, static sizes, stack budget; adjust capacity if required.
 
-## 10. Unresolved decisions
+## 10. Decisions and remaining questions
 
-1. **State ownership:** `NeuralController` holding networks vs network state in
-   `Organism`/`Simulation`. Recommendation: Controller first; snapshot requires
-   explicit inclusion later.
-2. **Controller constness/lifecycle:** current `decide` is `const` and has no
-   spawn/remove/reset hook. Use mutable Controller state for Stage 03, or extend
-   the interface in a future approved API change.
-3. **Initial topology/seed:** exact factory scheme and whether it is derived from
-   `OrganismId`, config seed, or a new per-organism seed.
-4. **Q format/ranges:** Q8.8 vs Q1.15, weight range, rounding policy, accumulator
-   saturation.
-5. **Activation formulas:** exact integer Tanh/Sigmoid approximations and LUT vs
-   rational piecewise implementation.
-6. **Input channels:** include position/proprioception/age? current 32-channel
-   proposal reserves 28–31.
-7. **Output semantics:** threshold, negative outputs, None channel, future
-   action expansion and intensities.
-8. **Capacity:** 64 neurons/192 synapses/32 organisms is provisional and not
-   measured on C6/S3.
-9. **Learning/plasticity:** weight update API, eligibility traces, cost, and
-   whether learning state is per-synapse or separate.
-10. **Genetics/mutations:** stable IDs, crossover alignment, structural mutation
-    ordering and disabled-edge semantics.
-11. **Snapshot/hash:** controller network state not in `Simulation::state_hash`;
-    format/versioning deferred.
-12. **Runtime invalid network policy:** reject at construction vs safe None at
-    evaluation; recommendation is reject at construction, None only as last
-    resort.
+### 10.1 Decisions made for Stage 03
+
+- Network state is owned by `NeuralController`, per `OrganismId.slot` and
+  generation; it is not inserted into `Organism`.
+- Current const `Controller::decide` is retained; recurrent state is updated via
+  `mutable` NetworkSlots. A future explicit stateful interface remains an
+  extension, not a Stage 03 API change.
+- Lifecycle/reset contract is explicit: network initializes lazily on first
+  decide; generation change resets; Simulation recreation requires
+  `NeuralController::reset()` before the first tick.
+- Q8.8 with int16 inputs/outputs/weights/bias, int32 accumulator; exact
+  round-half-away-from-zero multiplication and saturation are specified.
+- Initial activations are Identity and ReLU only; Tanh/Sigmoid are reserved and
+  rejected by Stage 03 validation.
+- Graph rules are explicit: no incoming to Input; Output may be recurrent;
+  duplicate ordered pairs forbidden; disconnected/empty valid; neuron removal
+  removes incident edges; disabled edges are validated but not evaluated;
+  generation wrap retires slots.
+- Input schema v1 has 32 channels, of which 0–27 are mandatory and 28–31 are
+  reserved; body position/age are intentionally not encoded yet.
+- Output schema v1 is 9 MoveDir channels with threshold 64 and lower-channel
+  tie-break.
+- Capacity starts at 64 neurons/192 synapses/32 organisms, with actual
+  estimated controller storage ~124.2 KB; not an MCU measurement.
+
+### 10.2 Remaining unresolved questions
+
+1. **Initial topology/seed:** exact deterministic factory scheme and whether
+   seed derives from config seed, OrganismId, or future genome.
+2. **Future stateful interface:** when to replace/ supplement const `decide`
+   with explicit begin/end tick or non-const evaluation for snapshot/learning.
+3. **Sensor schema v2:** normalized body position, proprioception and age
+   normalization; timing and version migration.
+4. **Action schema v2:** additional Stage 04 actions, intensities, thresholds
+   and `ActionCommand` widening.
+5. **Capacity:** verify ~124.2 KB on C6/S3; decide whether limits are
+   compile-time profile-specific.
+6. **Learning/plasticity:** weight update API, eligibility traces, cost and
+   separation from evaluation.
+7. **Genetics/crossover:** stable-ID alignment, neuron/synapse gene encoding,
+   mutation ordering, disabled-edge semantics.
+8. **Snapshot/hash:** format/versioning, controller state hashing, Simulation +
+   Controller combined replay, save/load validation.
+9. **Initial weights:** deterministic sparse factory vs zero weights; need
+   evidence that initial behavior is not a hidden script.
+10. **Performance:** actual network step cost per organism/tick on C6/S3 and
+    whether per-neuron adjacency lists are needed beyond scanning 192 synapses.
 
 ## 11. Risks
 
