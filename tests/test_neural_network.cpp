@@ -748,6 +748,22 @@ TEST(network_evaluation_reset_preserves_structure) {
     CHECK(network.validate().ok());
 }
 
+TEST(network_evaluation_empty_network) {
+    Network network;
+    nw::NeuralInputs inputs;
+    nw::NeuralOutputs outputs;
+    outputs.values.fill(7);
+
+    const nw::NetworkResult result = network.evaluate(inputs, outputs);
+    CHECK(result.ok());
+    for (const nw::NeuralValue value : outputs.values) {
+        CHECK_EQ(value, 0);
+    }
+    CHECK(network.validate().ok());
+    CHECK_EQ(network.active_neuron_count(), 0u);
+    CHECK_EQ(network.active_synapse_count(), 0u);
+}
+
 } // namespace
 
 TEST(network_evaluation_hidden_output_latency) {
