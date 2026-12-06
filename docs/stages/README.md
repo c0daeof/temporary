@@ -22,3 +22,6 @@
 
 Дизайн Stage 02.7: [`STAGE_02_7_DESIGN.md`](STAGE_02_7_DESIGN.md) — архитектурный
 аудит и план Desktop Foundation.
+
+Дизайн Stage 03.0: [`STAGE_03_DESIGN.md`](STAGE_03_DESIGN.md) — архитектура,
+data model, determinism/MCU constraints и план neural network.
