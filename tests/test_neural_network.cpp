@@ -436,6 +436,42 @@ TEST(network_invalid_ids_do_not_mutate) {
     CHECK(network.neuron(valid) != nullptr);
 }
 
+TEST(network_clear_at_final_synapse_generation_retires) {
+    Network network;
+    const NeuronId from = add_hidden(network);
+    const NeuronId to = add_hidden(network);
+    const SynapseId old_id = add_synapse(network, from, to);
+
+    nw::NetworkTestAccess::synapse(network, old_id.slot).id.generation =
+        nw::kMaxGeneration;
+    const SynapseId retired_id{old_id.slot, nw::kMaxGeneration};
+    network.clear();
+    CHECK(network.synapse(old_id) == nullptr);
+    CHECK(network.synapse(retired_id) == nullptr);
+
+    const NeuronId new_from = add_hidden(network);
+    const NeuronId new_to = add_hidden(network);
+    const SynapseId new_id = add_synapse(network, new_from, new_to);
+    CHECK(new_id.slot != old_id.slot);
+    CHECK(network.synapse(old_id) == nullptr);
+    CHECK(network.validate().ok());
+}
+
+TEST(network_clear_preserves_inactive_slot_generations) {
+    Network network;
+    const NeuronId old_id = add_hidden(network);
+    CHECK(network.remove_neuron(old_id).ok());
+    CHECK(network.neuron(old_id) == nullptr);
+
+    network.clear();
+    const NeuronId new_id = add_hidden(network);
+    CHECK_EQ(new_id.slot, old_id.slot);
+    CHECK(new_id.generation > old_id.generation);
+    CHECK(network.neuron(old_id) == nullptr);
+    CHECK(network.neuron(new_id) != nullptr);
+    CHECK(network.validate().ok());
+}
+
 TEST(network_validation_is_deterministic) {
     Network a;
     Network b;
