@@ -1,11 +1,12 @@
 # NeuralWorld — Stage 03.0: Neural Network Architecture and Design
 
-Версия: 1.0 (design-only, без реализации).
+Версия: 1.1 (design + Stage 03.1 data model implementation).
 Базовая контрольная точка: `259ca047502cf2261fdb1db401a9fda02e6417f3`.
 Ветка: `stage/01-world-physics`.
 
-Статус: **design proposal на ревью**. Neural network code, Core API, CMake,
-Desktop и тесты в рамках Stage 03.0 не изменялись.
+Статус: design утверждён; Stage 03.1 data model/validation реализованы.
+Signal propagation, activations, sensor encoding, action decoding, controller
+integration, genetics and learning остаются будущими этапами.
 
 ## 1. Repository audit
 
@@ -697,7 +698,7 @@ format or Simulation hash change is implemented in Stage 03.0.
 5. for each synapse slot ascending:
    - slot is `Active`; `SynapseId` slot/generation match;
    - `from` and `to` resolve to active neurons with exact generation;
-   - `from.kind != Input` (no incoming to input);
+   - `to.kind != Input` (no incoming to input); outgoing from Input is allowed;
    - `from` and `to` may be equal (self-connection allowed);
    - weight magnitude ≤ `kMaxWeightQ8_8`;
    - duplicate `(from.slot,to.slot)` does not exist, including disabled edges;
@@ -876,3 +877,81 @@ Compile-only C6/S3, static sizes, stack budget; adjust capacity if required.
 
 No implementation, no Core/API/CMake/Desktop changes, no neural genome, no
 learning, no GUI, no serialization format, no production packaging changes.
+
+## 13. Stage 03.1 implementation status
+
+Stage 03.1 implements the foundational data model and validation only. Signal
+propagation, activations, sensor encoding, action decoding, controller
+integration, mutations, genetics and learning remain unimplemented.
+
+### 13.1 Implemented files
+
+- `core/include/neuralworld/neural_network.h`
+- `core/src/neural_network.cpp`
+- `tests/test_neural_network.cpp`
+- `core/CMakeLists.txt` includes the new source.
+- `tests/CMakeLists.txt` includes the new test translation unit.
+
+No Simulation or Controller API was changed. No Desktop behavior was changed.
+
+### 13.2 Implemented public data/API
+
+- `NeuronId`, `SynapseId` with `slot + generation` and invalid slot sentinel.
+- `NeuronKind` Input/Hidden/Output.
+- `Activation` Identity/Relu, with Tanh/Sigmoid reserved but rejected.
+- `Neuron`, `Synapse` with the approved field types and order.
+- `Network` with private fixed-capacity arrays and const accessors
+  `neuron(NeuronId)`, `synapse(SynapseId)`, counts, `clear()` and
+  `validate()`.
+- Operations: `add_neuron`, `remove_neuron`, `add_synapse`, `remove_synapse`,
+  `set_synapse_enabled`.
+- `NetworkResult`/`NetworkError` return lightweight, allocation-free errors with
+  relevant IDs/slots.
+- Constants: 64 neurons, 192 synapses, 40 input channels, 9 output channels,
+  ±1024 Q8.8 weight/bias bound.
+
+### 13.3 Slot/ID behavior
+
+- Slots are allocated first-fit; IDs are `{slot, generation}`.
+- Add increments generation.
+- Remove preserves generation, invalidates the ID, and clears payload.
+- Reuse produces a new generation.
+- Slots at `UINT16_MAX` generation are retired and never reused.
+- Removing a neuron atomically removes all incident synapses, including
+  disabled ones.
+- Invalid/stale IDs return deterministic errors and do not mutate state.
+- `clear()` resets arrays, counters, revision and schema versions to 1.
+
+### 13.4 Validation
+
+Implemented in ascending slot order with fail-fast `NetworkResult`:
+
+- active counters and capacity;
+- active slot/index/generation consistency;
+- kind/activation/channel and channel uniqueness;
+- input neurons cannot receive incoming synapses;
+- output neurons may receive and send;
+- duplicate `(from,to)` including disabled edges;
+- endpoint existence/generation;
+- weight/bias limits;
+- known neuron/synapse flags;
+- schema version 1;
+- deterministic counter consistency.
+
+### 13.5 Implemented tests and sizes
+
+- New Core test file contains 20 Stage 03.1 tests:
+  empty network, add/remove, slot reuse/stale IDs, generation retirement,
+  duplicate/disabled edges, input/output rules, capacity, counter mismatch,
+  schema validation, invalid structures, reset and deterministic validation.
+- Host x86_64 measured sizes: `Neuron=12 B`, `Synapse=16 B`,
+  `Network=3,864 B`.
+- No heap allocation, no exceptions/RTTI, no floating point, no RNG.
+- Full native test suite passed with **247 tests** (227 prior + 20 new).
+
+### 13.6 Verification
+
+- Native Linux Core build and CTest: passed.
+- Desktop-enabled Linux build and tests: passed.
+- Windows x64 MinGW cross-build: passed.
+- No new distribution package was created for this non-visual stage.

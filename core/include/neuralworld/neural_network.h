@@ -1,0 +1,147 @@
+#ifndef NEURALWORLD_NEURAL_NETWORK_H
+#define NEURALWORLD_NEURAL_NETWORK_H
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace nw {
+
+inline constexpr std::uint16_t kMaxNeuronsPerNetwork = 64;
+inline constexpr std::uint16_t kMaxSynapsesPerNetwork = 192;
+inline constexpr std::uint16_t kMaxGeneration = 0xFFFFu;
+inline constexpr std::uint16_t kInvalidNetworkSlot = 0xFFFFu;
+inline constexpr std::uint8_t kNeuralInputChannels = 40;
+inline constexpr std::uint8_t kNeuralOutputChannels = 9;
+inline constexpr std::int16_t kMaxWeightQ8_8 = 1024;
+inline constexpr std::int16_t kMaxBiasQ8_8 = 1024;
+inline constexpr std::int16_t kActionThresholdQ8_8 = 64;
+
+using NeuralWeight = std::int16_t; // Q8.8
+using NeuralValue = std::int16_t;  // Q8.8
+
+struct NeuronId {
+    std::uint16_t slot = kInvalidNetworkSlot;
+    std::uint16_t generation = 0;
+};
+
+struct SynapseId {
+    std::uint16_t slot = kInvalidNetworkSlot;
+    std::uint16_t generation = 0;
+};
+
+enum class NeuronKind : std::uint8_t {
+    Input = 0,
+    Hidden = 1,
+    Output = 2,
+};
+
+enum class Activation : std::uint8_t {
+    Identity = 0,
+    Relu = 1,
+    // Reserved for later stages; rejected by Stage 03 validation.
+    TanhApprox = 2,
+    SigmoidApprox = 3,
+};
+
+inline constexpr std::uint8_t kSynapseFlagEnabled = 1u << 0;
+
+struct Neuron {
+    NeuronId id{};
+    NeuralWeight bias_q8_8 = 0;
+    NeuralValue output_q8_8 = 0;
+    NeuronKind kind = NeuronKind::Hidden;
+    Activation activation = Activation::Identity;
+    std::uint8_t channel = 0;
+    std::uint8_t flags = 0;
+};
+
+struct Synapse {
+    SynapseId id{};
+    NeuronId from{};
+    NeuronId to{};
+    NeuralWeight weight_q8_8 = 0;
+    std::uint8_t flags = 0;
+    std::uint8_t reserved = 0;
+};
+
+enum class NetworkError : std::uint8_t {
+    None = 0,
+    CapacityExhausted,
+    InvalidNeuronId,
+    InvalidNeuronKind,
+    InvalidActivation,
+    InvalidChannel,
+    DuplicateInputChannel,
+    DuplicateOutputChannel,
+    InvalidNeuronFlags,
+    InvalidSynapseId,
+    InvalidEndpoint,
+    InputHasIncoming,
+    InvalidWeight,
+    DuplicateConnection,
+    InvalidSynapseFlags,
+    CounterMismatch,
+    InvalidSchemaVersion,
+};
+
+struct NetworkResult {
+    NetworkError error = NetworkError::None;
+    NeuronId neuron{};
+    SynapseId synapse{};
+    std::uint16_t slot = kInvalidNetworkSlot;
+
+    bool ok() const noexcept { return error == NetworkError::None; }
+};
+
+class Network {
+public:
+    Network() = default;
+
+    NetworkResult add_neuron(NeuronKind kind, Activation activation,
+                             std::uint8_t channel, NeuralWeight bias_q8_8,
+                             NeuronId& out) noexcept;
+    NetworkResult remove_neuron(NeuronId id) noexcept;
+    const Neuron* neuron(NeuronId id) const noexcept;
+
+    NetworkResult add_synapse(NeuronId from, NeuronId to,
+                              NeuralWeight weight_q8_8,
+                              SynapseId& out) noexcept;
+    NetworkResult remove_synapse(SynapseId id) noexcept;
+    NetworkResult set_synapse_enabled(SynapseId id, bool enabled) noexcept;
+    const Synapse* synapse(SynapseId id) const noexcept;
+
+    std::uint16_t active_neuron_count() const noexcept {
+        return active_neurons_;
+    }
+    std::uint16_t active_synapse_count() const noexcept {
+        return active_synapses_;
+    }
+
+    void clear() noexcept;
+    NetworkResult validate() const noexcept;
+
+private:
+    friend struct NetworkTestAccess;
+
+    std::array<Neuron, kMaxNeuronsPerNetwork> neurons_{};
+    std::array<Synapse, kMaxSynapsesPerNetwork> synapses_{};
+    std::uint16_t active_neurons_ = 0;
+    std::uint16_t active_synapses_ = 0;
+    std::uint64_t topology_revision_ = 0;
+    std::uint32_t input_schema_version_ = 1;
+    std::uint32_t output_schema_version_ = 1;
+
+    std::uint16_t find_neuron_slot(NeuronId id) const noexcept;
+    std::uint16_t find_synapse_slot(SynapseId id) const noexcept;
+    std::uint16_t find_free_neuron_slot() const noexcept;
+    std::uint16_t find_free_synapse_slot() const noexcept;
+    static bool valid_kind(NeuronKind kind) noexcept;
+    static bool valid_activation(Activation activation) noexcept;
+    static bool valid_channel(NeuronKind kind, std::uint8_t channel) noexcept;
+    void bump_revision() noexcept;
+};
+
+} // namespace nw
+
+#endif // NEURALWORLD_NEURAL_NETWORK_H
