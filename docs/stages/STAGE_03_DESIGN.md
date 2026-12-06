@@ -920,7 +920,11 @@ No Simulation or Controller API was changed. No Desktop behavior was changed.
 - Removing a neuron atomically removes all incident synapses, including
   disabled ones.
 - Invalid/stale IDs return deterministic errors and do not mutate state.
-- `clear()` resets arrays, counters, revision and schema versions to 1.
+- `clear()` resets payloads, counters, schema versions and topology revision to
+  0, but **preserves every slot generation**. This prevents an old ID from
+  becoming valid again after clear + reuse. Active slots become free while
+  keeping their generation; generation `UINT16_MAX` remains retired and is not
+  reused.
 
 ### 13.4 Validation
 
@@ -940,14 +944,16 @@ Implemented in ascending slot order with fail-fast `NetworkResult`:
 
 ### 13.5 Implemented tests and sizes
 
-- New Core test file contains 20 Stage 03.1 tests:
+- New Core test file contains 24 Stage 03.1 tests:
   empty network, add/remove, slot reuse/stale IDs, generation retirement,
   duplicate/disabled edges, input/output rules, capacity, counter mismatch,
-  schema validation, invalid structures, reset and deterministic validation.
+  schema validation, invalid structures, clear generation preservation,
+  repeated clear/reuse, clear-at-final-generation retirement, reset counters
+  and deterministic validation.
 - Host x86_64 measured sizes: `Neuron=12 B`, `Synapse=16 B`,
   `Network=3,864 B`.
 - No heap allocation, no exceptions/RTTI, no floating point, no RNG.
-- Full native test suite passed with **247 tests** (227 prior + 20 new).
+- Full native test suite passed with **251 tests** (227 prior + 24 new).
 
 ### 13.6 Verification
 

@@ -277,8 +277,18 @@ const Synapse* Network::synapse(SynapseId id) const noexcept {
 }
 
 void Network::clear() noexcept {
-    neurons_ = {};
-    synapses_ = {};
+    // Reset payloads and counters, but preserve generation history. Resetting
+    // generations would allow an old ID to become valid again after clear().
+    for (Neuron& neuron : neurons_) {
+        const std::uint16_t generation = neuron.id.generation;
+        neuron = Neuron{};
+        neuron.id.generation = generation;
+    }
+    for (Synapse& synapse : synapses_) {
+        const std::uint16_t generation = synapse.id.generation;
+        synapse = Synapse{};
+        synapse.id.generation = generation;
+    }
     active_neurons_ = 0;
     active_synapses_ = 0;
     topology_revision_ = 0;

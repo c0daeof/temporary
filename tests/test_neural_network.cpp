@@ -23,6 +23,9 @@ struct NetworkTestAccess {
     static std::uint32_t& input_schema(Network& network) {
         return network.input_schema_version_;
     }
+    static std::uint64_t& topology_revision(Network& network) {
+        return network.topology_revision_;
+    }
 };
 
 } // namespace nw
@@ -211,14 +214,17 @@ TEST(network_remove_neuron_removes_incident_synapses) {
     const NeuronId a = add_hidden(network);
     const NeuronId b = add_hidden(network);
     const NeuronId c = add_hidden(network);
-    add_synapse(network, a, b);
-    add_synapse(network, b, c);
-    add_synapse(network, c, a);
+    const SynapseId ab = add_synapse(network, a, b);
+    const SynapseId bc = add_synapse(network, b, c);
+    const SynapseId ca = add_synapse(network, c, a);
     CHECK_EQ(network.active_synapse_count(), 3u);
 
     CHECK(network.remove_neuron(b).ok());
     CHECK_EQ(network.active_synapse_count(), 1u);
     CHECK_EQ(network.active_neuron_count(), 2u);
+    CHECK(network.synapse(ab) == nullptr);
+    CHECK(network.synapse(bc) == nullptr);
+    CHECK(network.synapse(ca) != nullptr);
     CHECK(network.validate().ok());
 }
 
@@ -296,16 +302,83 @@ TEST(network_schema_version_validation) {
     CHECK(network.validate().error == NetworkError::InvalidSchemaVersion);
 }
 
-TEST(network_clear_resets_state) {
+TEST(network_clear_preserves_neuron_generations) {
     Network network;
     const NeuronId first = add_hidden(network);
-    add_synapse(network, first, add_hidden(network));
     network.clear();
     CHECK_EQ(network.active_neuron_count(), 0u);
     CHECK_EQ(network.active_synapse_count(), 0u);
+    CHECK(network.neuron(first) == nullptr);
     CHECK(network.validate().ok());
+
     const NeuronId next = add_hidden(network);
-    CHECK_EQ(next.generation, 1u);
+    CHECK_EQ(next.slot, first.slot);
+    CHECK_EQ(next.generation, first.generation + 1u);
+    CHECK(network.neuron(first) == nullptr);
+    CHECK(network.neuron(next) != nullptr);
+    CHECK(network.validate().ok());
+}
+
+TEST(network_clear_preserves_synapse_generations) {
+    Network network;
+    const NeuronId a = add_hidden(network);
+    const NeuronId b = add_hidden(network);
+    const SynapseId first = add_synapse(network, a, b);
+    network.clear();
+    CHECK(network.synapse(first) == nullptr);
+
+    const NeuronId a2 = add_hidden(network);
+    const NeuronId b2 = add_hidden(network);
+    CHECK_EQ(a2.slot, a.slot);
+    CHECK_EQ(b2.slot, b.slot);
+    const SynapseId next = add_synapse(network, a2, b2);
+    CHECK_EQ(next.slot, first.slot);
+    CHECK_EQ(next.generation, first.generation + 1u);
+    CHECK(network.synapse(first) == nullptr);
+    CHECK(network.synapse(next) != nullptr);
+    CHECK(network.validate().ok());
+}
+
+TEST(network_clear_at_final_generation_retires) {
+    Network network;
+    const NeuronId id = add_hidden(network);
+    nw::NetworkTestAccess::neuron(network, id.slot).id.generation =
+        nw::kMaxGeneration;
+    network.clear();
+    CHECK(network.neuron(NeuronId{id.slot, nw::kMaxGeneration}) == nullptr);
+
+    const NeuronId next = add_hidden(network);
+    CHECK(next.slot != id.slot);
+    CHECK(network.validate().ok());
+}
+
+TEST(network_repeated_clear_reuse) {
+    Network network;
+    NeuronId previous{};
+    for (std::uint16_t expected = 1; expected <= 3; ++expected) {
+        const NeuronId id = add_hidden(network);
+        CHECK_EQ(id.slot, 0u);
+        CHECK_EQ(id.generation, expected);
+        if (previous.slot != nw::kInvalidNetworkSlot) {
+            CHECK(network.neuron(previous) == nullptr);
+        }
+        previous = id;
+        network.clear();
+        CHECK(network.neuron(previous) == nullptr);
+    }
+}
+
+TEST(network_clear_resets_counters_and_revision) {
+    Network network;
+    const NeuronId a = add_hidden(network);
+    const NeuronId b = add_hidden(network);
+    add_synapse(network, a, b);
+    nw::NetworkTestAccess::topology_revision(network) = 123;
+    network.clear();
+    CHECK_EQ(network.active_neuron_count(), 0u);
+    CHECK_EQ(network.active_synapse_count(), 0u);
+    CHECK_EQ(nw::NetworkTestAccess::topology_revision(network), 0u);
+    CHECK(network.validate().ok());
 }
 
 TEST(network_neuron_capacity) {
