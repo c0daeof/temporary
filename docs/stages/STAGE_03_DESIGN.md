@@ -294,28 +294,58 @@ inline constexpr std::int16_t  kMaxBiasQ8_8 = 1024;    // 4.0
 | `SynapseId` | 4 B | `slot + generation` |
 | `Synapse` | 16 B | id 0, from 4, to 8, weight 12, flags 14, reserved 15; align 2 |
 | `Network` | 3,864 B | arrays 768 + 3,072 B, counts/version/revision, align 8 |
-| `NetworkSlot` | 3,880 B | Network + `OrganismId` + bound + padding |
-| 32×NetworkSlot | 124,160 B | controller worst-case |
+| `NetworkSlot` | 3,880 B | host layout; portable field sum 3,869 B |
+| 32×NetworkSlot | 124,160 B | host layout, worst-case |
 | Evaluation temp | 384 B | int32 accum[64] (256 B) + int16 next[64] (128 B) |
 
 Host ABI значения выше измерены на x86_64 C++17 через `sizeof`/`offsetof`.
 Они **не гарантируют** ARM/MCU ABI: padding и alignment могут отличаться.
-Portable field-size sum (без ABI padding):
+Portable field-size sums below intentionally contain **no ABI padding**:
 
-- `Neuron`: 4+2+2+1+1+1+1 = 12 B;
-- `Synapse`: 4+4+4+2+1+1 = 16 B;
-- `Network`: 64×12 + 192×16 + 2+2+8+4+4 = **3,860 B**; host layout 3,864 B
-  after alignment/padding;
-- `NetworkSlot`: 3,864+8+1 = 3,873 B field sum; host layout 3,880 B;
-- 32 slots host layout = **124,160 B**.
+**Network field sum:**
 
-Итог: **≈124.2 KB controller storage** при 32 организмах и полной ёмкости,
-плюс **384 B** temporary на один evaluation (не на организм одновременно;
-входные значения пишутся непосредственно в input-нейроны, отдельный input
-buffer не нужен). Это оценка структуры, не измерение heap/stack/MCU.
-Snapshot/serialization overhead в этот бюджет не входит и будет оцениваться
-отдельно. Capacity должна проверяться в Stage 11; если C6/S3 бюджет не
-проходит, лимиты уменьшаются без изменения формата evaluation.
+| Поле | Portable size |
+|---|---:|
+| `neurons[64]` | 64 × 12 = 768 B |
+| `synapses[192]` | 192 × 16 = 3,072 B |
+| `active_neurons` | 2 B |
+| `active_synapses` | 2 B |
+| `topology_revision` | 8 B |
+| `input_schema_version` | 4 B |
+| `output_schema_version` | 4 B |
+| **Network field sum** | **3,860 B** |
+
+Host `sizeof(Network) = 3,864 B`: 4 bytes alignment/padding; host alignment 8.
+The field sum does not include those 4 bytes.
+
+**NetworkSlot field sum:**
+
+| Поле | Portable size |
+|---|---:|
+| `Network network` | 3,860 B (portable field sum above) |
+| `OrganismId organism` | 4+4 = 8 B |
+| `bool bound` | 1 B |
+| **NetworkSlot field sum** | **3,869 B** |
+
+Host `sizeof(NetworkSlot) = 3,880 B`. Difference from portable sum: **11 B**:
+
+- 4 B internal padding inside `Network` (3,860 → host 3,864);
+- 7 B tail padding so `NetworkSlot` is aligned to 8 B (3,873 → 3,880).
+These are ABI layout bytes, not fields and not included in the portable sum.
+
+Host `sizeof(std::array<NetworkSlot,32>) = 124,160 B`; this is the host
+controller worst-case. The corresponding portable field-sum arithmetic is
+`32 × 3,869 = 123,808 B`, but array stride/alignment is ABI-specific, so it is
+not used as an MCU measurement.
+
+Итог: **≈124.2 KB host controller storage** при 32 организмах и полной
+ёмкости, плюс **384 B** temporary на один evaluation (не на организм
+одновременно; входные значения пишутся непосредственно в input-нейроны,
+отдельный input buffer не нужен). Это host structure estimate, не измерение
+heap/stack/MCU. Snapshot/serialization overhead в этот бюджет не входит и
+будет оцениваться отдельно. Capacity должна проверяться в Stage 11; если
+C6/S3 бюджет не проходит, лимиты уменьшаются без изменения формата
+evaluation.
 
 ## 4. Signal propagation
 
@@ -385,11 +415,26 @@ std::int32_t q8_mul(std::int16_t a, std::int16_t b) {
 
 - Product bound: `1024 * 256 = 262,144`, fits int32.
 - Per-edge Q8.8 bound: `q8_mul` ≤ 1024.
-- Accumulator bound: `bias 1024 + 192 * 1024 = 197,632`, fits int32.
-- Evaluation clamps accumulator to `[-1,048,576, +1,048,576]` before activation
-  as an additional fail-safe; valid inputs never reach this limit.
-- `q8_add_sat`: add in int32 then clamp to the accumulator bound. No signed
-  overflow is possible under validated ranges.
+- Valid accumulator bound: `bias 1024 + 192 * 1024 = 197,632`, fits int32.
+- Fail-safe accumulator clamp: `±1,048,576` (`kAccumulatorClamp`), not the
+  int16/neuron-output range. Valid inputs never reach it.
+- `q8_add_sat` uses an `int64_t` intermediate and clamps to the fail-safe:
+  ```cpp
+  std::int32_t q8_add_sat(std::int32_t accum, std::int32_t addend) {
+      const std::int64_t sum =
+          static_cast<std::int64_t>(accum) + static_cast<std::int64_t>(addend);
+      if (sum > 1048576) return 1048576;
+      if (sum < -1048576) return -1048576;
+      return static_cast<std::int32_t>(sum);
+  }
+  ```
+- The accumulator is never saturated to `[-256, 256]` and never stored in
+  `int16_t`. It remains `int32_t` throughout accumulation.
+- After accumulation, `clamp_accum(x)` applies the same fail-safe `±1048576`
+  clamp. Activation then separately clamps the neuron output to
+  `Identity: [-256,256]` or `Relu: [0,256]`.
+- No signed overflow is possible: product is bounded by 262,144; valid
+  accumulated sum is 197,632; `q8_add_sat` uses int64 before clamping.
 - Weight/bias outside `[-1024,1024]` are invalid and rejected by validator.
 - Input encoding ratio is nonnegative int64:
   `clamp((value * 256 + max/2) / max, 0, 256)`, `max > 0`; `max == 0 → 0`.
@@ -414,6 +459,9 @@ Reference vectors:
 | `Relu(-1)` | `0` |
 | `Relu(300)` | `256` |
 | ratio `80000/100000` | `205` |
+| `q8_add_sat(197632, 1024)` | `198656` |
+| `q8_add_sat(1048000, 1024)` | `1048576` |
+| `q8_add_sat(-1048000, -1024)` | `-1048576` |
 
 ### 4.3 Activation functions
 
