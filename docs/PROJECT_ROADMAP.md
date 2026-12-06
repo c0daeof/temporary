@@ -79,6 +79,10 @@ WorldView, Start/Pause/Reset и speed control. Native Linux build/run прове
 Windows x64 cross-build и PE imports проверены. Windows runtime execution и
 полная приёмка Stage 02.7 остаются впереди.
 
+Подэтап 02.7.4 подготовил production distribution `dist/windows-x64` с
+`NeuralWorld.exe` и полным runtime DLL closure; ZIP не создаётся. Первый запуск
+на Windows x64 должен выполнить пользователь.
+
 **Выход:** воспроизводимая Windows x64 сборка; мир, грунт и организмы видны;
 Start/Pause/Reset и скорость работают; Core не зависит от SDL3/ImGui/Windows API;
 изменение скорости GUI не меняет timestep и биологические правила; Windows

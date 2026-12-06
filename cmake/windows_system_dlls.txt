@@ -1,4 +1,5 @@
-# TEMPORARY Stage 02.7.1 proof allowlist. Not the final Desktop allowlist.
+# Verified Windows system DLL allowlist for the Stage 02.7.4 Desktop package.
+# Extend only after auditing actual imports; unknown DLLs fail closed.
 # API-set DLLs (api-ms-win-*.dll, ext-ms-win-*.dll) are handled separately.
 KERNEL32.dll
 USER32.dll

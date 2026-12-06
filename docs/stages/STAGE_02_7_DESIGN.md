@@ -1,15 +1,15 @@
-# NeuralWorld — Stage 02.7 Desktop Foundation — Architecture Audit, Design & Desktop Shell
+# NeuralWorld — Stage 02.7 Desktop Foundation — Architecture, Desktop Shell & Distribution
 
-Версия: 2.3 (Stage 02.7.3 Desktop Shell implemented).
-Базовая контрольная точка: `55f113e9a473dfb353dd49849a3832fe0a92c748`
-(Stage 02.7.2 принят). Ветка: `stage/01-world-physics`.
-Статус: **реализовано и проверено частично**. Stage 02.7.1 (MinGW toolchain/PE
-probe), 02.7.2 (opt-in SDL3 + Dear ImGui dependency proof) и 02.7.3 (первый
-Desktop Shell) выполнены; результаты в §13–§15. Native Linux build/run
-проверены; Windows x64 MinGW cross-build и PE imports проверены, но Windows
-runtime execution не выполнялся. Полноценная Desktop Laboratory Stage 10,
-production packaging и Windows runtime acceptance остаются впереди. Core,
-публичный API, биологические правила, timestep и Core-тесты не изменялись.
+Версия: 2.4 (Stage 02.7.4 Windows distribution).
+Базовая контрольная точка: `56fe8158fac9d3546e89402cbd433349bff01ec1`
+(Stage 02.7.3 принят). Ветка: `stage/01-world-physics`.
+Статус: **готово к визуальной приёмке**. Stage 02.7.1–02.7.3 (MinGW toolchain,
+SDL3/ImGui dependency proof, Desktop Shell) приняты. Stage 02.7.4 формирует
+production distribution `dist/windows-x64/NeuralWorld.exe` с замыканием DLL;
+результаты в §13–§16. Windows runtime execution не выполнялся: первый запуск
+должен выполнить пользователь. Полноценная Desktop Laboratory Stage 10 и
+Windows runtime acceptance остаются впереди. Core, публичный API,
+биологические правила, timestep и Core-тесты не изменялись.
 
 Обязательное уточнение Stage 02.7: основной путь — сборка Windows x64 **из
 Linux** через MinGW-w64, с получением полностью автономного каталога, из
@@ -18,14 +18,13 @@ MinGW, SDL3 или Visual C++ Redistributable.
 
 ## 1. Фактическое состояние проекта
 
-- Ветка `stage/01-world-physics`, базовая точка `55f113e` (принятый Stage
-  02.7.2). Stage 02.7.3 пока не закоммичен; commit не создавался.
-  Незакоммиченные изменения Stage 02.7.3: `CMakeLists.txt`,
-  `desktop/CMakeLists.txt`, новые `desktop/src/{desktop_main,sim_runner,world_view}.cpp`,
-  `desktop/src/{idle_controller,sim_runner,world_view}.h`,
-  `desktop/tests/test_sim_runner.cpp`, обновлённый этот документ.
-  Результаты Stage 02.7.1/02.7.2 уже входят в `55f113e`.
-  `dist/windows-x64/` — сгенерированный proof-пакет, в git не добавлялся.
+- Ветка `stage/01-world-physics`, базовая точка `56fe815` (принятый Stage
+  02.7.3). Stage 02.7.4 пока не закоммичен; commit не создавался.
+  Незакоммиченные изменения Stage 02.7.4: `desktop/CMakeLists.txt`,
+  `tools/windows_dll_resolver.py`, `cmake/windows_system_dlls.txt`,
+  `docs/PROJECT_ROADMAP.md` и обновлённый этот документ.
+  `dist/windows-x64/` — сгенерированный production package, в git не
+  добавляется.
 - Текущий CMake minimum 3.16 (сохраняется для native); C++17; цели `nw_core`,
   `neuralworld_smoke`, `nw_tests`; CTest: `unit_tests`,
   `smoke_reproducibility`. Windows cross-build требует CMake ≥3.21 (4.2.3 в
@@ -83,7 +82,6 @@ cmake/
   toolchains/mingw-w64.cmake
   Dependencies.cmake
   WindowsSystemDlls.cmake
-  PackageWindows.cmake
 
 desktop_deps_probe/
   CMakeLists.txt
@@ -107,7 +105,7 @@ CMakePresets.json                 (новый)
 cmake/toolchains/mingw-w64.cmake  (новый)
 cmake/Dependencies.cmake          (opt-in SDL3/ImGui; probe + desktop)
 cmake/WindowsSystemDlls.cmake     (временный allowlist Stage 02.7.1)
-cmake/PackageWindows.cmake        (будущий production packaging)
+tools/windows_dll_resolver.py     (production packaging)
 core/                             без изменений архитектуры
 desktop/
   CMakeLists.txt                  + opt-in neuralworld_desktop/runner
@@ -294,12 +292,13 @@ dist/windows-x64/
   libstdc++-6.dll        # если импортируется (dynamic MinGW runtime)
   libgcc_s_seh-1.dll     # если импортируется
   libwinpthread-1.dll    # если импортируется (posix threads)
-  config/
-    default.cfg
-  assets/                # если появятся ресурсы
+  manifest.json
 ```
 
 - Точный набор DLL определяется фактическими импортами, а не предположениями.
+- Текущий Desktop Shell не использует config/assets; они не добавляются в
+  пакет. Если приложение начнёт их читать, validator должен требовать их
+  наличие.
 - Windows system DLLs не копируются.
 - Пользователь копирует весь каталог на Windows x64 и запускает
   `NeuralWorld.exe` двойным щелчком; никаких MinGW/SDL3/VC++ Redist установок
@@ -312,11 +311,12 @@ dist/windows-x64/
 
 Пакетирование считается корректным только при замыкании **всех транзитивных
 PE-импортов**. Проверки только непосредственных импортов `NeuralWorld.exe`
-недостаточно. Рекомендуемый механизм — CMake/custom target со скриптом
-`cmake/PackageWindows.cmake`, а не только `install(RUNTIME_DEPENDENCIES)`:
+недостаточно. Реализованный механизм — CMake target `package-windows` +
+`tools/windows_dll_resolver.py`, а не только `install(RUNTIME_DEPENDENCIES)`:
 
-1. Собрать staging-каталог пакета и скопировать туда `NeuralWorld.exe`,
-   `config/` и `assets/` (если предусмотрены).
+1. Собрать staging-каталог пакета и скопировать туда `NeuralWorld.exe`
+   (а также `config/`/`assets/`, если они входят в контракт приложения; текущий
+   Desktop Shell их не использует).
 2. Построить граф зависимостей из **обычных и delay-load** импортов
    `NeuralWorld.exe`. Обычные импорты извлекаются через
    `x86_64-w64-mingw32-objdump -p` (`DLL Name:`); delay-load — через
@@ -396,15 +396,15 @@ Linux и поиск MinGW/SDL3 DLL не проверены; поэтому не 
 
 ### 5.3 Автоматический package validator
 
-Отдельная автоматическая проверка готового пакета (target
-`validate-windows-package`, вызываемый из `package-windows`) получает каталог
-`dist/windows-x64` и manifest ожидаемого состава текущей сборки. Проверка
-независима от шага копирования и завершается ненулевым кодом при любом
-нарушении:
+Автоматический validator, вызываемый внутри `package-windows` до публикации,
+получает staging-каталог и manifest ожидаемого состава текущей сборки.
+Проверка независима от шага копирования и завершается ненулевым кодом при
+любом нарушении:
 
 - `NeuralWorld.exe` существует, является обычным непустым файлом.
-- Обязательная конфигурация присутствует: `config/default.cfg` (и
-  обязательные `assets/`, если они входят в контракт текущей сборки).
+- Обязательная конфигурация присутствует, если приложение её использует
+  (`config/default.cfg` и обязательные `assets/`); текущий Desktop Shell не
+  использует config/assets, поэтому они не требуются.
 - Все PE-файлы (`.exe`, `.dll`) имеют архитектуру x86-64 (`PE32+`, machine
   `0x8664`); отсутствуют PE другой архитектуры.
 - Рекурсивно разрешены все внешние DLL-зависимости, включая **delay-load
@@ -438,9 +438,9 @@ Linux и поиск MinGW/SDL3 DLL не проверены; поэтому не 
 
 ### 5.5 Target `package-windows` и безопасная публикация
 
-- Будущий CMake custom target `package-windows` будет зависеть от
-  реализованной `neuralworld_desktop`; сейчас этот production target не
-  реализован.
+- CMake custom target `package-windows` зависит от `neuralworld_desktop` и
+  вызывает `tools/windows_dll_resolver.py` для production staging, проверки и
+  публикации `dist/windows-x64`.
 - Все генерируемые пути находятся только внутри `dist/`:
   `dist/windows-x64` (published), `dist/.windows-x64-staging-<id>` (новая
   сборка), `dist/.windows-x64-backup-<id>` (предыдущий рабочий пакет).
@@ -837,8 +837,8 @@ ticks** → одинаковый `state_hash`, независимо от FPS/spe
    Выполнено в 02.7.3 (Desktop Shell).
 6. **WorldView/UI:** texture map, organism overlay, basic panel, controls.
    Базовый вариант выполнен в 02.7.3; расширения — Stage 10.
-7. **Packaging:** `cmake/PackageWindows.cmake`, `package-windows`,
-   `cmake/WindowsSystemDlls.cmake`, рекурсивный обычный+delay-load DLL audit,
+7. **Packaging:** `tools/windows_dll_resolver.py`, `package-windows`,
+   `cmake/windows_system_dlls.txt`, рекурсивный обычный+delay-load DLL audit,
    `test_pe_delay_parser` + fixtures, `test_dependency_resolver`,
    `test_packaging_lock_recovery`, staging + validate + backup/restore
    публикация, lock/recovery, config/assets; ZIP не создаётся.
@@ -1144,3 +1144,61 @@ Laboratory Stage 10. Реализовано: SDL3 window/renderer, Dear ImGui co
 - Повторная native-проверка GUI: Start Tick 0→32, Pause Tick 47 без изменений,
   Reset Tick 0/Paused, окно 640×420 корректно fit-масштабирует мир; Escape
   закрывает приложение. Windows runtime всё ещё не проверялся.
+
+## 16. Результаты Stage 02.7.4 — production Windows distribution
+
+Stage 02.7.4 формирует единственный пользовательский артефакт:
+
+```text
+dist/windows-x64/NeuralWorld.exe
+```
+
+### 16.1 Packaging implementation
+
+- `package-windows` собирает `neuralworld_desktop` и вызывает
+  `tools/windows_dll_resolver.py` с `--output-name NeuralWorld.exe`.
+- Resolver выполняет рекурсивный обычный и delay-load import audit, PE32+
+  x86-64 проверку, дедупликацию, system/API-set классификацию, staging,
+  validator, backup/restore публикацию и lock через `flock`.
+- Lock-файл `dist/.package-windows.lock` постоянный; staging/backup находятся
+  только внутри `dist/`.
+- ZIP/архив не создаётся. Production package не содержит CMake/object/static
+  libs/tests.
+
+Команда:
+
+```sh
+cmake --preset windows-x64-mingw-desktop-deps
+cmake --build --preset windows-x64-mingw-desktop-deps --target package-windows
+```
+
+### 16.2 Проверенный package
+
+```text
+dist/windows-x64/
+  NeuralWorld.exe
+  SDL3.dll
+  libstdc++-6.dll
+  libgcc_s_seh-1.dll
+  libwinpthread-1.dll
+  manifest.json
+```
+
+- `NeuralWorld.exe` совпадает с `neuralworld_desktop.exe` из Windows cross-build.
+- Все PE — PE32+ x86-64, machine `0x8664`.
+- Imports executable: `SDL3.dll`, `libstdc++-6.dll`,
+  `libgcc_s_seh-1.dll`, Windows system/API-set DLL.
+- Runtime closure: `SDL3.dll` → `libstdc++-6.dll` → `libgcc_s_seh-1.dll` →
+  `libwinpthread-1.dll`.
+- Повторная упаковка удаляет stale-файлы; старый probe package заменён.
+- Delay-import directory у всех файлов пакета равна нулю; parser проверен.
+- Lock/recovery и validator используют approved staging/backup model.
+
+### 16.3 Ограничения
+
+- Windows runtime execution **не выполнялся**: нет Windows VM/Wine/QEMU.
+  Пользователь должен выполнить первый запуск `dist/windows-x64/NeuralWorld.exe`
+  на Windows x64.
+- Production package пока не содержит config/assets, потому что текущий
+  Desktop Shell их не использует.
+- Stage 10 (полноценная Desktop Laboratory) не начат.

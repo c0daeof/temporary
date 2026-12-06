@@ -86,7 +86,11 @@ def resolver_cli(
 
 
 def assert_no_staging(dist_root: Path) -> None:
-    leftovers = [p.name for p in dist_root.iterdir() if p.name.startswith(".probe-staging-")]
+    leftovers = [
+        p.name for p in dist_root.iterdir()
+        if p.name.startswith(".probe-staging-") or
+        p.name.startswith(".windows-x64-staging-")
+    ]
     check(not leftovers, f"staging leftovers: {leftovers}")
 
 

@@ -26,6 +26,27 @@ if(NEURALWORLD_BUILD_DESKTOP_DEPS)
     target_compile_definitions(neuralworld_desktop PRIVATE SDL_MAIN_HANDLED)
     target_compile_features(neuralworld_desktop PRIVATE cxx_std_17)
 
+    if(WIN32)
+        find_package(Python3 COMPONENTS Interpreter REQUIRED)
+        add_custom_target(package-windows
+            COMMAND "${Python3_EXECUTABLE}"
+                "${PROJECT_SOURCE_DIR}/tools/windows_dll_resolver.py"
+                --exe "$<TARGET_FILE:neuralworld_desktop>"
+                --output-name "NeuralWorld.exe"
+                --objdump "${CMAKE_OBJDUMP}"
+                --search-dir "$<TARGET_FILE_DIR:neuralworld_desktop>"
+                --search-dir "$<TARGET_FILE_DIR:SDL3-shared>"
+                --search-dir "${NW_MINGW_SYSROOT}/bin"
+                --system-dlls "${PROJECT_SOURCE_DIR}/cmake/windows_system_dlls.txt"
+                --dist-root "${PROJECT_SOURCE_DIR}/dist"
+                --package-name windows-x64
+                --manifest-name manifest.json
+            DEPENDS neuralworld_desktop
+            USES_TERMINAL
+            VERBATIM
+        )
+    endif()
+
     if(BUILD_TESTING)
         add_executable(nw_desktop_runner_tests
             tests/test_sim_runner.cpp
