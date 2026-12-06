@@ -109,6 +109,26 @@ Stage 03.2 реализует это как документированное �
 - если хотя бы одно вне диапазона — `InvalidInputValue`, без изменений
   `outputs` и persistent state.
 
+
+### 4.1 Единое правило источников
+
+Для **каждой** входящей связи действует одно правило, независимо от того,
+является ли target Hidden или Output:
+
+1. Если `from.kind == Input`, значение берётся непосредственно из
+   `inputs.values[from.channel]` текущего evaluation.
+2. `output_q8_8` Input-нейрона не используется как источник и не обновляется
+   входным значением.
+3. Если `from.kind == Hidden` или `from.kind == Output`, значение берётся из
+   `from.output_q8_8`, сохранённого **до начала** текущего evaluation.
+4. Это правило применяется одинаково для target Hidden и target Output.
+5. Все результаты сначала вычисляются в локальном `next_output`; persistent
+   `output_q8_8` Hidden/Output обновляются только после завершения вычисления
+   всех нейронов.
+6. Поэтому прямое соединение `Input → Output` передаёт актуальный вход уже в
+   текущем evaluation. Задержка в один evaluation применяется только к
+   источникам Hidden/Output.
+
 Шаги:
 
 1. Проверить все 40 входных значений.
@@ -149,8 +169,9 @@ Stage 03.2 реализует это как документированное �
 
 Выбран **synchronous previous-output** semantics, соответствующая Stage 03.0:
 
-- все Hidden/Output neurons используют `output_q8_8` предыдущего evaluation;
-- входные нейроны используют текущий вход;
+- Источники Hidden/Output используют `output_q8_8` предыдущего evaluation;
+- Источники Input используют текущий вход;
+- target Hidden/Output может получать текущий Input уже в этом evaluation;
 - все новые outputs сначала вычисляются в fixed next-buffer и только затем
   атомарно коммитятся;
 - порядок slot не влияет на результат внутри одного evaluation;
@@ -170,9 +191,10 @@ Stage 03.2 реализует это как документированное �
 
 ### 5.1 Propagation latency: Input → Hidden → Output
 
-Input использует текущее значение; Hidden и Output используют persistent
-outputs предыдущего evaluation. Поэтому первый evaluation обновляет Hidden,
-но Output ещё видит старое (нулевое) состояние Hidden.
+Источник Input использует текущее значение; источники Hidden/Output используют
+persistent outputs предыдущего evaluation. Target Hidden/Output может получать
+текущий Input уже в этом evaluation. Поэтому первый evaluation обновляет
+Hidden, но Output ещё видит старое (нулевое) состояние Hidden.
 
 Конкретный пример:
 
@@ -307,7 +329,7 @@ fields + ABI alignment). Evaluation добавляет только stack-local:
 | Сценарий | Ожидаемый результат |
 |---|---|
 | Пустая сеть, input=0 | success, outputs все 0 |
-| Input0→Output0 Identity, w=256, input=128 | output[0]=128 |
+| Direct Input→Output Identity, w=256, bias=0: eval1 input=128; eval2 input=0 | eval1 output[0]=128; eval2 output[0]=0 |
 | Latency Input→Hidden (w256,bias0)→Output (w128,bias32), input128 | eval1 H=128,O=32; eval2 H=128,O=96; eval3 O=96 |
 | Два Input→Output, значения 128 и −64, w=256 | output=64 |
 | Input на два входа, w=1, оба входа 128 | output=2 (per-edge rounding) |
