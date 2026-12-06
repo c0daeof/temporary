@@ -34,8 +34,9 @@ Stage 03.2 **не** реализует:
 Проверено фактическое состояние после Stage 03.1:
 
 - `Network` хранит fixed arrays `Neuron[64]` и `Synapse[192]`.
-- `Neuron::output_q8_8` уже существует и инициализируется нулём — это
-  естественное persistent-состояние recurrent evaluation.
+- `Neuron::output_q8_8` уже существует и инициализируется нулём. Для
+  Hidden/Output это persistent recurrent state; для Input это поле не
+  используется как хранилище входа.
 - Input neurons не могут иметь входящие связи; Output/Hidden могут иметь
   входящие и исходящие, поэтому граф с циклами допустим.
 - `Network::validate()` проверяет структуру, ID, generations, channels,
@@ -74,14 +75,24 @@ public:
     NetworkResult evaluate(const NeuralInputs& inputs,
                            NeuralOutputs& outputs) noexcept;
 
-    // Обнуляет только persistent outputs нейронов; topology, weights,
+    // Обнуляет persistent outputs Hidden/Output; topology, weights,
     // counters, revisions, generations и schema versions сохраняются.
     void reset_state() noexcept;
 };
 ```
 
-Добавить `NetworkError::InvalidInputValue`; при ошибке `NetworkResult.slot`
-содержит индекс входного канала `0..39`.
+Добавить `NetworkError::InvalidInputValue` и отдельное поле в результат:
+
+```cpp
+struct NetworkResult {
+    // ... existing fields ...
+    std::uint8_t input_channel = 0xFF; // только для InvalidInputValue
+};
+```
+
+Не использовать `slot` для индекса входного канала: `slot` уже означает
+neuron/synapse slot в существующих ошибках. При `InvalidInputValue`
+`input_channel` содержит `0..39`, остальные идентификаторы не используются.
 
 `evaluate` не вызывает полный `validate()` каждый tick: это сохраняет
 O(N + E) стоимость и оставляет проверку структуры на этапе
@@ -101,16 +112,17 @@ Stage 03.2 реализует это как документированное �
 Шаги:
 
 1. Проверить все 40 входных значений.
-2. Для всех активных Input neurons установить
-   `output_q8_8 = inputs.values[channel]`.
+2. Input neurons **не записывают** вход в persistent `output_q8_8`.
+   Значение `inputs.values[input.channel]` используется непосредственно как
+   source value для исходящих Input-связей в текущем evaluation.
    Input-каналы, для которых нет Input neuron, игнорируются.
 3. Для каждого активного Hidden/Output neuron:
    `accum[slot] = bias_q8_8`.
 4. Обойти активные synapses в ascending slot order:
    - disabled synapse пропустить;
    - source value:
-     - Input neuron — текущий вход этого tick;
-     - Hidden/Output — `output_q8_8` из предыдущего состояния;
+     - Input neuron — `inputs.values[channel]` текущего tick (не persistent);
+     - Hidden/Output — `output_q8_8` из предыдущего evaluation (persistent);
    - `accum[to] = q8_add_sat(accum[to], q8_mul(weight, source))`.
 5. Для каждого активного Hidden/Output neuron в ascending slot order:
    - `a = clamp_accum(accum[slot])`;
@@ -149,15 +161,68 @@ Stage 03.2 реализует это как документированное �
 - disabled synapse не участвует в accumulation и не сбрасывает состояние;
 - удаление neuron удаляет incident synapses (Stage 03.1) и его output больше
   не читается;
-- `reset_state()` обнуляет outputs всех активных нейронов, сохраняя topology,
-  weights, IDs, counters, revision, schema и generation history;
+- `reset_state()` обнуляет persistent outputs Hidden/Output, сохраняя
+  topology, weights, IDs, counters, revision, schema и generation history.
+  Input neurons не имеют persistent входа; их `output_q8_8` остаётся
+  неиспользуемым нулём.
 - разные `Network` полностью независимы: нет global/static state.
 
-Пример self-loop:
+
+### 5.1 Propagation latency: Input → Hidden → Output
+
+Input использует текущее значение; Hidden и Output используют persistent
+outputs предыдущего evaluation. Поэтому первый evaluation обновляет Hidden,
+но Output ещё видит старое (нулевое) состояние Hidden.
+
+Конкретный пример:
+
+- Input → Hidden: weight = 256 (1.0), bias = 0, activation Identity;
+- Hidden → Output: weight = 128 (0.5), bias = 32 (0.125), activation Identity;
+- Input value = 128 (0.5) на всех трёх evaluation;
+- начальные Hidden/Output outputs = 0;
+- Output channel не имеет других входов.
+
+| Evaluation | Hidden accum | Hidden output | Output accum | Output value |
+|---|---:|---:|---:|---:|
+| 1 | `q8_mul(256,128)=128` | **128** | `bias32 + q8_mul(128,0)=32` | **32** |
+| 2 | `q8_mul(256,128)=128` | **128** | `32 + q8_mul(128,128)=96` | **96** |
+| 3 | `q8_mul(256,128)=128` | **128** | `32 + q8_mul(128,128)=96` | **96** |
+
+На первом evaluation Input уже влияет на Hidden, но Hidden→Output имеет
+задержку один evaluation. На втором evaluation Output получает Hidden от
+первого. На третьем при постоянном входе значения стабилизируются. Это
+доказывает synchronous previous-output latency и отсутствие зависимости от
+порядка нейронов/synapses.
+
+### 5.2 Self-loop
+
 Input → Output(slot0) с весом 256 и Output(0) → Output(0) с весом 128.
-При входе 128: eval1 output=128; eval2 при входе 0 output=64; eval3=32.
-Это детерминированная рекуррентная последовательность, а не скрытое состояние
-вне сети.
+Вход: 128 на eval1, 0 на eval2/eval3. Начальный Output = 0.
+
+| Evaluation | Output accum | Output value |
+|---|---:|---:|
+| 1 | `q8_mul(256,128) + q8_mul(128,0)=128` | **128** |
+| 2 | `q8_mul(256,0) + q8_mul(128,128)=64` | **64** |
+| 3 | `q8_mul(256,0) + q8_mul(128,64)=32` | **32** |
+
+Само-связь читает предыдущий output и не вызывает рекурсию в вычислении.
+
+### 5.3 Two-neuron cycle
+
+Input → A (weight 256); A → B (weight 256); B → A (weight 128). A и B —
+Output-нейроны с каналами 0 и 1, bias = 0, начальные outputs = 0. Вход: 128
+на eval1, 0 далее.
+
+| Evaluation | A accum/output | B accum/output |
+|---|---|---|
+| 1 | `q8_mul(256,128) + q8_mul(128,0)=128` → **128** | `q8_mul(256,0)=0` → **0** |
+| 2 | `q8_mul(256,0) + q8_mul(128,0)=0` → **0** | `q8_mul(256,128)=128` → **128** |
+| 3 | `q8_mul(256,0) + q8_mul(128,128)=64` → **64** | `q8_mul(256,0)=0` → **0** |
+| 4 | `q8_mul(256,0) + q8_mul(128,0)=0` → **0** | `q8_mul(256,64)=64` → **64** |
+
+На каждом шаге используются outputs предыдущего evaluation; поэтому обход
+synapses/neurons в другом порядке не меняет результат. После commit все
+нейроны одновременно видят новый snapshot на следующем evaluation.
 
 ## 6. Q8.8 арифметика
 
@@ -172,6 +237,20 @@ Input → Output(slot0) с весом 256 и Output(0) → Output(0) с весо
   synapses); due unique `(from,to)` and 64 neurons, a hidden/output neuron can
   have at most 64 incoming edges. The tighter reachable bound is
   `1024 (bias) + 64*1024 = 66,560`; fail-safe `±1,048,576` remains separate.
+
+  Mathematical reachability of 66,560:
+  - target is Hidden/Output (Input cannot receive);
+  - at most 64 active neurons; a target may receive from all 64 including itself;
+  - no duplicate `(from,to)` and self-connections allowed;
+  - every source value ≤256 and every weight ≤1024, so each edge contributes
+    at most `q8_mul(1024,256)=1024`;
+  - bias ≤1024;
+  - therefore `bias + 64*1024 = 66,560` is achievable with 64 self/all-to-target
+    edges, all weights 1024 and all source values 256.
+
+  Stage 03.0's `197,632 = 1024 + 192*1024` is a conservative bound based on
+  total synapse capacity; it is safe but not reachable for one target because
+  duplicate endpoints and 64-neuron capacity limit incoming edges to 64.
 - `q8_mul`:
 
 ```cpp
@@ -229,7 +308,7 @@ fields + ABI alignment). Evaluation добавляет только stack-local:
 |---|---|
 | Пустая сеть, input=0 | success, outputs все 0 |
 | Input0→Output0 Identity, w=256, input=128 | output[0]=128 |
-| Цепочка Input→Hidden ReLU w=256 →Output Identity w=128, input=128 | hidden=128, output=64 |
+| Latency Input→Hidden (w256,bias0)→Output (w128,bias32), input128 | eval1 H=128,O=32; eval2 H=128,O=96; eval3 O=96 |
 | Два Input→Output, значения 128 и −64, w=256 | output=64 |
 | Input на два входа, w=1, оба входа 128 | output=2 (per-edge rounding) |
 | Identity, bias=512, без входа | output=256 |
@@ -240,17 +319,22 @@ fields + ABI alignment). Evaluation добавляет только stack-local:
 | Max reachable fan-in: 64×w=1024, input=256, bias=1024 | accum=66560, activation clamp=256 |
 | Disabled synapse | edge ignored; output as if absent |
 | Self-loop Input→Output w=256, self w=128 | outputs 128,64,32... deterministic |
+| Two-neuron cycle from §5.3 | exact A/B sequence 128/0, 0/128, 64/0, 0/64 |
 | Cycle Output↔Hidden | no recursion; previous-output sequence deterministic |
+| Self-loop from §5.2 | exact outputs 128,64,32 |
 | Repeated identical evaluation without state feedback | identical outputs |
 | Two independent Networks same inputs | equal outputs; evaluating one does not change other |
-| Input value 257 or −257 | `InvalidInputValue`, outputs/state unchanged |
+| Input value 257 or −257 | `InvalidInputValue`, `input_channel` set, outputs/state unchanged |
+| Input output_q8_8 after evaluate | remains 0/unused; current input is not persisted |
 | Input channel without Input neuron | ignored, no effect |
 | Output channel without Output neuron | outputs value 0 |
+| All 40 inputs invalid check atomicity | no outputs/persistent outputs/topology/weights/counters/revision change |
 | Reset state | outputs 0; topology/weights/IDs/counters/revision/generations unchanged |
 | Invalid graph evaluation | documented precondition: `validate()` first; not evaluated in hot path |
 
 Saturation of `q8_add_sat` is tested as arithmetic reference separate from valid
-network bounds:
+network bounds, through a test-only accessor/seam (the helper remains internal
+and is not a new public API):
 
 ```text
 q8_add_sat(197632, 1024)   = 198656
@@ -296,14 +380,7 @@ Stage 03.2 может быть принят, если:
    отдельный заголовок.
 2. Нужно ли `evaluate` проверять `validate()` при каждом вызове или только
    документировать precondition (текущая рекомендация — precondition, O(N+E)).
-3. Нужно ли `reset_state` обнулять outputs Input-нейронов или только
-   Hidden/Output; рекомендация — все outputs.
-4. Точная политика для отсутствующих Output channels (рекомендация — 0).
-5. Нужно ли публиковать `q8_mul`/`q8_add_sat` для unit-тестов или держать их
-   internal с test seam.
-6. Когда добавлять `NeuralInputs`/`NeuralOutputs` schema version отдельно от
-   Network schema versions.
-7. Нужно ли учитывать disabled neuron (сейчас neurons не имеют disable flag;
+3. Нужно ли учитывать disabled neuron (сейчас neurons не имеют disable flag;
    только synapses).
-8. Порядок и формат будущего snapshot/output state hash (не Stage 03.2).
-9. Точная стоимость evaluation на C6/S3 должна быть измерена в Stage 11.
+4. Порядок и формат будущего snapshot/output state hash (не Stage 03.2).
+5. Точная стоимость evaluation на C6/S3 должна быть измерена в Stage 11.
