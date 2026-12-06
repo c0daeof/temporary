@@ -944,16 +944,17 @@ Implemented in ascending slot order with fail-fast `NetworkResult`:
 
 ### 13.5 Implemented tests and sizes
 
-- New Core test file contains 24 Stage 03.1 tests:
+- New Core test file contains 26 Stage 03.1 tests:
   empty network, add/remove, slot reuse/stale IDs, generation retirement,
   duplicate/disabled edges, input/output rules, capacity, counter mismatch,
   schema validation, invalid structures, clear generation preservation,
-  repeated clear/reuse, clear-at-final-generation retirement, reset counters
+  repeated clear/reuse, clear-at-final-generation retirement, clear at final
+  synapse generation, inactive-slot generation preservation, reset counters
   and deterministic validation.
 - Host x86_64 measured sizes: `Neuron=12 B`, `Synapse=16 B`,
   `Network=3,864 B`.
 - No heap allocation, no exceptions/RTTI, no floating point, no RNG.
-- Full native test suite passed with **251 tests** (227 prior + 24 new).
+- Full native test suite passed with **253 tests** (227 prior + 26 new).
 
 ### 13.6 Verification
 
