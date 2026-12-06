@@ -1202,3 +1202,28 @@ dist/windows-x64/
 - Production package пока не содержит config/assets, потому что текущий
   Desktop Shell их не использует.
 - Stage 10 (полноценная Desktop Laboratory) не начат.
+
+### 16.4 Visual fix — sharp cave/cell boundaries
+
+Причина размытия: `SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST)`
+недостаточен для пути `ImGui::Image` → `imgui_impl_sdlrenderer3`. Backend по
+умолчанию применяет `SDL_SCALEMODE_LINEAR` к текстуре на время
+`RenderDrawData`, перезаписывая режим текстуры.
+
+Исправление:
+
+- `WorldView::draw` добавляет ImGui sampler callback
+  `platform_io.DrawCallback_SetSamplerNearest` непосредственно перед
+  `ImGui::Image`;
+- после `ImGui::Image` добавляется
+  `platform_io.DrawCallback_SetSamplerFromTex`, возвращая режим из текстуры;
+- SDL_Texture остаётся `SDL_SCALEMODE_NEAREST`.
+
+Масштаб по-прежнему `min(available/world)` с сохранением пропорций и
+центрирования; он может быть меньше 1. Это даёт crisp nearest-neighbor
+sampling без размытия и без gaps между клетками. Симуляция/Core не менялись.
+
+После исправления native GUI пересобран и визуально проверен; Windows
+distribution пересобран через `package-windows`. Новый
+`dist/windows-x64/NeuralWorld.exe` побайтно совпадает с обновлённым Desktop
+build; runtime DLL closure не изменился.

@@ -102,11 +102,20 @@ void WorldView::draw(const Simulation& simulation,
 
     const ImTextureID texture_id =
         static_cast<ImTextureID>(reinterpret_cast<std::intptr_t>(texture_));
+    ImDrawList* draw_list = ImGui::GetWindowDrawList();
+    ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();
+    if (platform_io.DrawCallback_SetSamplerNearest != nullptr) {
+        draw_list->AddCallback(platform_io.DrawCallback_SetSamplerNearest,
+                               nullptr);
+    }
     ImGui::Image(ImTextureRef(texture_id), draw_size);
+    if (platform_io.DrawCallback_SetSamplerFromTex != nullptr) {
+        draw_list->AddCallback(platform_io.DrawCallback_SetSamplerFromTex,
+                               nullptr);
+    }
 
     const ImVec2 min = ImGui::GetItemRectMin();
     const ImVec2 max = ImGui::GetItemRectMax();
-    ImDrawList* draw_list = ImGui::GetWindowDrawList();
     draw_list->AddRect(min, max, IM_COL32(105, 116, 128, 255));
 
     const float cell_width = draw_size.x / width;
