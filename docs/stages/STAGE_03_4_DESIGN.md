@@ -97,10 +97,18 @@ Hidden. Начальная сеть Stage 03.4 должна укладывать
 ### 2.5 Simulation lifecycle и OrganismId
 
 - `kMaxOrganisms = 32`.
-- `Simulation::OrganismSlot.generation` начинается с 0; первый успешный
-  `allocate_slot` увеличивает generation до 1 и создаёт `OrganismId{slot,1}`.
+- `Simulation::OrganismSlot.generation` начинается с 0 только как неактивное
+  начальное значение слота. Первый успешный `allocate_slot` увеличивает
+  generation до 1 и создаёт `OrganismId{slot,1}`; generation 0 никогда не
+  публикуется как активный `OrganismId`.
 - `find_slot` принимает только `state == Active` и точное совпадение
-  `slot.generation == id.generation`.
+  `slot.generation == id.generation`. Поэтому generation 0 не является
+  валидным идентификатором живого организма.
+- Test-only `SimulationTestAccess::install_organism` также отвергает
+  `generation == 0`, подтверждая это как тестовый инвариант.
+- Отдельные Core-тесты могут передавать `OrganismId{}` как dummy-value в
+  `initialize_organism`, не регистрируя его в Simulation. Это не делает
+  generation 0 валидным активным ID; `NeuralController` его отвергает.
 - При освобождении slot generation не сбрасывается. Повторное использование
   выдаёт generation + 1; при `UINT32_MAX` slot переводится в `Retired` и
   больше не выдаётся.
@@ -238,6 +246,8 @@ struct NetworkFactory {
    использования slot могут иметь большие generation; они не являются
    внешним стабильным API.
 6. Factory не знает о Simulation, World, Sensors, Desktop или ОС.
+   Controller вызывает её только для валидного `OrganismId`:
+   `slot < kMaxOrganisms` и `generation != 0`.
 7. Factory не должна сохранять или публиковать `NeuronId`/`SynapseId` за
    пределами переданного `Network`; Controller не экспортирует эти ID.
 8. Default factory сохраняет generation history, а не начинает её заново.
@@ -419,7 +429,13 @@ private:
 
 ```cpp
 ActionCommand decide(const Sensors& sensors, const Organism& self) const noexcept {
-    if (!self.phys.alive || self.id.slot >= kMaxOrganisms) {
+    if (self.id.slot >= kMaxOrganisms) {
+        return ActionCommand{};
+    }
+    if (self.id.generation == 0) {
+        return ActionCommand{};
+    }
+    if (!self.phys.alive) {
         return ActionCommand{};
     }
 
@@ -459,6 +475,10 @@ ActionCommand decide(const Sensors& sensors, const Organism& self) const noexcep
 }
 ```
 
+Проверки `slot`, `generation == 0` и `self.phys.alive` выполняются до
+получения `NetworkSlot&` и до любых операций с binding; они не меняют
+состояние Controller.
+
 `evaluate` — приватный helper:
 
 ```cpp
@@ -495,17 +515,19 @@ binding, не в hot path каждого tick.
 
 ### 4.5 Поведение при первом `decide`
 
-Для валидного живого `OrganismId`:
+Валидный живой `OrganismId` означает: `slot` в диапазоне `[0,31]`,
+`generation != 0`, `self.phys.alive == true`.
 
 1. `self.id.slot` в диапазоне `[0,31]`.
-2. Слот `Empty` или относится к другому `OrganismId`.
-3. Сеть очищается через `Network::clear()`; generation history
+2. `self.id.generation != 0` и `self.phys.alive == true`.
+3. Слот `Empty` или относится к другому `OrganismId`.
+4. Сеть очищается через `Network::clear()`; generation history
    сохраняется.
-4. Создаётся новый binding на `self.id`.
-5. Вызывается factory с `context = {factory_.seed, self.id}`.
-6. При успехе и успешной validation state становится `Bound`.
-7. Сразу выполняется `encode_sensors` → `evaluate` → `decode_action`.
-8. При default factory Outputs равны 0, поэтому первый результат — `None`.
+5. Создаётся новый binding на `self.id`.
+6. Вызывается factory с `context = {factory_.seed, self.id}`.
+7. При успехе и успешной validation state становится `Bound`.
+8. Сразу выполняется `encode_sensors` → `evaluate` → `decode_action`.
+9. При default factory Outputs равны 0, поэтому первый результат — `None`.
 
 Первый `decide` создаёт topology лениво; никаких сетей при конструкции
 Controller не создаётся.
@@ -525,12 +547,14 @@ Controller не создаётся.
 Дополнительно:
 
 - `self.id.slot >= kMaxOrganisms` → `None` без изменения слотов;
+- `self.id.generation == 0` → `None`; это недействительный `OrganismId`.
+  Проверка выполняется до любых операций со слотом/binding: сеть не
+  создаётся, не очищается и не вызывает factory;
 - `!self.phys.alive` → `None` без создания/обновления сети;
-- invalid `OrganismId` на уровне Controller — только `slot >= 32`.
-  Controller не имеет доступа к registry Simulation и не проверяет, что
-  организм реально существует. Любой `slot < 32` с любым `uint32_t`
-  generation является допустимым ключом binding; generation сравнивается
-  точно и не изобретается Controller-ом.
+- после этих проверок любой `slot < 32` с `generation != 0` является
+  допустимым ключом binding. Controller не имеет доступа к registry
+  Simulation и не проверяет, что организм реально существует; generation
+  сравнивается точно и не изобретается Controller-ом.
 
 ### 5.2 Конструкция Controller
 
@@ -633,18 +657,36 @@ Controller, это потребует отдельного lifecycle-решен�
 - Все 32 `Network` выделены статически в объекте Controller независимо от
   числа живых организмов.
 
-### 6.2 Factory/network failure
+### 6.2 Factory/network failure и cleanup
 
-- Factory возвращает `NetworkResult`; non-ok → binding `Failed`, `None`.
-- Factory вернула ok, но `Network::validate()` не ok → binding `Failed`,
-  `None`.
-- При `Failed` для точного `OrganismId` повторные `decide` не вызывают
-  factory; это защищает hot path от повторных детерминированных ошибок.
-- Новый generation в том же slot или `reset()` сбрасывает `Failed` и даёт
-  новую попытку.
-- `Network::evaluate` unexpected error → `None`; binding не сбрасывается,
-  persistent state не меняется (atomic evaluate).
-- Ошибки не логируются в hot path и не превращаются в исключения.
+Точная последовательность создания/пересоздания binding:
+
+1. Controller выполняет `slot.network.clear()`; topology/state удаляются,
+   generation history сохраняется.
+2. Controller записывает новый `OrganismId` в slot и временно устанавливает
+   `slot.state = Failed`.
+3. Controller вызывает factory.
+4. Если factory возвращает ошибку: Controller повторно выполняет
+   `slot.network.clear()`; binding остаётся `Failed`; `decide()` возвращает
+   `None`.
+5. Если factory вернула успех: Controller вызывает
+   `Network::validate()`.
+6. Если validation возвращает ошибку: Controller выполняет
+   `slot.network.clear()`; binding остаётся `Failed`; `decide()` возвращает
+   `None`.
+7. Только после успешной validation state становится `Bound`, после чего
+   выполняется evaluation.
+8. При `Failed` для точного `OrganismId` повторные `decide` не вызывают
+   factory; это защищает hot path от повторных детерминированных ошибок.
+9. Новый generation в том же slot или `reset()` сбрасывает `Failed` и даёт
+   новую попытку.
+10. `Network::evaluate` unexpected error → `None`; binding не сбрасывается,
+    persistent state не меняется (atomic evaluate).
+11. Ошибки не логируются в hot path и не превращаются в исключения.
+
+`Network::clear()` в шагах 1, 4 и 6 совместим с actual Network API: он
+удаляет topology/state, сохраняет generation history и не выделяет память.
+Factory не должна заменять объект через `Network{}`.
 
 ### 6.3 Ошибки входа/декодера
 
@@ -756,27 +798,29 @@ Stack per `decide` (ориентировочно, без call frame и лока�
 ### 9.2 NeuralController lifecycle
 
 1. Invalid slot `>= kMaxOrganisms` → `None`; слоты не меняются.
-2. Dead organism → `None`; сеть не создаётся.
-3. First decide создаёт binding и возвращает `None` на default network.
-4. Повторный decide того же OrganismId использует ту же сеть.
-5. Два разных slot имеют независимые сети и recurrent state.
-6. Slot reuse с новым generation сбрасывает topology/outputs; generation
+2. Generation zero → `None`; factory не вызывается, существующий слот,
+   Network и state не изменяются, новая сеть не создаётся.
+3. Dead organism → `None`; сеть не создаётся.
+4. First decide создаёт binding и возвращает `None` на default network.
+5. Повторный decide того же OrganismId использует ту же сеть.
+6. Два разных slot имеют независимые сети и recurrent state.
+7. Slot reuse с новым generation сбрасывает topology/outputs; generation
    history Network сохраняется, а старые `NeuronId`/`SynapseId` остаются
    недействительными.
-7. `Failed` binding не повторяет factory для того же id; новый generation
+8. `Failed` binding не повторяет factory для того же id; новый generation
    или `reset()` повторяет попытку.
-8. `reset()` очищает все bindings и recurrent state; после него тот же id
+9. `reset()` очищает все bindings и recurrent state; после него тот же id
    снова создаёт сеть с сохранённой generation history.
-9. Все 32 валидных slot доступны; slot 31 работает, slot 32 → `None`.
-10. Controller можно вызвать через `Controller&`; сигнатура и
+10. Все 32 валидных slot доступны; slot 31 работает, slot 32 → `None`.
+11. Controller можно вызвать через `Controller&`; сигнатура и
     `noexcept` не изменились.
-11. Controller не меняет Sensors/Organism; Simulation/World hashes не
+12. Controller не меняет Sensors/Organism; Simulation/World hashes не
     затрагиваются.
-12. Детерминизм: два одинаковых Controller с одинаковой
+13. Детерминизм: два одинаковых Controller с одинаковой
     factory/seed/input sequence дают одинаковые действия.
-13. Recurrent test с custom factory: self-loop/Input→Output сохраняет
+14. Recurrent test с custom factory: self-loop/Input→Output сохраняет
     состояние между decide и сбрасывается при новом generation/reset.
-14. No heap/FP/RNG/OS symbols в новых object files; cross-build.
+15. No heap/FP/RNG/OS symbols в новых object files; cross-build.
 
 ### 9.3 Тестовые factory
 
@@ -846,12 +890,14 @@ Stage 03.4 может быть принят, если:
    `decode_action` без threshold и без изменения их semantics.
 5. Ошибки factory/validation/evaluation дают безопасный `None`, не
    повреждая Simulation/World/Sensors/Organism.
-6. Capacity и `Failed` behavior покрыты тестами.
-7. Native Core и Desktop-enabled builds/tests проходят; Windows x64
+6. Generation zero отвергается до любых операций со слотом/binding:
+   factory не вызывается, Network не создаётся и не очищается.
+7. Capacity и `Failed` behavior покрыты тестами.
+8. Native Core и Desktop-enabled builds/tests проходят; Windows x64
    MinGW cross-build проходит.
-8. `git diff --check` проходит.
-9. Simulation integration, snapshot/replay, genetics/learning и Desktop
-   изменения отсутствуют и явно отложены.
+9. `git diff --check` проходит.
+10. Simulation integration, snapshot/replay, genetics/learning и Desktop
+    изменения отсутствуют и явно отложены.
 
 ## 13. Закрытые вопросы и отложенные решения
 
@@ -866,9 +912,12 @@ Stage 03.4 может быть принят, если:
    `reset()`.
 4. **Alive check:** `decide` проверяет `self.phys.alive`; мёртвый организм
    получает `None` без изменения слота.
-5. **Network lifecycle:** выбран Вариант A — `Network::clear()` с
+5. **Generation zero:** `OrganismId.generation == 0` недействителен;
+   `decide` возвращает `None` до любых операций с binding и не вызывает
+   factory.
+6. **Network lifecycle:** выбран Вариант A — `Network::clear()` с
    сохранением generation history.
-6. **State hash, snapshot и replay:** в Stage 03.4 не реализуются. Они
+7. **State hash, snapshot и replay:** в Stage 03.4 не реализуются. Они
    переносятся в проектирование Stage 03.5 вместе с интеграцией
    `NeuralController` в Simulation. Stage 03.4 сохраняет фиксированные
    slots, полный `OrganismId` binding и доступ к сетям внутри Controller,
