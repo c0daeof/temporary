@@ -1,0 +1,831 @@
+# NeuralWorld — Stage 03.5b: Neural State Hash, Session Hash, Snapshot and Restore
+
+Версия: 1.0 (design-only).
+Базовая контрольная точка: `c9c5cb3f29c411f9f1b6366ea00c690bdfd2d298`.
+Ветка: `main`.
+
+Статус: **design proposal на ревью**. Исходный код, тесты, CMake и Desktop
+в рамках этой задачи не изменялись. Stage 03.5b не реализован.
+
+## 1. Цель и границы
+
+Stage 03.5b должен добавить к Stage 03.5a:
+
+1. `NeuralController::state_hash()`.
+2. Combined `SimulationSession::state_hash()`.
+3. Portable snapshot format v1 с CRC-32/ISO-HDLC.
+4. Snapshot measurement/write API без обязательного heap allocation.
+5. Двухпроходную validation/restore в отдельную свежую session.
+6. Regression-тесты hash/snapshot/restore.
+
+Не входят:
+
+- event log и полный replay команд;
+- Desktop save/load UI;
+- изменение `Network::evaluate`, sensor schema, action decoding,
+  биологических правил, генетики и обучения;
+- новые действия, mutation, learning;
+- custom `NetworkFactory` в snapshot v1;
+- изменение `Simulation::state_hash()` без отдельного обоснования.
+
+## 2. Аудит фактического состояния после Stage 03.5a
+
+### 2.1 SimulationSession
+
+`SimulationSession` (`core/include/neuralworld/simulation_session.h`) хранит:
+
+- `Config config_` — world seed/dimensions и log-level;
+- `PhysiologyTuning tuning_`;
+- `Simulation simulation_`;
+- `NeuralController controller_`;
+- `bool initialized_`.
+
+Публичный `simulation()` — const-only. Публичного `controller()` нет.
+`SimulationSession` non-copyable/non-movable. Создание/reset выполняются
+in-place; `clear_state()` сбрасывает controller, Simulation, config/tuning и
+`initialized_`.
+
+`SimulationSession::state_hash()` и snapshot API пока отсутствуют.
+
+### 2.2 Simulation и World
+
+`Simulation` хранит:
+
+- `World world_`;
+- `OrganismSlot organism_slots_[32]`;
+- `active_organisms_` (derived);
+- `PhysiologyTuning tuning_`;
+- `tick_count_`.
+
+`Simulation::state_hash()` уже покрывает:
+
+- `World::state_hash()`;
+- `tick_count_`;
+- все 8 tuning-полей;
+- для каждого organism slot: state и generation;
+- Active organism: OrganismId, BodyId, Physiology, age, alive, intent.
+
+`World` хранит:
+
+- width/height;
+- `std::vector<CellType> cells_`;
+- `BodySlot body_slots_[64]` с Body, generation и state;
+- `active_bodies_` (derived);
+- `start_cave_`.
+
+`World::state_hash()` покрывает dimensions, start cave, все cells и все body
+slots (state/generation/active Body). Free/Retired Body payload в hash не
+входит; фактический World очищает Body при remove, поэтому это не создаёт
+скрытой семантики.
+
+### 2.3 NeuralController и Network
+
+`NeuralController` хранит:
+
+- `NetworkFactory factory_` — function pointer + seed;
+- `NetworkSlot slots_[32]`:
+  - `Network network`;
+  - `OrganismId organism`;
+  - `SlotState state` Empty/Bound/Failed.
+
+`Network` хранит:
+
+- `Neuron neurons_[64]`, `Synapse synapses_[192]`;
+- `active_neurons_`, `active_synapses_`;
+- `topology_revision_`;
+- `input_schema_version_`, `output_schema_version_`.
+
+`Neuron` содержит ID slot/generation, bias, persistent `output_q8_8`, kind,
+activation, channel и flags. `Synapse` содержит ID, from/to IDs, weight,
+flags и reserved.
+
+Generation history неактивных Neuron/Synapse slots является persistent
+состоянием: snapshot и hash должны сохранять её, иначе старые ID могут
+повторно стать валидными после restore.
+
+`NetworkFactory::build` — function pointer, не переносимый идентификатор.
+Snapshot v1 поддерживает только default factory (`build_default_network`);
+custom factory должен отвергаться.
+
+### 2.4 Организмы
+
+`OrganismId` — slot u32 + generation u32. Simulation active slot всегда имеет
+generation ≥ 1; generation 0 не является валидным активным ID. Free/Retired
+organism slots сохраняют generation history и должны быть восстановлены.
+
+`Organism` — plain data: id, BodyId, Physiology, intent. Physiology содержит
+energy/max, health/max, age_ticks, alive. Все эти поля влияют на будущий tick
+и должны входить в snapshot.
+
+### 2.5 Отсутствующие API
+
+- Нет `NeuralController::state_hash`.
+- Нет combined session hash.
+- Нет snapshot types/serializer/restore.
+- Нет публичного доступа к внутренним NetworkSlot для snapshot.
+- `World`/`Simulation`/`Network` не имеют публичного mutable API и не имеют
+  snapshot методов.
+
+## 3. NeuralController state hash
+
+### 3.1 API
+
+```cpp
+std::uint64_t NeuralController::state_hash() const noexcept;
+```
+
+Hash является диагностическим/регрессионным state hash, не checksum и не
+snapshot. Он не возвращает ошибку и не валидирует структуру.
+
+### 3.2 Hash algorithm
+
+Используется FNV-1a 64:
+
+```text
+offset_basis = 14695981039346656037
+prime        = 1099511628211
+for each byte:
+    hash ^= byte
+    hash *= prime
+```
+
+Все integers кодируются в little-endian фиксированной ширины:
+
+- `u8`: один байт;
+- `u16`, `u32`, `u64`: little-endian bytes;
+- signed `i16` (`bias`, `output`, `weight`) кодируется как
+  `static_cast<std::uint16_t>(value)`, затем little-endian; знак не
+  расширяется и host endian не используется.
+
+### 3.3 Точный порядок
+
+Hash schema version: **1**.
+
+```text
+mix_u16(1)                       // controller hash schema version
+mix_u8(factory_kind)             // 0 = default, 1 = custom marker
+mix_u64(factory_seed)
+
+for slot = 0..31 ascending:
+    mix_u8(slot.state)           // Empty=0, Bound=1, Failed=2
+    mix_u32(slot.organism.slot)
+    mix_u32(slot.organism.generation)
+
+    mix_u16(network.active_neurons)
+    mix_u16(network.active_synapses)
+    mix_u64(network.topology_revision)
+    mix_u32(network.input_schema_version)
+    mix_u32(network.output_schema_version)
+
+    for neuron_slot = 0..63 ascending:
+        mix_u16(neuron.id.slot)
+        mix_u16(neuron.id.generation)
+        mix_i16(neuron.bias_q8_8)
+        mix_i16(neuron.output_q8_8)
+        mix_u8(neuron.kind)
+        mix_u8(neuron.activation)
+        mix_u8(neuron.channel)
+        mix_u8(neuron.flags)
+
+    for synapse_slot = 0..191 ascending:
+        mix_u16(synapse.id.slot)
+        mix_u16(synapse.id.generation)
+        mix_u16(synapse.from.slot)
+        mix_u16(synapse.from.generation)
+        mix_u16(synapse.to.slot)
+        mix_u16(synapse.to.generation)
+        mix_i16(synapse.weight_q8_8)
+        mix_u8(synapse.flags)
+        mix_u8(synapse.reserved)
+```
+
+Включаются все 32 controller slots и все 64/192 network slots, включая
+Empty/Free/Retired shells и generation history. Это намеренно: два controller
+с разной историей ID не должны иметь одинаковый state hash.
+
+`factory_kind` определяется без сериализации указателя:
+
+- default, если `build` нормализован в `&build_default_network`;
+- иначе custom marker.
+
+Function pointer address не хэшируется. Для custom factory hash остаётся
+диагностическим, но snapshot v1 его отвергает.
+
+### 3.4 Пустой и некорректный controller
+
+- Свежий default controller имеет все slots Empty и сети с generation 0;
+  hash детерминирован.
+- Hash не выполняет полную валидацию Network. Если внутреннее состояние
+  повреждено через test access, hash отражает фактические поля; snapshot
+  validation отвергнет структуру отдельно.
+- Hash не использует временные буферы, heap, FP или RNG.
+
+## 4. Combined SimulationSession state hash
+
+### 4.1 API
+
+```cpp
+std::uint64_t SimulationSession::simulation_hash() const noexcept;
+std::uint64_t SimulationSession::controller_hash() const noexcept;
+std::uint64_t SimulationSession::state_hash() const noexcept;
+```
+
+`simulation_hash()` делегирует `simulation_.state_hash()`.
+`controller_hash()` делегирует `controller_.state_hash()`.
+
+### 4.2 Combined hash
+
+Hash schema version: **1**.
+
+```text
+mix_u16(1)                       // session hash schema version
+mix_u8(initialized_ ? 1 : 0)
+mix_u64(config_.seed)
+
+mix_u32(0x53494D55)              // domain tag "SIMU"
+mix_u64(simulation_.state_hash())
+
+mix_u32(0x4E455552)              // domain tag "NEUR"
+mix_u64(controller_.state_hash())
+```
+
+`config_.log_level` не входит в state hash: он не влияет на tick или neural
+evaluation. `config_.world_width/height` уже входят через World hash;
+`tuning` входит через Simulation hash; factory seed/kind входят через
+controller hash.
+
+Неинициализированная session имеет определённый hash: `initialized_=0`,
+default config/tuning/Simulation, empty default controller. `snapshot_write`
+и `snapshot_measure` для неинициализированной session возвращают
+`InvalidSession`; state hash остаётся диагностически доступным.
+
+## 5. Snapshot format v1
+
+### 5.1 Общие правила
+
+- Все поля сериализуются explicit little-endian, без raw struct/padding.
+- Формат не содержит pointers, function pointer addresses или host ABI
+  layout.
+- Snapshot является одним envelope с тремя секциями:
+  1. World;
+  2. Simulation/organisms;
+  3. NeuralController.
+- Сечение sizes дают возможность проверки границ и будущего расширения.
+- Формат v1 не поддерживает custom factory; `factory_kind` только 0.
+- `Network` schema versions должны быть 1.
+- CRC-32/ISO-HDLC используется для обнаружения повреждения; FNV hash — для
+  семантического сравнения состояния.
+- Snapshot снимается только на tick boundary; caller не вызывает
+  `snapshot_write` одновременно с `tick`.
+
+### 5.2 Header v1
+
+Header size: **108 bytes**.
+
+| Offset | Size | Field | Value / notes |
+|---:|---:|---|---|
+| 0 | 4 | magic | ASCII `NWS5` (`0x3553574E` LE) |
+| 4 | 2 | format_version | 1 |
+| 6 | 2 | header_size | 108 |
+| 8 | 4 | flags | 0 |
+| 12 | 8 | total_size | header + 3 sections + footer |
+| 20 | 4 | world_section_size | bytes |
+| 24 | 4 | simulation_section_size | bytes |
+| 28 | 4 | controller_section_size | bytes |
+| 32 | 4 | world_width | u32 |
+| 36 | 4 | world_height | u32 |
+| 40 | 4 | cell_count | u32 |
+| 44 | 4 | input_schema_version | 1 |
+| 48 | 4 | output_schema_version | 1 |
+| 52 | 2 | factory_kind | 0 = default |
+| 54 | 2 | reserved | 0 |
+| 56 | 8 | factory_seed | u64 |
+| 64 | 8 | config_seed | u64 |
+| 72 | 8 | tick_count | u64 |
+| 80 | 8 | simulation_hash | FNV-1a 64 |
+| 88 | 8 | controller_hash | FNV-1a 64 |
+| 96 | 8 | state_hash | combined FNV-1a 64 |
+| 104 | 4 | header_crc32 | CRC-32/ISO-HDLC |
+
+`header_crc32` — последние 4 байта header. Header CRC вычисляется по
+`[0, header_size - 4)`, то есть по первым 104 байтам, и не включает сам
+checksum.
+
+### 5.3 World section
+
+Размер: `1364 + cell_count` bytes.
+
+| Размер | Поле |
+|---:|---|
+| 16 | `start_cave.x/y/width/height` (4 × i32 LE) |
+| 4 | `active_bodies` (u32) |
+| 1344 | 64 body slots: state u8, generation u32, Body x/y/width/height i32 |
+| `cell_count` | cells, по одному u8 `CellType` |
+
+Body slots сериализуются для всех 64 slots в ascending order. Неактивные
+slots тоже содержат Body bytes (текущее очищенное/default значение), чтобы
+формат был фиксированным и не зависел от host layout.
+
+### 5.4 Simulation section
+
+Размер: **1548 bytes**.
+
+| Размер | Поле |
+|---:|---|
+| 4 | `active_organisms` (u32) |
+| 32 | 8 × `PhysiologyTuning` Milli (i32 LE) |
+| 8 | `tick_count` (u64) |
+| 1504 | 32 organism slots: state u8, generation u32, Organism payload |
+
+Organism payload в каждом слоте:
+
+- OrganismId slot u32, generation u32 (8);
+- BodyId slot u32, generation u32 (8);
+- energy/max/health/max 4 × i32 (16);
+- age_ticks u64 (8);
+- alive u8, intent u8 (2).
+
+Итого payload 42 bytes; slot 47 bytes; 32 slots = 1504 bytes.
+
+Для Free/Retired slots payload тоже фиксированно сериализуется в текущем
+default/cleared виде, чтобы snapshot был deterministic и не зависел от
+неинициализированных bytes.
+
+### 5.5 NeuralController section
+
+Размер: **123,808 bytes**.
+
+Для каждого из 32 controller slots в ascending order:
+
+| Размер | Поле |
+|---:|---|
+| 1 | SlotState u8 |
+| 8 | OrganismId slot/generation u32/u32 |
+| 3860 | Network portable fields |
+| **3869** | **на слот** |
+
+Network portable fields (ровно как в текущем `Network` field sum):
+
+| Размер | Поле |
+|---:|---|
+| 4 | active_neurons u16 + active_synapses u16 |
+| 8 | topology_revision u64 |
+| 4 | input_schema_version u32 |
+| 4 | output_schema_version u32 |
+| 768 | 64 neurons × 12 B |
+| 3072 | 192 synapses × 16 B |
+| **3860** | **итого** |
+
+Neuron (12 B): id.slot u16, id.generation u16, bias i16, output_q8_8 i16,
+kind u8, activation u8, channel u8, flags u8.
+
+Synapse (16 B): id.slot/gen u16×2, from slot/gen u16×2, to slot/gen u16×2,
+weight i16, flags u8, reserved u8.
+
+Все Neuron/Synapse slots, включая неактивные и retired generation history,
+сериализуются. Snapshot не сохраняет только активную топологию.
+
+### 5.6 Footer and CRC
+
+Footer — последние **4 bytes** snapshot: `footer_crc32` (u32 LE).
+
+CRC-32/ISO-HDLC:
+
+- polynomial `0x04C11DB7`;
+- reflected polynomial `0xEDB88320`;
+- init `0xFFFFFFFF`;
+- xorout `0xFFFFFFFF`;
+- refin/refout true;
+- check value для ASCII `"123456789"` — `0xCBF43926`;
+- bytes обрабатываются в serialized order, reflected/LSB-first;
+- footer CRC вычисляется по всем байтам `[0, total_size - 4)`, включая
+  header, header CRC и все три секции;
+- CRC не является криптографической защитой.
+
+`header_crc32`/`footer_crc32` не используются как state hash. FNV-1a 64
+используется отдельно для `simulation_hash`, `controller_hash` и
+`state_hash`.
+
+### 5.7 Deterministic size
+
+World section: `1364 + cell_count`.
+Simulation section: `1548`.
+Controller section: `123808`.
+Header: `108`.
+Footer: `4`.
+
+Total v1:
+
+```text
+total_size = 108 + (1364 + cell_count) + 1548 + 123808 + 4
+           = 126832 + cell_count
+```
+
+Для 256×128 (`cell_count = 32768`): **159,600 B**.
+Для максимального мира (`cell_count = 1,048,576`): **1,175,408 B**
+(примерно 1.12 MiB).
+
+## 6. Serialization API
+
+### 6.1 Types
+
+```cpp
+enum class SnapshotError : std::uint8_t {
+    None = 0,
+    InvalidArgument,
+    InvalidSession,
+    IoError,
+    InvalidMagic,
+    UnsupportedVersion,
+    UnsupportedFactory,
+    Truncated,
+    BadChecksum,
+    SchemaMismatch,
+    InvalidWorld,
+    InvalidOrganism,
+    InvalidNetwork,
+    InvalidBinding,
+    TargetMismatch,
+    SourceChanged,       // второй проход отличается
+    HashMismatch,
+    SourceNotSeekable,
+};
+
+struct SnapshotSink {
+    void* context = nullptr;
+    bool (*write)(void* context, const void* data,
+                  std::size_t size) noexcept = nullptr;
+};
+
+struct SnapshotSource {
+    void* context = nullptr;
+    bool (*read)(void* context, void* data,
+                 std::size_t size) noexcept = nullptr;
+    bool (*rewind)(void* context) noexcept = nullptr;
+};
+
+struct SnapshotInfo {
+    std::uint16_t format_version = 1;
+    std::uint16_t factory_kind = 0;
+    std::uint16_t reserved = 0;
+    std::uint32_t input_schema_version = 1;
+    std::uint32_t output_schema_version = 1;
+    std::uint32_t world_width = 0;
+    std::uint32_t world_height = 0;
+    std::uint32_t cell_count = 0;
+    std::uint64_t factory_seed = 0;
+    std::uint64_t config_seed = 0;
+    std::uint64_t tick_count = 0;
+    std::uint64_t simulation_hash = 0;
+    std::uint64_t controller_hash = 0;
+    std::uint64_t state_hash = 0;
+};
+```
+
+### 6.2 Functions
+
+```cpp
+SnapshotError snapshot_measure(const SimulationSession& session,
+                              std::uint64_t& out_size) noexcept;
+
+SnapshotError snapshot_write(const SimulationSession& session,
+                            SnapshotSink& sink) noexcept;
+
+SnapshotError snapshot_validate(SnapshotSource& source,
+                               SnapshotInfo& out_info) noexcept;
+
+SnapshotError snapshot_restore(SnapshotSource& source,
+                              SimulationSession& out_session) noexcept;
+```
+
+Контракт:
+
+- `snapshot_measure`: session должна быть initialized; custom factory
+  возвращает `UnsupportedFactory`; размер вычисляется без записи и без
+  allocation.
+- `snapshot_write`: read-only session, sequential sink; custom factory
+  отвергается; sink error → `IoError`; частично записанный внешний snapshot
+  не является валидным.
+- `snapshot_validate`: требует `rewind`, проверяет весь snapshot, возвращает
+  `SnapshotInfo`; на успехе снова делает `rewind` и оставляет source в
+  начале; на ошибке позиция не определена.
+- `snapshot_restore`: сам выполняет полную validation pass, требует target
+  fresh session с matching world dimensions, делает apply pass, проверяет
+  финальные hashes; не вызывает factory и не делает `Network::clear()`.
+- Все функции `noexcept` при non-throwing callbacks и preallocated target.
+- Snapshot module не аллоцирует и не использует dynamic containers.
+
+### 6.3 Internal access seam
+
+Snapshot/hash implementation needs private fields, которые отсутствуют в
+публичном API. Предлагается internal `SnapshotAccess` (один header в
+`core/src`, не публичный include):
+
+- friend в `World` — cells, body slots, active count, start cave;
+- friend в `Simulation` — organism slots, active count, tuning, tick_count;
+- friend в `Network` — neuron/synapse arrays, counters, revision, schema;
+- friend в `NeuralController` — factory, network slots;
+- friend в `SimulationSession` — config/tuning/controller/initialized target.
+
+`SnapshotAccess` используется и state hash, и snapshot writer/validator/
+restore. Он не даёт внешнему коду mutable-доступ, не является публичным API и
+не вызывается из hot path. Альтернатива — добавлять публичные getters/setters
+для каждого private поля — отклоняется как более широкий API и риск
+нарушения инвариантов.
+
+## 7. Restore semantics
+
+### 7.1 Target
+
+Target — отдельный `SimulationSession`, non-copyable/non-movable. Он должен
+быть:
+
+- initialized (создан `SimulationSession::create`);
+- без организмов и без выполненных ticks;
+- с controller slots во всех Empty;
+- с world dimensions, совпадающими с header;
+- с default factory.
+
+`SnapshotAccess` проверяет private `initialized_`, config/tuning,
+World dimensions, organism/tick state и controller slots. Старая рабочая
+session никогда не передаётся в restore как target.
+
+### 7.2 Validation pass
+
+До мутации target:
+
+1. Прочитать header; проверить magic, header_size, flags=0.
+2. Проверить format_version=1, schema versions=1, factory_kind=0.
+3. Проверить section sizes, total_size, отсутствие trailing bytes.
+4. Проверить header CRC и footer CRC.
+5. Проверить section boundaries; `simulation_section_size` v1 = 1548,
+   `controller_section_size` v1 = 123808,
+   `world_section_size` v1 = 1364 + cell_count.
+6. Проверить World invariants: dimensions/cell_count, start cave, body slots,
+   active bodies, body payload.
+7. Проверить Simulation invariants: organism slot state/generation, Active
+   organism id == {slot,generation}, body exists, body 3×3, physiology valid,
+   body ownership.
+8. Проверить NeuralController invariants: state ∈ {Empty,Bound,Failed},
+   binding slot == index for non-Empty, full Network validation, IDs/
+   generations, flags, weights/bias, channels, duplicate edges, no Input
+   incoming, no dangling endpoints.
+9. Сверить bindings/states с Simulation:
+   - Active organism может иметь Empty controller slot (snapshot до первого
+     decide);
+   - Bound/Failed с exact id допустим;
+   - stale binding другого generation допустим и будет пересоздан следующим
+     decide;
+   - все controller bindings structurally valid.
+10. Проверить header hashes против вычисленных hash для target/serialized
+    state после validation; при несовпадении `HashMismatch`.
+
+Validation pass не меняет target.
+
+### 7.3 Apply pass
+
+1. Caller уже держит source в начале (`rewind`).
+2. Прочитать header повторно, повторно проверить CRC, section sizes, границы
+   и schema/version.
+3. Записать World/Simulation/Controller поля в target через `SnapshotAccess`.
+   Никаких factory/clear; Network поля копируются точно, включая generations
+   и persistent outputs.
+4. При чтении каждой секции повторно проверять структурные ограничения и
+   границы; любое отличие от validation pass → `SourceChanged`/`BadChecksum`/
+   `HashMismatch`.
+5. После apply вычислить `simulation_hash`, `controller_hash`,
+   `state_hash`; сравнить с header.
+6. При успехе оставить target `initialized_ = true`; caller переключает
+   active handle/pointer на target.
+7. При любой ошибке после начала apply: target `initialized_ = false`,
+   target считается непригодным; caller не должен его использовать.
+   Старая active session не изменяется.
+
+Внешний source обязан быть неизменным на протяжении validation/apply.
+Core не может гарантировать неизменность произвольного storage; нарушение
+контракта приводит к `SourceChanged`/`BadChecksum`/`HashMismatch`, а не к
+частично валидному target.
+
+### 7.4 Error behavior
+
+- Header/source errors → `InvalidMagic`, `UnsupportedVersion`,
+  `UnsupportedFactory`, `Truncated`, `BadChecksum`, `SchemaMismatch`.
+- Structural errors → `InvalidWorld`, `InvalidOrganism`, `InvalidNetwork`,
+  `InvalidBinding`.
+- Target mismatch → `TargetMismatch`.
+- Source changed between passes → `SourceChanged` (или конкретная ошибка
+  целостности).
+- Final hashes mismatch → `HashMismatch`.
+- All restore errors leave the old active session untouched and the target
+  unusable.
+- No automatic rollback/repair of a partially applied target.
+
+## 8. Determinism and replay boundaries
+
+### 8.1 Snapshot + ticks
+
+Если snapshot восстановлен в корректный target, то при:
+
+- одинаковых последующих ticks;
+- одинаковом initial spawn/removal event sequence до snapshot;
+- одинаковых OrganismId/generation;
+- одинаковых Sensors/commands;
+- одинаковой factory/seed и platform arithmetic;
+
+дальнейшие `SimulationSession::state_hash()` значения должны совпадать.
+
+Snapshot format и state hash не включают wall-clock, Desktop speed,
+file/OS state или указатели.
+
+### 8.2 Cross-platform
+
+Формат snapshot portable: explicit little-endian, fixed widths, no padding.
+FNV-1a и Q8.8 arithmetic are integer-defined. Однако Stage 03.5b **не**
+обещает bit-identical behavior на всех платформах без отдельной проверки:
+
+- Windows x86-64;
+- Linux x86-64;
+- ARM MCU.
+
+Snapshot compatibility — уровень формата; равенство поведения требует
+одинаковых build/arithmetic/dependency assumptions. MCU measurements остаются
+Stage 11.
+
+### 8.3 Replay
+
+Event log и полный replay команд не входят в 03.5b. Snapshot + subsequent
+deterministic ticks — единственный заявленный replay primitive. Внешние
+spawn/remove события должны быть воспроизведены caller-ом в том же порядке
+и на тех же tick boundaries; seed/ticks сами по себе недостаточны.
+
+## 9. Memory and MCU
+
+Host sizes:
+
+- `Network`: 3,864 B;
+- `NeuralController`: 124,184 B;
+- `World`: 1,592 B;
+- `Simulation`: 3,688 B;
+- `SimulationSession`: 127,936 B;
+- `SimulationRunner`: 128,088 B.
+
+Portable snapshot:
+
+- Controller section: 123,808 B;
+- Simulation section: 1,548 B;
+- World section: 1,364 B + cell_count;
+- Header + footer: 112 B;
+- Total: 126,832 B + cell_count;
+- 256×128: 159,600 B;
+- max world: 1,175,408 B.
+
+`World` cells remain `std::vector`; target World must be preallocated by
+`SimulationSession::create`. Snapshot module itself does not allocate.
+Restore into a separate target requires one target session and World cells;
+Desktop may hold two sessions, MCU v1 must not assume that. A full max snapshot
+does not fit typical MCU RAM; streaming sink/source with external storage is
+required. No claim of MCU runtime until measured in Stage 11.
+
+CRC cost is O(snapshot bytes); FNV cost is O(controller fields + hashes).
+Validate/apply each read the snapshot twice (two passes) from a seekable source.
+
+## 10. Test plan
+
+### 10.1 Hash primitives
+
+- FNV-1a 64 known vector: empty string = `0xCBF29CE484222325`;
+  `"123456789"` = `0x06D5573923C6CDFC`.
+- CRC-32/ISO-HDLC known vector `"123456789"` = `0xCBF43926`.
+- Header CRC excludes its last 4 bytes; footer CRC covers all preceding
+  bytes including header CRC.
+- Mixing signed i16 encodes two's-complement, not sign-extended host value.
+
+### 10.2 NeuralController hash
+
+- Two fresh default controllers have equal hash.
+- Hash changes when any of: NetworkSlot state, OrganismId, active counts,
+  topology revision, schema version, neuron ID/generation, bias, output,
+  kind, activation, channel, flags, synapse ID/endpoints, weight, flags,
+  reserved, factory seed/kind changes.
+- Inactive/retired slot generation history changes hash.
+- Recurrent `output_q8_8` changes hash.
+- Empty/Bound/Failed transitions change hash.
+- `reset()` changes hash if generation history remains; deterministic repeat
+  reset.
+- Hash does not depend on object address or padding.
+
+### 10.3 Session hash
+
+- Fresh session and two independently created identical sessions have equal
+  hash.
+- Changing `config.seed`, tuning, tick_count, organism/World state, controller
+  state, or initialized flag changes hash.
+- `log_level` does not change hash.
+- `Simulation::state_hash` remains compatible and equal for equal Simulation
+  state.
+- Combined hash domain separation: known altered simulation/controller hashes
+  produce different combined values.
+- Uninitialized session hash is deterministic and distinct from initialized
+  empty session.
+
+### 10.4 Snapshot write/measure
+
+- `snapshot_measure` equals exact v1 total size formula.
+- Same session written twice yields byte-identical snapshot.
+- No trailing bytes; header/footer CRC match.
+- Custom factory → `UnsupportedFactory` from measure/write.
+- Uninitialized session → `InvalidSession`.
+- Sink failure → `IoError`; partial external output is not accepted as valid.
+- Source/sink callbacks do not allocate; no dynamic containers.
+
+### 10.5 Snapshot restore
+
+- Round-trip at tick 0: simulation/controller/combined hashes equal.
+- Round-trip mid-run with recurrent state; next N ticks/actions/hashes equal
+  original continuation.
+- Bindings Empty/Bound/Failed restored.
+- Failed slot does not retry factory after restore.
+- Inactive NeuronId/SynapseId generation history restored; stale IDs remain
+  stale exactly.
+- World cells/body slots, free/retired organism generations, tuning, tick_count
+  restored.
+- Restore into fresh target with matching dimensions succeeds.
+- Repeated restore into another fresh target succeeds; previous restore does
+  not affect source.
+- Header corruption, payload corruption, footer corruption → `BadChecksum`.
+- Wrong magic/version/schema → matching error.
+- Wrong section sizes/trailing bytes → `Truncated`/`InvalidArgument`.
+- Too-small/different target dimensions → `TargetMismatch`.
+- Source without rewind → `SourceNotSeekable`.
+- Source changes between validation/apply → `SourceChanged`/`BadChecksum`/
+  `HashMismatch`; target invalid.
+- Old live session unchanged after every restore failure.
+- Target after failure cannot be ticked as a valid session (`initialized_`
+  false or equivalent invalid state).
+
+### 10.6 Replay regression
+
+- Reference run from snapshot at tick N matches post-restore ticks.
+- Same seed/config/factory/event order produces same per-tick combined hash.
+- Different spawn/removal order or different event boundary produces a
+  reported first divergent tick.
+- Snapshot restore at tick 0 and subsequent ticks match uninterrupted run.
+
+### 10.7 Non-goals/regression
+
+- No changes to Controller public interface beyond `state_hash`/snapshot friend
+  seams.
+- No sensor/decoding/biology changes.
+- No public mutation access to private NetworkSlot.
+- Native Core, Desktop and Windows cross builds; no MCU runtime claim.
+
+## 11. Implementation split
+
+To reduce risk:
+
+1. **03.5b.1 — hash primitives and NeuralController hash**
+   - shared explicit FNV mixers/access seam;
+   - `NeuralController::state_hash`;
+   - hash tests.
+2. **03.5b.2 — combined session hash**
+   - `simulation_hash`, `controller_hash`, `state_hash`;
+   - domain/version tests; no snapshot.
+3. **03.5b.3 — Snapshot writer/measure**
+   - header/sections/CRC, sink APIs;
+   - deterministic size/write tests.
+4. **03.5b.4 — Snapshot validator/restore**
+   - two-pass validation/apply into fresh target;
+   - failure injection and old-session preservation tests.
+5. **03.5b.5 — Deterministic snapshot/replay regression**
+   - post-restore tick comparisons; event-boundary replay tests;
+   - no event-log format/UI.
+
+No extra public API beyond necessary hash/snapshot functions; `SnapshotAccess`
+and hash access helpers remain internal.
+
+## 12. Open questions
+
+1. **Target creation ergonomics.** Restore currently requires caller to create
+   a fresh `SimulationSession` with matching dimensions before restore. Should
+   a future `snapshot_prepare_target`/header-info helper be added, or is
+   caller-created target sufficient?
+2. **Snapshot storage.** File/stream location remains Desktop/Stage 10 work;
+   MCU external storage and seekable source support need later validation.
+3. **Cross-platform behavior.** Format portability is specified, but
+   bit-identical behavior on Windows/Linux/ARM requires future authoritative
+   tests.
+4. **Custom factory/genome.** v1 supports only default factory; genetics will
+   require stable multi-factory descriptor and snapshot v2.
+5. **Event log.** Full replay command/event log format is deferred; only
+   snapshot + deterministic ticks are in scope.
+6. **MCU memory.** Full-session/World cell budget and snapshot streaming need
+   Stage 11 measurements; two full sessions on MCU are not assumed.
+
+## 13. Non-goals
+
+- No snapshot save/load UI.
+- No replay command format.
+- No learning, mutation, crossover or genetics.
+- No sensor/action/biology changes.
+- No replacement of `Simulation::state_hash` or raw memory snapshot.
+- No MCU runtime claim without hardware measurement.
