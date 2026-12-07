@@ -1,11 +1,13 @@
 # NeuralWorld — Stage 03.5b: Neural State Hash, Session Hash, Snapshot and Restore
 
-Версия: 1.0 (design-only).
+Версия: 1.1 (design + Stage 03.5b.1 implementation sync).
 Базовая контрольная точка: `c9c5cb3f29c411f9f1b6366ea00c690bdfd2d298`.
 Ветка: `main`.
 
-Статус: **design proposal на ревью**. Исходный код, тесты, CMake и Desktop
-в рамках этой задачи не изменялись. Stage 03.5b не реализован.
+Статус: Stage 03.5b.1 (`Fnv1a64` и `NeuralController::state_hash()`)
+реализован и проверен. Остальные части Stage 03.5b — combined session hash,
+snapshot writer/reader, validation/restore и replay — пока не реализованы и
+остаются design-only.
 
 ## 1. Цель и границы
 
@@ -45,6 +47,7 @@ Stage 03.5b должен добавить к Stage 03.5a:
 in-place; `clear_state()` сбрасывает controller, Simulation, config/tuning и
 `initialized_`.
 
+`NeuralController::state_hash()` реализован в Stage 03.5b.1.
 `SimulationSession::state_hash()` и snapshot API пока отсутствуют.
 
 `tuning_` существует в двух местах: `SimulationSession::tuning_` и
@@ -138,7 +141,7 @@ energy/max, health/max, age_ticks, alive. Все эти поля влияют н
 
 ### 2.5 Отсутствующие API
 
-- Нет `NeuralController::state_hash`.
+- `NeuralController::state_hash()` реализован в Stage 03.5b.1.
 - Нет combined session hash.
 - Нет snapshot types/serializer/restore.
 - Нет публичного доступа к внутренним NetworkSlot для snapshot.
@@ -173,19 +176,33 @@ for each byte:
 - `u8`: один байт;
 - `u16`, `u32`, `u64`: little-endian bytes;
 - signed `i16` (`bias`, `output`, `weight`) кодируется как
-  `static_cast<std::uint16_t>(value)`, затем little-endian; знак не
-  расширяется и host endian не используется.
+  `static_cast<std::uint16_t>(value)`, затем little-endian; это modulo
+  conversion в u16 и two’s-complement byte representation; знак не
+  расширяется, host endian не используется;
+- `bool`: ровно один байт 0/1;
+- pointers, padding, native structure layout и `sizeof(struct)` не
+  используются.
+
+FNV-1a 64 known vectors:
+
+- empty: `0xCBF29CE484222325`;
+- ASCII `"a"`: `0xAF63DC4C8601EC8C`;
+- ASCII `"foobar"`: `0x85944171F73967E8`.
 
 ### 3.3 Точный порядок
 
-Hash schema version: **1**.
+Hash schema version: **1**. Domain tag — ASCII bytes `NCTR`
+(`4E 43 54 52`), которые подаются в FNV в указанном порядке, не как
+host-endian integer.
 
 ```text
+mix_bytes("NCTR", 4)             // domain tag
 mix_u16(1)                       // controller hash schema version
 mix_u8(factory_kind)             // 0 = default, 1 = custom marker
 mix_u64(factory_seed)
 
 for slot = 0..31 ascending:
+    mix_u8(slot_index)           // controller slot index
     mix_u8(slot.state)           // Empty=0, Bound=1, Failed=2
     mix_u32(slot.organism.slot)
     mix_u32(slot.organism.generation)
@@ -228,7 +245,10 @@ Empty/Free/Retired shells и generation history. Это намеренно: дв
 - иначе custom marker.
 
 Function pointer address не хэшируется. Для custom factory hash остаётся
-диагностическим, но snapshot v1 его отвергает.
+диагностическим, но snapshot v1 его отвергает. Все custom factory имеют
+kind `1`; разные custom functions не различаются по идентичности, если их
+identity отсутствует в API. Это ограничение, а не гарантия уникального hash
+для произвольных custom factory.
 
 ### 3.4 Пустой и некорректный controller
 
@@ -238,6 +258,25 @@ Function pointer address не хэшируется. Для custom factory hash �
   повреждено через test access, hash отражает фактические поля; snapshot
   validation отвергнет структуру отдельно.
 - Hash не использует временные буферы, heap, FP или RNG.
+
+State hash реализован как `const noexcept`, не вызывает factory/evaluation,
+не меняет controller/Network state и не нормализует данные. Inactive
+generation history и recurrent `output_q8_8` входят в hash.
+
+### 3.5 Stage 03.5b.1 implementation status
+
+Реализовано и проверено:
+
+- `core/include/neuralworld/hash.h` — `Fnv1a64` и LE-кодирование;
+- `NeuralController::state_hash()`;
+- `tests/test_hash.cpp` и расширения `tests/test_neural_controller.cpp`;
+- `tests/CMakeLists.txt` регистрирует hash tests.
+
+Проверки Stage 03.5b.1: full Core suite **342 passed**, Native CTest 2/2,
+Desktop CTest 3/3, Windows x64 MinGW Core/Desktop builds successful.
+
+`SimulationSession::state_hash()`, combined hash, snapshot writer/reader,
+validation/restore и replay остаются в следующих подэтапах.
 
 ## 4. Combined SimulationSession state hash
 
@@ -1015,9 +1054,12 @@ Validate/apply each read the snapshot twice (two passes) from a seekable source.
 
 ### 10.1 Hash primitives
 
-- FNV-1a 64 known vector: empty string = `0xCBF29CE484222325`;
+- FNV-1a 64 known vectors: empty = `0xCBF29CE484222325`,
+  `"a"` = `0xAF63DC4C8601EC8C`, `"foobar"` = `0x85944171F73967E8`,
   `"123456789"` = `0x06D5573923C6CDFC`.
 - CRC-32/ISO-HDLC known vector `"123456789"` = `0xCBF43926`.
+- `update_u8`/byte, bool 0/1, i16 min/max/-1 and streaming byte sequence.
+- `NeuralController::state_hash` compile-time `noexcept` check.
 - Header CRC excludes its last 4 bytes; footer CRC covers all preceding
   bytes including header CRC.
 - Mixing signed i16 encodes two's-complement, not sign-extended host value.
@@ -1137,10 +1179,10 @@ Validate/apply each read the snapshot twice (two passes) from a seekable source.
 
 To reduce risk:
 
-1. **03.5b.1 — hash primitives and NeuralController hash**
+1. **03.5b.1 — hash primitives and NeuralController hash (implemented/verified)**
    - shared explicit FNV mixers/access seam;
    - `NeuralController::state_hash`;
-   - hash tests.
+   - hash tests; 342 Core tests passed.
 2. **03.5b.2 — combined session hash**
    - `simulation_hash`, `controller_hash`, `state_hash`;
    - domain/version tests; no snapshot.
