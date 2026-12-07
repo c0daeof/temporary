@@ -1,5 +1,6 @@
 #include "test_framework.h"
 
+#include <array>
 #include <cstdint>
 
 #include "neural_controller_test_access.h"
@@ -446,4 +447,48 @@ TEST(neural_controller_can_be_called_through_base) {
     Controller& base = controller;
     const Organism organism = make_organism(0, 1);
     CHECK(base.decide(sensors_with_oob_north(), organism).move == MoveDir::N);
+}
+
+TEST(neural_controller_is_deterministic_for_same_recurrent_sequence) {
+    NetworkFactory factory = factory_for(&build_recurrent_network);
+    factory.seed = 0x123456789ULL;
+    NeuralController first_controller(factory);
+    NeuralController second_controller(factory);
+
+    const Organism first_organism = make_organism(0, 1);
+    const Organism second_organism = make_organism(0, 1);
+    const std::array<Sensors, 6> sequence{{
+        sensors_with_oob_north(),
+        neutral_sensors(),
+        neutral_sensors(),
+        sensors_with_oob_north(),
+        neutral_sensors(),
+        neutral_sensors(),
+    }};
+
+    for (const Sensors& sensors : sequence) {
+        const ActionCommand first_action =
+            first_controller.decide(sensors, first_organism);
+        const ActionCommand second_action =
+            second_controller.decide(sensors, second_organism);
+        CHECK_EQ(first_action.move, second_action.move);
+
+        Network& first_network =
+            nw::NeuralControllerTestAccess::network(first_controller, 0);
+        Network& second_network =
+            nw::NeuralControllerTestAccess::network(second_controller, 0);
+        CHECK_EQ(first_network.active_neuron_count(),
+                 second_network.active_neuron_count());
+        CHECK_EQ(first_network.active_synapse_count(),
+                 second_network.active_synapse_count());
+
+        for (std::uint16_t slot = 0; slot < nw::kMaxNeuronsPerNetwork;
+             ++slot) {
+            const nw::Neuron& first_neuron =
+                nw::NetworkTestAccess::neuron(first_network, slot);
+            const nw::Neuron& second_neuron =
+                nw::NetworkTestAccess::neuron(second_network, slot);
+            CHECK_EQ(first_neuron.output_q8_8, second_neuron.output_q8_8);
+        }
+    }
 }
