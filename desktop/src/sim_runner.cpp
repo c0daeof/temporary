@@ -34,9 +34,14 @@ SimulationRunner::SimulationRunner() {
 
 bool SimulationRunner::initialize(std::string& error) {
     if (initialized_) {
+        if (has_error()) {
+            error = error_;
+            return false;
+        }
         error.clear();
         return true;
     }
+    error_.clear();
     try {
         return create_world(error);
     } catch (...) {
@@ -128,6 +133,10 @@ bool SimulationRunner::create_world(std::string& error) {
 }
 
 bool SimulationRunner::spawn_demo_organisms(std::string& error) {
+    if (test_throw_on_spawn_) {
+        test_throw_on_spawn_ = false;
+        throw std::runtime_error("injected spawn exception");
+    }
     std::array<OrganismId, kDemoOrganismCount> ids{};
     const Physiology initial = demo_physiology(tuning_);
     const Status status = session_.spawn_initial_group(
