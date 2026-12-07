@@ -329,8 +329,10 @@ private:
   гарантией перехвата `std::bad_alloc`;
 - при нехватке памяти `std::bad_alloc` может распространяться наружу; проект
   сейчас не предоставляет non-allocating Status для OOM;
-- `SimulationSession::create` при исключении оставляет `out`
-  неинициализированным/непригодным; live session не существует;
+- `SimulationSession::create` при исключении выполняет cleanup и оставляет
+  `out` неинициализированным/непригодным; live session не существует.
+  После cleanup исключение распространяется наружу; `std::bad_alloc` не
+  превращается в `Status`;
 - `SimulationSession::reset` обязан выполнить cleanup в catch/guard:
   `controller_.reset()`, `simulation_` invalid, `initialized_ = false`, затем
   либо вернуть Status для обычной ошибки, либо пробросить `std::bad_alloc`
@@ -975,7 +977,22 @@ staging strategy.
 - structural corruption → `InvalidWorld`/`InvalidOrganism`/`InvalidNetwork`/
   `InvalidBinding`.
 - checksum/hash mismatch → `BadChecksum`/`HashMismatch`.
-- No exceptions cross Core snapshot/restore/tick boundaries.
+- `snapshot_measure`, `snapshot_write`, `snapshot_validate` и
+  `snapshot_restore` остаются `noexcept` при preallocated target,
+  отсутствии internal allocations и non-throwing callbacks. Исключение из
+  callback нарушает контракт и не поддерживается.
+- `SimulationSession::create/reset/tick/spawn_*/remove_organism` не
+  `noexcept`; их исключения не преобразуются автоматически в `Status`, если
+  нет отдельной обработки. OOM не маскируется фиктивным `Status`.
+- Если исключение распространяется из `SimulationSession::tick()`:
+  - нельзя считать, что tick не изменил состояние;
+  - нельзя считать, что Simulation и NeuralController остались на
+    предыдущем tick;
+  - caller обязан остановить run и не продолжать его как обычный
+    детерминированный replay;
+  - восстановление возможно только через ранее сохранённый snapshot или
+    полную переинициализацию session;
+  - автоматический rollback/poisoned-state в Stage 03.5 v1 не обещается.
 
 ## 10. Test plan (Core-only)
 
@@ -1118,7 +1135,13 @@ staging strategy.
   Empty, does not allocate/copy Networks, and is used by session create before
   first use.
 - Non-noexcept `SimulationSession` methods document that `std::bad_alloc` may
-  propagate; no false Status guarantee for OOM.
+  propagate; OOM is not masked by a fake `Status`.
+- An exception escaping `SimulationSession::tick()` is not an atomic
+  success/failure tick; caller must stop the run and not continue it as normal
+  replay. Recovery requires an earlier snapshot or full session
+  reinitialization.
+- Snapshot APIs retain their separate `noexcept` contract under preallocated
+  target and non-throwing callbacks.
 - Replay from config/seed and from snapshot is deterministic and detects the
   first divergent tick.
 - Core builds without SDL/ImGui/OS; snapshot code is callback-based and not
