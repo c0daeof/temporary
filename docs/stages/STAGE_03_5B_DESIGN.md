@@ -47,6 +47,25 @@ in-place; `clear_state()` сбрасывает controller, Simulation, config/tu
 
 `SimulationSession::state_hash()` и snapshot API пока отсутствуют.
 
+`tuning_` существует в двух местах: `SimulationSession::tuning_` и
+`Simulation::tuning_`. Это одно логическое состояние с обязательным
+инвариантом:
+
+```text
+session.tuning_ == simulation_.tuning_
+```
+
+`SimulationSession::create` использует `session.tuning_` для
+`Simulation::create`; `tick` использует `simulation_.tuning_`; `reset`
+использует `session.tuning_`. Расхождение изменило бы смысл reset и snapshot.
+Публичного mutator для tuning нет. Snapshot хранит одно значение tuning в
+Simulation section; restore обязан записать его и в `session.tuning_`, и в
+`simulation_.tuning_`. Session hash использует `simulation_hash` (активный
+tuning); отдельного hash для `session.tuning_` нет, пока инвариант
+соблюдается. `snapshot_measure`/`snapshot_write` возвращают `InvalidSession`,
+если `session.tuning_ != simulation_.tuning_`; restore validation отвергает
+такое состояние.
+
 ### 2.2 Simulation и World
 
 `Simulation` хранит:
@@ -242,12 +261,23 @@ mix_u16(1)                       // session hash schema version
 mix_u8(initialized_ ? 1 : 0)
 mix_u64(config_.seed)
 
-mix_u32(0x53494D55)              // domain tag "SIMU"
+mix_bytes("SIMU", 4)             // bytes 53 49 4D 55
 mix_u64(simulation_.state_hash())
 
-mix_u32(0x4E455552)              // domain tag "NEUR"
+mix_bytes("NEUR", 4)             // bytes 4E 45 55 52
 mix_u64(controller_.state_hash())
 ```
+
+Domain tags are fed as the exact ASCII byte sequences, not as host-endian
+integers:
+
+| Tag | Serialized bytes |
+|---|---|
+| `SIMU` | `53 49 4D 55` |
+| `NEUR` | `4E 45 55 52` |
+
+`mix_bytes` feeds bytes in order into FNV; `mix_u32(0x53494D55)` would emit
+little-endian `55 4D 49 53` and is therefore wrong for the documented tag.
 
 `config_.log_level` не входит в state hash: он не влияет на tick или neural
 evaluation. `config_.world_width/height` уже входят через World hash;
@@ -318,13 +348,17 @@ checksum.
 | Размер | Поле |
 |---:|---|
 | 16 | `start_cave.x/y/width/height` (4 × i32 LE) |
-| 4 | `active_bodies` (u32) |
-| 1344 | 64 body slots: state u8, generation u32, Body x/y/width/height i32 |
 | `cell_count` | cells, по одному u8 `CellType` |
+| 1344 | 64 body slots: state u8, generation u32, Body x/y/width/height i32 |
+| 4 | `active_bodies` (u32) |
 
 Body slots сериализуются для всех 64 slots в ascending order. Неактивные
 slots тоже содержат Body bytes (текущее очищенное/default значение), чтобы
-формат был фиксированным и не зависел от host layout.
+формат был фиксированным и не зависел от host layout. Порядок
+`start_cave → cells → body slots → active_bodies` выбран так, чтобы
+validation pass мог вычислять `World::state_hash()` потоком: width/height
+берутся из header, затем start cave, cells и body slots; `active_bodies`
+является производным и в FNV не входит.
 
 ### 5.4 Simulation section
 
@@ -332,10 +366,15 @@ slots тоже содержат Body bytes (текущее очищенное/de
 
 | Размер | Поле |
 |---:|---|
-| 4 | `active_organisms` (u32) |
-| 32 | 8 × `PhysiologyTuning` Milli (i32 LE) |
 | 8 | `tick_count` (u64) |
+| 32 | 8 × `PhysiologyTuning` Milli (i32 LE) |
+| 4 | `active_organisms` (u32) |
 | 1504 | 32 organism slots: state u8, generation u32, Organism payload |
+
+Порядок `tick_count → tuning → active_organisms → organism slots` повторяет
+hash order `Simulation::state_hash()`; `active_organisms` — derived и в FNV
+не входит. Organism slots сериализуются в hash order: state, generation,
+затем Active payload.
 
 Organism payload в каждом слоте:
 
@@ -425,6 +464,51 @@ total_size = 108 + (1364 + cell_count) + 1548 + 123808 + 4
 Для максимального мира (`cell_count = 1,048,576`): **1,175,408 B**
 (примерно 1.12 MiB).
 
+### 5.8 Streaming validation hash
+
+Validation pass must reproduce the normal `state_hash()` byte stream directly
+from serialized fields without building a temporary `SimulationSession` or
+copying NetworkSlot arrays.
+
+The section order is deliberately hash-compatible:
+
+- **World:** header `width,height` → start cave → cells → body slots.
+  `World::state_hash()` order is width, height, start cave, cells, body slots.
+  `active_bodies` is read and validated but not mixed into FNV.
+- **Simulation:** header has already supplied `world_hash`; then section
+  `tick_count` → tuning → organism slots. `Simulation::state_hash()` order is
+  world hash, tick count, tuning, organism slots. `active_organisms` is read
+  and validated but not mixed into FNV.
+- **NeuralController:** section order is exactly the controller hash order:
+  slot state, OrganismId, Network counters/revision/schema, 64 neurons,
+  192 synapses.
+
+Validation keeps a 64-bit FNV accumulator, fixed scalar temporaries and one
+at-a-time field values. It does not store a full Simulation or Network copy.
+The algorithm is:
+
+1. Initialize `world_hash` with FNV-1a 64.
+2. Mix header width/height as u32 LE, then World section fields in the order
+   above. `active_bodies` skipped.
+3. Finalize `world_hash`.
+4. Initialize `simulation_hash` with FNV offset; mix `world_hash` as u64 LE,
+   then Simulation section fields in hash order. `active_organisms` skipped.
+5. Finalize `simulation_hash`.
+6. Initialize `controller_hash` with FNV offset; mix header `factory_kind` and
+   `factory_seed`, then controller section fields in exact hash order,
+   including all 32 slots/64 neurons/192 synapses.
+7. Finalize `controller_hash`.
+8. Compute combined hash using the exact Session domain bytes and header
+   `config_seed`; snapshot sessions are initialized, so initialized byte = 1.
+9. Compare computed hashes with header `simulation_hash`, `controller_hash`,
+   `state_hash`.
+
+All integer byte encodings are the same explicit LE encodings used by the
+normal hash methods: u8/u16/u32/u64 as LE; signed i16 as its two's-complement
+u16 LE representation. The validation code must use the same `mix_u*`/
+`mix_i16` helpers as the state hash to prevent drift. No host-endian or raw
+struct bytes are used.
+
 ## 6. Serialization API
 
 ### 6.1 Types
@@ -448,6 +532,8 @@ enum class SnapshotError : std::uint8_t {
     TargetMismatch,
     SourceChanged,       // второй проход отличается
     HashMismatch,
+    InvalidSource,
+    SourceSizeMismatch,
     SourceNotSeekable,
 };
 
@@ -457,11 +543,18 @@ struct SnapshotSink {
                   std::size_t size) noexcept = nullptr;
 };
 
+enum class SnapshotReadResult : std::uint8_t {
+    Ok = 0,
+    EndOfStream = 1,
+    IoError = 2,
+};
+
 struct SnapshotSource {
     void* context = nullptr;
-    bool (*read)(void* context, void* data,
-                 std::size_t size) noexcept = nullptr;
+    SnapshotReadResult (*read)(void* context, void* data,
+                              std::size_t size) noexcept = nullptr;
     bool (*rewind)(void* context) noexcept = nullptr;
+    bool (*size)(void* context, std::uint64_t& out_size) noexcept = nullptr;
 };
 
 struct SnapshotInfo {
@@ -501,8 +594,8 @@ SnapshotError snapshot_restore(SnapshotSource& source,
 Контракт:
 
 - `snapshot_measure`: session должна быть initialized; custom factory
-  возвращает `UnsupportedFactory`; размер вычисляется без записи и без
-  allocation.
+  возвращает `UnsupportedFactory`; нарушение tuning-инварианта возвращает
+  `InvalidSession`; размер вычисляется без записи и без allocation.
 - `snapshot_write`: read-only session, sequential sink; custom factory
   отвергается; sink error → `IoError`; частично записанный внешний snapshot
   не является валидным.
@@ -544,7 +637,17 @@ Target — отдельный `SimulationSession`, non-copyable/non-movable. О�
 - без организмов и без выполненных ticks;
 - с controller slots во всех Empty;
 - с world dimensions, совпадающими с header;
-- с default factory.
+- с default factory kind.
+
+Target factory seed **не обязан** совпадать с snapshot: target создаётся с
+default factory, а restore записывает точный `factory_seed` из header через
+`SnapshotAccess` до применения NetworkSlot. Target controller slots на этот
+момент все Empty, поэтому это не нарушает `configure()`-инвариант. Если
+target содержит Bound/Failed slots, restore возвращает `TargetMismatch`.
+Target `config_.seed` также не обязан совпадать; restore записывает
+`config_seed` из header. World dimensions обязаны совпадать; tuning из
+snapshot записывается в оба места (`session.tuning_` и
+`simulation_.tuning_`).
 
 `SnapshotAccess` проверяет private `initialized_`, config/tuning,
 World dimensions, organism/tick state и controller slots. Старая рабочая
@@ -609,7 +712,8 @@ Core не может гарантировать неизменность про�
 ### 7.4 Error behavior
 
 - Header/source errors → `InvalidMagic`, `UnsupportedVersion`,
-  `UnsupportedFactory`, `Truncated`, `BadChecksum`, `SchemaMismatch`.
+  `UnsupportedFactory`, `Truncated`, `BadChecksum`, `SchemaMismatch`,
+  `InvalidSource`, `SourceSizeMismatch`.
 - Structural errors → `InvalidWorld`, `InvalidOrganism`, `InvalidNetwork`,
   `InvalidBinding`.
 - Target mismatch → `TargetMismatch`.
@@ -619,6 +723,22 @@ Core не может гарантировать неизменность про�
 - All restore errors leave the old active session untouched and the target
   unusable.
 - No automatic rollback/repair of a partially applied target.
+
+### 7.5 Invalid target after apply failure
+
+Если ошибка возникла после начала apply:
+
+- `target.initialized_ = false`;
+- Simulation/World могут содержать частично записанные данные;
+- controller slots/factory могут содержать частично записанные данные;
+- target нельзя использовать через `tick()`; `reset()` возвращает
+  `invalid_session`; `snapshot_restore()` в него не допускается;
+- target можно использовать только после полного
+  `SimulationSession::create(...)`, который очищает/пересоздаёт все поля;
+- `state_hash()` target после ошибки является диагностическим и не должен
+  трактоваться как валидное состояние.
+
+Старая активная session при этом не изменяется.
 
 ## 8. Determinism and replay boundaries
 
@@ -659,6 +779,18 @@ spawn/remove события должны быть воспроизведены c
 и на тех же tick boundaries; seed/ticks сами по себе недостаточны.
 
 ## 9. Memory and MCU
+
+World limit audit:
+
+- `kMaxWorldCells = 1ULL << 20 = 1,048,576` in `limits.h`;
+- `World::dimensions_valid` computes `uint64_t(width) * height` and rejects
+  results above `kMaxWorldCells`; width/height are `uint32_t`;
+- therefore maximum `cell_count` is exactly **1,048,576**;
+- v1 world_section_size maximum: `1364 + 1,048,576 = 1,049,940` (fits u32);
+- v1 total_size maximum: `126,832 + 1,048,576 = 1,175,408` (fits u64 and
+  comfortably fits a 32-bit `size_t`);
+- section sizes are validated against these exact formulas before any
+  `uint32_t`/`size_t` conversion; all arithmetic for totals uses u64.
 
 Host sizes:
 
@@ -727,6 +859,9 @@ Validate/apply each read the snapshot twice (two passes) from a seekable source.
   produce different combined values.
 - Uninitialized session hash is deterministic and distinct from initialized
   empty session.
+- Session/simulation tuning invariant holds after create/reset/restore; a
+  deliberately divergent private tuning value causes validation/hash mismatch
+  or is rejected by the restore target check.
 
 ### 10.4 Snapshot write/measure
 
@@ -737,6 +872,8 @@ Validate/apply each read the snapshot twice (two passes) from a seekable source.
 - Uninitialized session → `InvalidSession`.
 - Sink failure → `IoError`; partial external output is not accepted as valid.
 - Source/sink callbacks do not allocate; no dynamic containers.
+- Maximum `cell_count = 1,048,576` passes size/overflow checks; max v1 total is
+  1,175,408 B.
 
 ### 10.5 Snapshot restore
 
@@ -756,9 +893,20 @@ Validate/apply each read the snapshot twice (two passes) from a seekable source.
 - Wrong magic/version/schema → matching error.
 - Wrong section sizes/trailing bytes → `Truncated`/`InvalidArgument`.
 - Too-small/different target dimensions → `TargetMismatch`.
-- Source without rewind → `SourceNotSeekable`.
+- Source without rewind → `SourceNotSeekable`; missing size/read callbacks →
+  `InvalidSource`.
+- `source_size != header.total_size` (too short, too long, trailing bytes) →
+  `SourceSizeMismatch`; EOF during read → `Truncated`; transport failure →
+  `IoError`.
 - Source changes between validation/apply → `SourceChanged`/`BadChecksum`/
   `HashMismatch`; target invalid.
+- Target factory seed differs from snapshot but all controller slots Empty →
+  restore succeeds and sets snapshot seed.
+- Target with any Bound/Failed controller slot → `TargetMismatch`.
+- Target with different world dimensions → `TargetMismatch`.
+- Restore failure after apply starts → target `initialized_=false`, unusable;
+  a new `SimulationSession::create` recovers, while old active session is
+  unchanged.
 - Old live session unchanged after every restore failure.
 - Target after failure cannot be ticked as a valid session (`initialized_`
   false or equivalent invalid state).
