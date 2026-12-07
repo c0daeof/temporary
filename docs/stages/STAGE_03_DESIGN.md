@@ -1,14 +1,15 @@
 # NeuralWorld — Stage 03.0: Neural Network Architecture and Design
 
 Версия: 1.2 (historical Stage 03.0 architecture; synchronized with Stage
-03.1–03.3 implementation and Stage 03.4 design).
+03.1–03.4 implementation).
 Базовая контрольная точка: `259ca047502cf2261fdb1db401a9fda02e6417f3`
 (historical).
 Ветка: `stage/01-world-physics` (historical).
 
 Статус: **historical architecture baseline**. Stage 03.1–03.2 реализовали
 data model/evaluation, Stage 03.3 — sensor encoding/action decoding, Stage
-03.4 design находится в `STAGE_03_4_DESIGN.md`. При конфликте приоритет
+03.4 factory/controller implementation описаны в `STAGE_03_4_DESIGN.md`.
+При конфликте приоритет
 имеют фактические API и более поздние stage-документы. Устаревшие места про
 action threshold/tie-break и число Input channels ниже исправлены; roadmap и
 remaining questions помечены как исторические/уточнённые последующими
@@ -804,10 +805,10 @@ Q8.8 helpers, synchronous step, activation KAT, overflow/saturation tests.
 Input channel mapping, normalization/clamping, MoveDir output. Actual decoder
 has no threshold; ties/None maxima return `None`.
 
-### 03.4 NetworkFactory and NeuralController (design; implementation pending)
+### 03.4 NetworkFactory and NeuralController (implemented)
 Deterministic neutral default topology (40 Input + 9 Output, no Hidden/synapses),
 per-slot binding, generation reset, `decide`/`reset`, Core-only tests. No
-Simulation integration. Current design: `STAGE_03_4_DESIGN.md`.
+Simulation integration. Implementation/design: `STAGE_03_4_DESIGN.md`.
 
 ### 03.5 Simulation/Desktop integration and reproducibility
 Explicit NeuralController integration into Simulation/Desktop, controller state
@@ -853,7 +854,7 @@ Compile-only C6/S3, static sizes, stack budget; adjust capacity if required.
 
 Historical note: items 1 and 9 below were resolved by Stage 03.4 with the
 neutral 40+9 factory and zero initial weights. The list is retained as a
-historical record; current decisions are in `STAGE_03_4_DESIGN.md`.
+historical record; current design/implementation is in `STAGE_03_4_DESIGN.md`.
 
 1. **Initial topology/seed (resolved Stage 03.4):** neutral 40 Input + 9
    Output factory; seed reserved for future genome/PRNG, not used now.

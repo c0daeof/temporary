@@ -1,12 +1,12 @@
 # NeuralWorld — Stage 03.4: NetworkFactory and NeuralController Design
 
-Версия: 1.1 (final design for review).
+Версия: 1.2 (design + Stage 03.4 implementation).
 Базовая контрольная точка: `312b1054c3ca4d0745c207e00f3012b569aadd15`.
 Ветка: `main`.
 
-Статус: **design finalized для ревью**. Реализация Stage 03.4 не начата.
-`NetworkFactory`, `NeuralController`, CMake, исходный код и тесты в рамках
-этой задачи не изменялись.
+Статус: design принят; `NetworkFactory`, `NeuralController` и Core-only
+тесты реализованы. Реализация ожидает review. Simulation/Desktop integration,
+snapshot/replay, genetics/learning в этот этап не входят.
 
 ## 1. Цель и границы этапа
 
@@ -125,7 +125,8 @@ Hidden. Начальная сеть Stage 03.4 должна укладывать
 
 - Core-тесты используют собственный `TEST`/`CHECK` framework и
   регистрируются через `tests/CMakeLists.txt`.
-- Текущий полный набор: 290 Core tests.
+- Baseline перед Stage 03.4: 290 Core tests. После реализации Stage 03.4:
+  312 tests (290 prior + 22 new).
 - В проекте уже используется test-only access seam
   (`NetworkTestAccess`, `SimulationTestAccess`, `WorldTestAccess`); это
   допустимый способ проверять приватное состояние в тестах, не расширяя
@@ -858,9 +859,7 @@ Stack per `decide` (ориентировочно, без call frame и лока�
 До Stage 03.5 `Simulation` продолжает работать с `ScriptedController`/
 `FixedController` в тестах; production tick не меняется.
 
-## 11. Планируемые файлы реализации
-
-Только после согласования дизайна:
+## 11. Файлы реализации
 
 - `core/include/neuralworld/neural_factory.h` (new)
 - `core/src/neural_factory.cpp` (new)
@@ -868,6 +867,9 @@ Stack per `decide` (ориентировочно, без call frame и лока�
 - `core/src/neural_controller.cpp` (new)
 - `tests/test_neural_factory.cpp` (new)
 - `tests/test_neural_controller.cpp` (new)
+- `tests/neural_network_test_access.h` (new shared test access)
+- `tests/neural_controller_test_access.h` (new shared test access)
+- `tests/test_neural_network.cpp` (uses shared NetworkTestAccess)
 - `core/CMakeLists.txt` (register sources)
 - `tests/CMakeLists.txt` (register tests)
 - `docs/stages/STAGE_03_4_DESIGN.md` (this document)
@@ -924,3 +926,88 @@ Stage 03.4 может быть принят, если:
    чтобы такая интеграция оставалась возможной.
 
 Открытых вопросов, блокирующих Stage 03.4, не осталось.
+
+## 14. Stage 03.4 implementation status
+
+Реализация выполнена в Core без интеграции в Simulation и Desktop.
+
+### 14.1 Files
+
+- `core/include/neuralworld/neural_factory.h`
+- `core/src/neural_factory.cpp`
+- `core/include/neuralworld/neural_controller.h`
+- `core/src/neural_controller.cpp`
+- `tests/test_neural_factory.cpp`
+- `tests/test_neural_controller.cpp`
+- `tests/neural_network_test_access.h` — shared test-only access seam.
+- `tests/neural_controller_test_access.h` — shared test-only slot access seam.
+- `tests/test_neural_network.cpp` — использует shared `NetworkTestAccess`.
+- `core/CMakeLists.txt`, `tests/CMakeLists.txt` — регистрация sources/tests.
+
+### 14.2 Implemented API and behavior
+
+- `NetworkBuildContext { seed, organism }`.
+- `NetworkFactoryFn` — function pointer с `noexcept`.
+- `NetworkFactory { build, seed }`; null `build` нормализуется в
+  `build_default_network` конструктором `NeuralController`.
+- `build_default_network`:
+  - вызывает `Network::clear()`;
+  - создаёт 40 Input neurons channels 0–39;
+  - создаёт 9 Output neurons channels 0–8;
+  - не создаёт Hidden/synapses;
+  - использует Identity и bias 0;
+  - проверяет `Network::validate()` и очищает сеть при ошибке.
+- `NeuralController final : public Controller`:
+  - 32 fixed slots, indexed by `OrganismId.slot`;
+  - states `Empty`, `Bound`, `Failed`;
+  - exact `slot + generation` binding;
+  - generation zero, invalid slot и dead organism проверяются до доступа к
+    binding;
+  - lazy factory invocation;
+  - `Network::clear()` перед bind и после factory/validation errors;
+  - `Failed` latching для точного `OrganismId`;
+  - `reset()` очищает все сети через `clear()`, сохраняя generation history;
+  - `decide` остаётся `const noexcept`, `slots_` — `mutable`;
+  - `encode_sensors` → `Network::evaluate` → `decode_action`;
+  - evaluation error возвращает `None`, binding остаётся `Bound`.
+
+### 14.3 Verification
+
+- Native Core build: successful.
+- Native Core CTest: **2/2 passed**.
+- Full unit suite: **312 tests passed** (290 baseline + 22 new).
+- New tests: 5 factory + 17 controller.
+- Desktop-enabled build: successful.
+- Desktop CTest: **3/3 passed**.
+- Windows x64 MinGW cross-build: successful.
+- `git diff --check`: successful.
+- Simulation/Desktop source files unchanged.
+- No `operator new`, `malloc`, FP or RNG symbols in the new Core object
+  files. The virtual deleting destructor emits an undefined
+  `operator delete(void*, unsigned long)` reference; it is part of the
+  existing `Controller` polymorphic destruction and is not called by
+  `decide`, `reset` or factory paths.
+
+### 14.4 Memory measurements
+
+Host x86_64 measurements match the design:
+
+- `sizeof(Network) = 3,864 B`;
+- `sizeof(OrganismId) = 8 B`;
+- `sizeof(NetworkSlot) = 3,880 B`;
+- `sizeof(std::array<NetworkSlot, 32>) = 124,160 B`;
+- `sizeof(NetworkFactory) = 16 B`;
+- `sizeof(NeuralController) = 124,184 B`.
+
+These remain host ABI measurements, not ARM/MCU guarantees.
+
+### 14.5 Limitations
+
+- `NeuralController` is not called from `Simulation` or Desktop.
+- No controller state hash/snapshot/replay.
+- No genetics, mutation, learning or memory.
+- `Network::clear()` preserves generation history; numeric IDs can advance
+  across reset/rebind. Behavioral determinism is covered by tests.
+- Invalid sensor values are not reachable through `NeuralController` because
+  `encode_sensors` always produces valid Q8.8 inputs; evaluation-error behavior
+  is tested by a test-only corrupted network after binding.

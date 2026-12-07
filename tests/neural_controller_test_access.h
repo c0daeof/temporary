@@ -1,0 +1,40 @@
+#ifndef NEURALWORLD_TESTS_NEURAL_CONTROLLER_TEST_ACCESS_H
+#define NEURALWORLD_TESTS_NEURAL_CONTROLLER_TEST_ACCESS_H
+
+#include <cstddef>
+#include <cstdint>
+
+#include "neuralworld/neural_controller.h"
+#include "neuralworld/neural_network.h"
+#include "neuralworld/organism.h"
+
+namespace nw {
+
+struct NeuralControllerTestAccess {
+    static Network& network(NeuralController& controller, std::uint32_t slot) {
+        return controller.slots_[slot].network;
+    }
+    static OrganismId organism(NeuralController& controller,
+                               std::uint32_t slot) {
+        return controller.slots_[slot].organism;
+    }
+    static bool is_empty(NeuralController& controller, std::uint32_t slot) {
+        return controller.slots_[slot].state ==
+               NeuralController::SlotState::Empty;
+    }
+    static bool is_bound(NeuralController& controller, std::uint32_t slot) {
+        return controller.slots_[slot].state ==
+               NeuralController::SlotState::Bound;
+    }
+    static bool is_failed(NeuralController& controller, std::uint32_t slot) {
+        return controller.slots_[slot].state ==
+               NeuralController::SlotState::Failed;
+    }
+    static std::size_t network_slot_size() {
+        return sizeof(NeuralController::NetworkSlot);
+    }
+};
+
+} // namespace nw
+
+#endif // NEURALWORLD_TESTS_NEURAL_CONTROLLER_TEST_ACCESS_H

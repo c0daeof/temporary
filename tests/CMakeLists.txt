@@ -6,6 +6,8 @@ add_executable(nw_tests
     test_movement.cpp
     test_neural_network.cpp
     test_neural_io.cpp
+    test_neural_factory.cpp
+    test_neural_controller.cpp
     test_organism.cpp
     test_rng.cpp
     test_sensors.cpp

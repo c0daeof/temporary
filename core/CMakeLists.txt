@@ -3,6 +3,8 @@ add_library(nw_core STATIC
     src/log.cpp
     src/neural_network.cpp
     src/neural_io.cpp
+    src/neural_factory.cpp
+    src/neural_controller.cpp
     src/organism.cpp
     src/rng.cpp
     src/sensors.cpp
