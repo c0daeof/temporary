@@ -204,16 +204,16 @@ public:
     SimulationSession& operator=(SimulationSession&&) = delete;
 
     static Status create(const SimulationSessionConfig& config,
-                         SimulationSession& out) noexcept;
+                         SimulationSession& out);
 
-    Status reset() noexcept;
-    Status tick() noexcept;
+    Status reset();
+    Status tick();
 
-    Status spawn_in_cave(const Physiology& initial, OrganismId& out) noexcept;
+    Status spawn_in_cave(const Physiology& initial, OrganismId& out);
     Status spawn_initial_group(const Physiology& initial, std::uint32_t count,
                                OrganismId* out_ids,
-                               std::size_t out_capacity) noexcept;
-    Status remove_organism(OrganismId id) noexcept;
+                               std::size_t out_capacity);
+    Status remove_organism(OrganismId id);
 
     const Simulation& simulation() const noexcept;
     const NeuralController& controller() const noexcept;
@@ -234,10 +234,13 @@ private:
 Семантика:
 
 - `create`: нормализует null factory в default, проверяет, что factory —
-  default (v1), затем валидирует config/tuning через `Simulation::create` и
-  создаёт NeuralController. Custom factory отклоняется с
-  `ErrorCode::InvalidArgument` до создания Simulation/Controller; `out`
-  остаётся неинициализированным. При ошибке `out` остаётся неинициализированным.
+  default (v1), валидирует config/tuning через `Simulation::create` и
+  настраивает уже существующий default `NeuralController` через
+  `configure(factory)`. Custom factory отклоняется с
+  `ErrorCode::InvalidArgument` до создания Simulation/Controller. При любой
+  ошибке/исключении create выполняет cleanup: `controller_.reset()`,
+  `simulation_` invalid/empty, `initialized_ = false`; `out` остаётся
+  неинициализированным/непригодным, без смешанного состояния.
 - `tick`: вызывает `simulation_.tick(controller_)`. Simulation по-прежнему
   видит только `Controller&`; NeuralController не получает World.
 - `spawn_*`/`remove_organism`: делегируют Simulation; Controller не получает
@@ -265,8 +268,25 @@ private:
   объектов. `out` должен быть default-constructed; создание поверх живой
   session не поддерживается.
 - `SimulationSession` создаётся один раз (member/static), а не в hot path.
+- Внешний owner хранит session-объекты в стабильных storage locations и
+  использует active pointer/handle; restore target — отдельный объект, а
+  переключение — смена handle, не копирование/move/swap (см. §5.5).
+- Desktop может держать два объекта при достаточной RAM; MCU не должен
+  предполагать две полные session одновременно.
 
-### 3.2.1 Factory compatibility v1
+### 3.2.1 Factory compatibility and seed semantics
+
+`Config.seed` и `NetworkFactory.seed` имеют независимые назначения:
+
+- `Config.seed` управляет только созданием физического мира (World) и не
+  используется для neural initialization;
+- `NetworkFactory.seed` передаётся в `NetworkBuildContext` и управляет только
+  инициализацией сети; в `SimulationSessionConfig` источником является
+  `config.factory.seed`;
+- v1 не выводит один seed из другого автоматически; `snapshot` сохраняет оба
+  значения, а factory seed участвует в controller/combined hash;
+- reset/session recreation сохраняют factory seed, если caller не изменил
+  `SimulationSessionConfig` явно.
 
 - `SimulationSession::create` принимает только default factory. Null
   `NetworkFactory::build` нормализуется в `build_default_network`; любой
@@ -287,6 +307,84 @@ private:
   несколько встроенных factory, минимальным изменением будет добавить
   `NetworkFactoryKind`/descriptor в `NetworkFactory` и новый snapshot value;
   в v1 такого изменения не требуется.
+
+### 3.2.2 Exception and allocation contract
+
+Фактическая проверка проекта:
+
+- в root CMake, пресетах, `cmake/`, Desktop/Core CMake нет
+  `-fno-exceptions`/`-fno-rtti`; `CMAKE_CXX_FLAGS` в build-кэшах пусты по
+  exception-флагам; compiler default — exceptions enabled;
+- `Simulation::create()` не `noexcept` и не ловит исключения;
+- `World::create()` использует `std::vector` и локальный `World`, поэтому
+  `std::bad_alloc` может выйти из создания мира;
+- `Status` содержит `std::string`; error path тоже теоретически может
+  потребовать allocation.
+
+Поэтому `SimulationSession::create/reset/tick/spawn_*/remove_organism` **не**
+объявляются `noexcept`. Контракт:
+
+- `Status` возвращается для проверяемых ошибок (invalid config/tuning,
+  capacity/placement, invalid IDs, world API errors), но **не** является
+  гарантией перехвата `std::bad_alloc`;
+- при нехватке памяти `std::bad_alloc` может распространяться наружу; проект
+  сейчас не предоставляет non-allocating Status для OOM;
+- `SimulationSession::create` при исключении оставляет `out`
+  неинициализированным/непригодным; live session не существует;
+- `SimulationSession::reset` обязан выполнить cleanup в catch/guard:
+  `controller_.reset()`, `simulation_` invalid, `initialized_ = false`, затем
+  либо вернуть Status для обычной ошибки, либо пробросить `std::bad_alloc`
+  после cleanup. Смешанное состояние запрещено;
+- `tick` не `noexcept`, потому что вызывает не-noexcept `Simulation::tick`;
+  ошибки tick возвращаются `Status`, allocation exception не маскируется;
+- accessors (`simulation`, `controller`) и `state_hash` могут быть
+  `noexcept`, так как не аллоцируют;
+- `NeuralController::decide` остаётся `noexcept`; `SimulationSession` не
+  добавляет allocation в hot path;
+- snapshot APIs остаются `noexcept` при выполнении контракта: target
+  preallocated, callbacks `noexcept`, snapshot module не аллоцирует. Нарушение
+  callback-контракта (исключение из callback) не поддерживается.
+
+Если в будущем Core перейдёт на `-fno-exceptions`, это будет отдельное
+архитектурное изменение: тогда OOM-политика и `noexcept` должны быть
+пересмотрены; Stage 03.5 не меняет compile options.
+
+### 3.2.3 In-place конфигурация NeuralController
+
+`SimulationSession` содержит default-constructed `NeuralController`. Чтобы
+передать factory/seed без временного NeuralController и без копирования
+массива из 32 NetworkSlot, предлагается минимальный in-place метод:
+
+```cpp
+bool NeuralController::configure(NetworkFactory factory) noexcept;
+```
+
+Семантика:
+
+- принимает `NetworkFactory` по значению; null `build` нормализуется в
+  `build_default_network` так же, как в конструкторе;
+- устанавливает только `factory`/`seed`; сети, слоты, generation history и
+  recurrent state не трогаются;
+- разрешён только когда все 32 `NetworkSlot` находятся в `Empty` (свежий
+  controller или состояние сразу после `reset()`); иначе возвращает `false`
+  и не меняет контроллер;
+- повторная конфигурация при всех Empty разрешена и заменяет factory/seed;
+  при Bound/Failed — запрещена;
+- `reset()` очищает все сети, сохраняет factory/seed; после него configure
+  снова разрешён;
+- `SimulationSession::create` создаёт default `controller_`, сразу вызывает
+  `configure(factory)`, и при `false` переводит session в invalid state;
+- custom factory standalone `NeuralController` разрешён, но
+  `SimulationSession` отклоняет его до configure/create;
+- метод `noexcept`, не аллоцирует и не меняет сеть;
+- snapshot restore target может использовать configure для default
+  factory/seed до применения SnapshotAccess либо применять exact factory
+  через internal access; никакого копирования/перемещения Controller не
+  требуется.
+
+Это минимальное изменение Stage 03.4 API: конструктор остаётся, configure
+добавляется только для in-place инициализации. `SimulationSession` не
+создаёт временный `NeuralController` и не выполняет `controller_ = ...`.
 
 ### 3.3 Интеграция в Desktop SimulationRunner
 
@@ -609,11 +707,14 @@ RNG state сейчас не нужен: `Rng` не хранится в Simulatio
    копируются точно, включая generations и persistent outputs. Factory target
    — default; `config_seed`/factory seed восстанавливаются через
    `SnapshotAccess`.
-7. Живой/старый session никогда не модифицируется. Caller заменяет старую
-   session только при успешном restore. Это даёт атомарность на уровне
-   session boundary для корректного неизменного источника; это **не** обещает
-   атомарность произвольного внешнего хранилища, которое может измениться
-   между проходами.
+7. Живой/старый `SimulationSession` никогда не модифицируется. Внешний
+   владелец хранит session-объекты в стабильных storage locations и
+   переключает активный указатель/handle только после успешного restore.
+   Объект **не** перемещается, не копируется и не swap-ается; old object
+   остаётся как есть до переключения, failed restore оставляет активный
+   handle неизменным. Это даёт атомарность на уровне session boundary для
+   корректного неизменного источника; это **не** обещает атомарность
+   произвольного внешнего хранилища, которое может измениться между проходами.
 
 `snapshot_validate` — самостоятельная операция:
 
@@ -626,8 +727,19 @@ RNG state сейчас не нужен: `Rng` не хранится в Simulatio
 Целевой `SimulationSession` должен быть создан с теми же world dimensions.
 Snapshot-модуль не создаёт World vector и не выделяет память; `World` vector
 выделяется обычным `Simulation::create` до restore. Если target dimensions не
-совпадают — `TargetMismatch`. Для MCU restore выполняется на старте, когда
-старая session не нужна; double-buffer память не обязательна.
+совпадают — `TargetMismatch`.
+
+Platform split:
+
+- **Desktop:** внешний owner может держать два стабильных session-объекта,
+  если RAM достаточно; active handle переключается указателем/индексом.
+  Двойная буферизация не гарантируется.
+- **MCU:** нельзя предполагать две полные `SimulationSession` в RAM.
+  Startup restore разрешён в ещё не активную session; runtime restore, где
+  старая сессия должна оставаться рабочей до полного успеха, требует
+  отдельной стратегии (вторая session/внешний staging/явный stop) и **не**
+  считается решённым Stage 03.5 v1.
+- Core не владеет session manager-ом и не выделяет память под second session.
 
 ### 5.6 Валидация snapshot
 
@@ -830,10 +942,17 @@ streaming `SnapshotSink`/`SnapshotSource` external storage on MCU. `World`
 cells remain an existing `std::vector` allocation; snapshot code itself does
 not allocate or use dynamic containers.
 
+Two full `SimulationSession` objects (Desktop double buffering) require roughly
+2 × (~128 KB + World cells) and are optional; MCU v1 cannot rely on that and
+must use startup restore into an inactive session or an explicit external
+staging strategy.
+
 ## 9. Error handling
 
 - `SimulationSession::create` returns `Status` for invalid config/tuning or
-  world creation failure; output invalid.
+  checked world creation errors; output invalid. `std::bad_alloc` from World
+  vector/local World is not converted to `Status` and may propagate (see
+  §3.2.2).
 - `NeuralController` factory/validation/evaluation failures remain safe
   `None` actions and `Failed`/`Bound` latching as in Stage 03.4; they do not
   fail Simulation tick.
@@ -849,7 +968,8 @@ not allocate or use dynamic containers.
   position is unspecified and caller must `rewind` before reuse.
 - `Simulation::tick` failure сохраняет существующую частичную/неатомарную
   семантику; `SimulationSession::tick` возвращает `Status`, а replay обязан
-  остановиться на этом tick и сообщить ошибку. Rollback нет.
+  остановиться на этом tick и сообщить ошибку. Rollback нет. `tick` не
+  `noexcept`; allocation exception не маскируется.
 - `SnapshotSource` without `rewind` → `SourceNotSeekable`.
 - unknown format/schema → `UnsupportedVersion`/`SchemaMismatch`.
 - structural corruption → `InvalidWorld`/`InvalidOrganism`/`InvalidNetwork`/
@@ -878,8 +998,11 @@ not allocate or use dynamic containers.
 8. Non-copyable/non-movable `SimulationSession` compile-time checks; reset
    success resets both Simulation and Controller; reset failure leaves no
    mixed old-Simulation/new-controller state.
-9. Desktop runner integration test (implementation stage): runner uses
-   session, reset resets both, Start/Pause/Reset remains deterministic.
+9. `NeuralController::configure` in-place replaces factory/seed only while all
+   slots Empty; returns false unchanged when Bound/Failed; allowed again after
+   `reset()`; no temporary controller/copy.
+10. Desktop runner integration test (implementation stage): runner uses
+    session, reset resets both, Start/Pause/Reset remains deterministic.
 
 ### 10.2 Snapshot
 
@@ -939,8 +1062,10 @@ not allocate or use dynamic containers.
 
 1. **03.5a — Session integration**
    - `SimulationSession` Core class;
+   - in-place `NeuralController::configure` API;
    - Desktop `SimulationRunner` uses session;
-   - reset coordination and basic neural integration tests;
+   - reset coordination, exception contract and basic neural integration
+     tests;
    - no snapshot yet.
 
 2. **03.5b — Hash and snapshot**
@@ -977,43 +1102,58 @@ not allocate or use dynamic containers.
 - `SimulationSession` is non-copyable/non-movable; reset either fully succeeds
   or leaves a safe uninitialized session, never a mixed old/new state.
 - Snapshot never serializes raw structs/padding/pointers.
-- Restore validates before applying and never mutates a live session on
-  failure.
+- Restore validates before applying, requires immutable source between passes,
+  rechecks CRC/sizes/invariants/hashes on the second pass, and never mutates a
+  live session on failure.
+- Restore target is a separate stable session object; switching active session
+  is a handle/pointer change, never copy/move/swap of `SimulationSession`.
+- Desktop may use two sessions if RAM permits; MCU runtime restore while
+  keeping the old session live is explicitly not promised by v1.
 - `Simulation::state_hash` remains compatible; controller/session hashes are
   explicit and include inactive generation history.
+- `Config.seed` and `NetworkFactory.seed` have independent documented roles;
+  factory seed participates in controller/session hash, function pointer does
+  not.
+- `NeuralController::configure` is in-place, allowed only with all slots
+  Empty, does not allocate/copy Networks, and is used by session create before
+  first use.
+- Non-noexcept `SimulationSession` methods document that `std::bad_alloc` may
+  propagate; no false Status guarantee for OOM.
 - Replay from config/seed and from snapshot is deterministic and detects the
   first divergent tick.
 - Core builds without SDL/ImGui/OS; snapshot code is callback-based and not
   dependent on dynamic containers.
 - Host sizes documented; MCU numbers measured later.
 
-## 13. Открытые вопросы
+## 13. Открытые вопросы и отложенные решения
 
-1. **Session ownership.** Предлагается Core `SimulationSession`; нужно
-   подтвердить, что это предпочтительнее владения только в Desktop
-   `SimulationRunner`.
-2. **Factory seed source.** Default factory сейчас игнорирует seed. Нужно
-   решить, будет ли seed браться из `Config.seed`, отдельного session config
-   или будущего genome; snapshot должен сохранять фактическое значение.
-3. **Snapshot source/sink and seekability.** Контракт v1 требует callback
-   API с `rewind` и неизменным источником между проходами. Остаётся
-   подтвердить, что целевое MCU/Desktop storage это поддерживает; иначе
-   caller должен буферизовать snapshot или потребуется отдельная версия API.
-4. **Atomic restore memory.** Предлагается restore в отдельный fresh
-   `SimulationSession`, чтобы не портить live run. На MCU это может требовать
-   освобождения старой session; нужно подтвердить стратегию памяти.
-5. **Custom factory persistence.** Stage 03.5 поддерживает только default
-   factory; custom function pointer не сериализуется. Будущая генетика
-   потребует `factory_kind`/genome descriptor и новый snapshot version.
-6. **State hash scope.** Оставлять ли `Simulation::state_hash` без
-   Controller (для обратной совместимости) и использовать
-   `SimulationSession::state_hash` для combined replay; предлагается именно
-   так.
-7. **External command replay.** Для neural run отдельный command stream не
-   нужен; для будущих внешних действий потребуется `ReplayController`/
-   command log отдельного формата, не часть snapshot v1.
-8. **External event log format.** Требования к порядку событий зафиксированы,
-   но формат/хранение event log вне Stage 03.5; нужен отдельный дизайн для
-   Desktop/экспериментов.
-9. **Snapshot UI/save location.** Полноценный Desktop save/load UI
-   откладывается до Stage 10; Stage 03.5 определяет только Core format.
+Stage 03.5 v1 decisions are closed for:
+
+- Core `SimulationSession` ownership;
+- default-only factory policy for session/snapshot v1;
+- seekable `SnapshotSource` and two-pass restore semantics;
+- `Simulation::state_hash` compatibility plus combined session hash;
+- atomic restore contract and invalid-target behavior;
+- factory seed/kind representation without storing function pointers;
+- non-copyable/non-movable session, external handle switch, and safe reset
+  state;
+- in-place `NeuralController::configure` for factory/seed.
+
+Real remaining questions are deferred beyond Stage 03.5 v1:
+
+1. **Runtime restore on MCU with limited RAM.** Startup restore into a fresh
+   inactive session is defined. Restoring while an old active session must
+   remain usable until success requires a second full session or an explicit
+   stop/rollback strategy; Stage 03.5 v1 does not claim this is solved.
+2. **External event log format/storage.** Replay caller requirements are
+   defined, but event-log encoding, persistence and Desktop hooks are outside
+   Stage 03.5 v1.
+3. **Future factory/genome descriptor and snapshot v2.** v1 supports only the
+   default factory. Genetics will require a stable multi-factory descriptor
+   and a new snapshot version.
+4. **Desktop save/load UI and storage policy.** Snapshot format is Core-only;
+   file location, UI and long-term storage policy remain Stage 10 work.
+5. **MCU snapshot/profile measurement.** Actual RAM, flash and stack numbers
+   for the full session/snapshot path, and possible capacity reduction, remain
+   Stage 11 measurements.
+
