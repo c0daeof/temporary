@@ -55,6 +55,9 @@ private:
     bool initialized_ = false;
     bool session_created_ = false;
     bool running_ = false;
+    bool test_throw_on_create_ = false;
+    bool test_throw_on_reset_ = false;
+    bool test_throw_on_tick_ = false;
     double speed_ = 1.0;
     double accumulator_ticks_ = 0.0;
     std::uint64_t executed_ticks_last_update_ = 0;

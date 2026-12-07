@@ -3,8 +3,10 @@
 #include <array>
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 
 #include "neural_controller_test_access.h"
+#include "simulation_session_test_access.h"
 #include "neural_network_test_access.h"
 #include "neuralworld/neural_factory.h"
 #include "neuralworld/physiology_tuning.h"
@@ -31,6 +33,17 @@ static_assert(!std::is_move_constructible<SimulationSession>::value,
               "SimulationSession must not be move constructible");
 static_assert(!std::is_move_assignable<SimulationSession>::value,
               "SimulationSession must not be move assignable");
+
+template <typename T, typename = void>
+struct has_public_controller : std::false_type {};
+
+template <typename T>
+struct has_public_controller<
+    T, std::void_t<decltype(std::declval<const T&>().controller())>>
+    : std::true_type {};
+
+static_assert(!has_public_controller<SimulationSession>::value,
+              "SimulationSession must not expose NeuralController");
 
 Config make_config(std::uint32_t width = 256, std::uint32_t height = 128,
                    std::uint64_t seed = 1) {
@@ -137,26 +150,26 @@ TEST(simulation_session_rejects_invalid_config_and_custom_factory) {
 TEST(simulation_session_spawn_and_neural_binding) {
     SimulationSession session;
     CHECK(SimulationSession::create(make_session_config(), session).ok());
-    CHECK(nw::NeuralControllerTestAccess::is_empty(session.controller(), 0));
+    CHECK(nw::NeuralControllerTestAccess::is_empty(nw::SimulationSessionTestAccess::controller(session), 0));
 
     OrganismId id{};
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
     CHECK_EQ(id.slot, 0u);
     CHECK_EQ(id.generation, 1u);
-    CHECK(nw::NeuralControllerTestAccess::is_empty(session.controller(), 0));
+    CHECK(nw::NeuralControllerTestAccess::is_empty(nw::SimulationSessionTestAccess::controller(session), 0));
 
     CHECK(session.tick().ok());
-    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 0));
+    CHECK(nw::NeuralControllerTestAccess::is_bound(nw::SimulationSessionTestAccess::controller(session), 0));
     const OrganismId bound =
-        nw::NeuralControllerTestAccess::organism(session.controller(), 0);
+        nw::NeuralControllerTestAccess::organism(nw::SimulationSessionTestAccess::controller(session), 0);
     CHECK_EQ(bound.slot, id.slot);
     CHECK_EQ(bound.generation, id.generation);
-    CHECK_EQ(nw::NeuralControllerTestAccess::network(session.controller(), 0)
+    CHECK_EQ(nw::NeuralControllerTestAccess::network(nw::SimulationSessionTestAccess::controller(session), 0)
                  .active_neuron_count(),
              49u);
 
     CHECK(session.tick().ok());
-    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 0));
+    CHECK(nw::NeuralControllerTestAccess::is_bound(nw::SimulationSessionTestAccess::controller(session), 0));
 }
 
 TEST(simulation_session_remove_and_reuse_generation) {
@@ -167,8 +180,8 @@ TEST(simulation_session_remove_and_reuse_generation) {
                                       ids.size())
               .ok());
     CHECK(session.tick().ok());
-    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 0));
-    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 1));
+    CHECK(nw::NeuralControllerTestAccess::is_bound(nw::SimulationSessionTestAccess::controller(session), 0));
+    CHECK(nw::NeuralControllerTestAccess::is_bound(nw::SimulationSessionTestAccess::controller(session), 1));
 
     CHECK(session.remove_organism(ids[0]).ok());
     OrganismId reused{};
@@ -177,9 +190,9 @@ TEST(simulation_session_remove_and_reuse_generation) {
     CHECK_EQ(reused.generation, 2u);
     CHECK(session.tick().ok());
     const OrganismId bound =
-        nw::NeuralControllerTestAccess::organism(session.controller(), 0);
+        nw::NeuralControllerTestAccess::organism(nw::SimulationSessionTestAccess::controller(session), 0);
     CHECK_EQ(bound.generation, 2u);
-    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 0));
+    CHECK(nw::NeuralControllerTestAccess::is_bound(nw::SimulationSessionTestAccess::controller(session), 0));
 }
 
 TEST(simulation_session_reset_clears_simulation_and_controller) {
@@ -190,15 +203,15 @@ TEST(simulation_session_reset_clears_simulation_and_controller) {
                                       ids.size())
               .ok());
     CHECK(session.tick().ok());
-    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 0));
-    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 1));
-    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 2));
+    CHECK(nw::NeuralControllerTestAccess::is_bound(nw::SimulationSessionTestAccess::controller(session), 0));
+    CHECK(nw::NeuralControllerTestAccess::is_bound(nw::SimulationSessionTestAccess::controller(session), 1));
+    CHECK(nw::NeuralControllerTestAccess::is_bound(nw::SimulationSessionTestAccess::controller(session), 2));
 
     CHECK(session.reset().ok());
     CHECK_EQ(session.simulation().tick_count(), 0u);
     CHECK_EQ(session.simulation().organism_count(), std::size_t{0});
     for (std::uint32_t slot = 0; slot < nw::kMaxOrganisms; ++slot) {
-        CHECK(nw::NeuralControllerTestAccess::is_empty(session.controller(),
+        CHECK(nw::NeuralControllerTestAccess::is_empty(nw::SimulationSessionTestAccess::controller(session),
                                                        slot));
     }
 
@@ -239,8 +252,8 @@ TEST(simulation_session_is_deterministic) {
         CHECK_EQ(first.simulation().state_hash(),
                  second.simulation().state_hash());
         for (std::uint32_t slot = 0; slot < nw::kMaxOrganisms; ++slot) {
-            CHECK(controller_slots_equal(first.controller(),
-                                         second.controller(), slot));
+            CHECK(controller_slots_equal(nw::SimulationSessionTestAccess::controller(first),
+                                         nw::SimulationSessionTestAccess::controller(second), slot));
         }
     }
 }

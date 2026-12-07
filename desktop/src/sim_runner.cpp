@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <stdexcept>
 #include <utility>
 
 namespace nw::desktop {
@@ -36,7 +37,17 @@ bool SimulationRunner::initialize(std::string& error) {
         error.clear();
         return true;
     }
-    return create_world(error);
+    try {
+        return create_world(error);
+    } catch (...) {
+        initialized_ = false;
+        session_created_ = false;
+        running_ = false;
+        accumulator_ticks_ = 0.0;
+        set_error("failed to initialize simulation: exception");
+        error = error_;
+        return false;
+    }
 }
 
 bool SimulationRunner::reset(std::string& error) {
@@ -47,7 +58,20 @@ bool SimulationRunner::reset(std::string& error) {
     error_.clear();
     organism_ids_.clear();
     initialized_ = false;
-    return create_world(error);
+    try {
+        if (test_throw_on_reset_) {
+            test_throw_on_reset_ = false;
+            throw std::runtime_error("injected reset exception");
+        }
+        return create_world(error);
+    } catch (...) {
+        running_ = false;
+        accumulator_ticks_ = 0.0;
+        initialized_ = false;
+        set_error("failed to reset simulation: exception");
+        error = error_;
+        return false;
+    }
 }
 
 bool SimulationRunner::create_world(std::string& error) {
@@ -57,13 +81,27 @@ bool SimulationRunner::create_world(std::string& error) {
     session_config.factory = NetworkFactory{};
 
     Status status;
-    if (session_created_) {
-        status = session_.reset();
-    } else {
-        status = SimulationSession::create(session_config, session_);
-        if (status.ok()) {
-            session_created_ = true;
+    try {
+        if (test_throw_on_create_) {
+            test_throw_on_create_ = false;
+            throw std::runtime_error("injected create exception");
         }
+        if (session_created_) {
+            status = session_.reset();
+        } else {
+            status = SimulationSession::create(session_config, session_);
+            if (status.ok()) {
+                session_created_ = true;
+            }
+        }
+    } catch (...) {
+        initialized_ = false;
+        session_created_ = false;
+        running_ = false;
+        accumulator_ticks_ = 0.0;
+        set_error("failed to create simulation: exception");
+        error = error_;
+        return false;
     }
     if (!status.ok()) {
         session_created_ = false;
@@ -72,8 +110,17 @@ bool SimulationRunner::create_world(std::string& error) {
         return false;
     }
     initialized_ = true;
-    if (!spawn_demo_organisms(error)) {
+    try {
+        if (!spawn_demo_organisms(error)) {
+            initialized_ = false;
+            return false;
+        }
+    } catch (...) {
         initialized_ = false;
+        running_ = false;
+        accumulator_ticks_ = 0.0;
+        set_error("failed to spawn demo organisms: exception");
+        error = error_;
         return false;
     }
     last_tick_count_ = session_.simulation().tick_count();
@@ -129,9 +176,20 @@ void SimulationRunner::update(double wall_dt_seconds) {
         std::min(accumulator_ticks_, SimulationRunner::kMaxAccumulatedTicks);
 
     for (std::uint32_t i = 0; i < ticks; ++i) {
-        const Status status = session_.tick();
-        if (!status.ok()) {
-            set_error("simulation tick failed: " + status.message);
+        try {
+            if (test_throw_on_tick_) {
+                test_throw_on_tick_ = false;
+                throw std::runtime_error("injected tick exception");
+            }
+            const Status status = session_.tick();
+            if (!status.ok()) {
+                set_error("simulation tick failed: " + status.message);
+                running_ = false;
+                accumulator_ticks_ = 0.0;
+                break;
+            }
+        } catch (...) {
+            set_error("simulation tick failed: exception");
             running_ = false;
             accumulator_ticks_ = 0.0;
             break;

@@ -15,6 +15,18 @@ struct SimulationRunnerTestAccess {
     static void set_accumulator(SimulationRunner& runner, double value) {
         runner.accumulator_ticks_ = value;
     }
+
+    static void set_throw_on_create(SimulationRunner& runner, bool value) {
+        runner.test_throw_on_create_ = value;
+    }
+
+    static void set_throw_on_reset(SimulationRunner& runner, bool value) {
+        runner.test_throw_on_reset_ = value;
+    }
+
+    static void set_throw_on_tick(SimulationRunner& runner, bool value) {
+        runner.test_throw_on_tick_ = value;
+    }
 };
 
 } // namespace nw::desktop
@@ -179,6 +191,69 @@ void test_reset_while_running() {
           "reset while running kept the last executed-tick count");
 }
 
+void test_tick_exception_stops_runner_and_requires_reset() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    runner.start();
+    nw::desktop::SimulationRunnerTestAccess::set_throw_on_tick(runner, true);
+
+    runner.update(0.25);
+    check(!runner.running(), "tick exception did not stop runner");
+    check(runner.has_error(), "tick exception did not set error");
+    check(nearly_equal(
+              nw::desktop::SimulationRunnerTestAccess::accumulator(runner), 0.0),
+          "tick exception did not clear accumulator");
+    check(runner.executed_ticks_last_update() == 0,
+          "tick exception still counted an executed tick");
+    check(runner.simulation().tick_count() == 0,
+          "tick exception unexpectedly advanced tick count");
+
+    runner.update(0.25);
+    check(runner.simulation().tick_count() == 0,
+          "runner continued damaged simulation after tick exception");
+
+    std::string error;
+    check(runner.reset(error), "reset after tick exception failed");
+    check(runner.initialized(), "reset after tick exception not initialized");
+    check(!runner.running(), "reset after tick exception left runner running");
+    check(!runner.has_error(), "reset after tick exception kept error");
+    check(runner.simulation().tick_count() == 0,
+          "reset after tick exception did not clear tick");
+    check(runner.simulation().organism_count() == 8,
+          "reset after tick exception did not restore population");
+}
+
+void test_create_exception_is_reported_and_recoverable() {
+    nw::desktop::SimulationRunner runner;
+    nw::desktop::SimulationRunnerTestAccess::set_throw_on_create(runner, true);
+    std::string error;
+    check(!runner.initialize(error), "create exception was not reported");
+    check(!runner.initialized(), "create exception left runner initialized");
+    check(runner.has_error(), "create exception did not set error");
+    check(!runner.running(), "create exception left runner running");
+
+    nw::desktop::SimulationRunnerTestAccess::set_throw_on_create(runner, false);
+    check(runner.initialize(error), "retry after create exception failed");
+    check(runner.initialized(), "retry after create exception not initialized");
+}
+
+void test_reset_exception_is_reported_and_recoverable() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    nw::desktop::SimulationRunnerTestAccess::set_throw_on_reset(runner, true);
+    std::string error;
+    check(!runner.reset(error), "reset exception was not reported");
+    check(!runner.initialized(), "reset exception left runner initialized");
+    check(runner.has_error(), "reset exception did not set error");
+    check(!runner.running(), "reset exception left runner running");
+
+    nw::desktop::SimulationRunnerTestAccess::set_throw_on_reset(runner, false);
+    check(runner.reset(error), "retry after reset exception failed");
+    check(runner.initialized(), "retry after reset exception not initialized");
+    check(runner.simulation().tick_count() == 0,
+          "retry after reset exception did not clear tick");
+}
+
 } // namespace
 
 int main() {
@@ -188,6 +263,9 @@ int main() {
     test_wall_dt_rejection_and_clamping();
     test_backlog_limit();
     test_reset_while_running();
+    test_tick_exception_stops_runner_and_requires_reset();
+    test_create_exception_is_reported_and_recoverable();
+    test_reset_exception_is_reported_and_recoverable();
     if (failures != 0) {
         std::fprintf(stderr, "%d desktop runner check(s) failed\n", failures);
         return 1;

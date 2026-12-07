@@ -14,6 +14,8 @@
 
 namespace nw {
 
+struct SimulationSessionTestAccess;
+
 struct SimulationSessionConfig {
     Config config{};
     PhysiologyTuning tuning = kDefaultPhysiologyTuning;
@@ -41,7 +43,6 @@ public:
     Status remove_organism(OrganismId id);
 
     const Simulation& simulation() const noexcept { return simulation_; }
-    const NeuralController& controller() const noexcept { return controller_; }
 
 private:
     void clear_state() noexcept;
@@ -51,6 +52,8 @@ private:
     Simulation simulation_{};
     NeuralController controller_{};
     bool initialized_ = false;
+
+    friend struct SimulationSessionTestAccess;
 };
 
 } // namespace nw
