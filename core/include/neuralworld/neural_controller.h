@@ -20,6 +20,8 @@ public:
 
     bool configure(NetworkFactory factory) noexcept;
 
+    std::uint64_t state_hash() const noexcept;
+
     void reset() noexcept;
 
     ActionCommand decide(const Sensors& sensors,

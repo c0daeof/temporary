@@ -7,6 +7,8 @@
 
 namespace nw {
 
+class NeuralController;
+
 inline constexpr std::uint16_t kMaxNeuronsPerNetwork = 64;
 inline constexpr std::uint16_t kMaxSynapsesPerNetwork = 192;
 inline constexpr std::uint16_t kMaxGeneration = 0xFFFFu;
@@ -137,6 +139,7 @@ public:
 
 private:
     friend struct NetworkTestAccess;
+    friend class NeuralController;
 
     std::array<Neuron, kMaxNeuronsPerNetwork> neurons_{};
     std::array<Synapse, kMaxSynapsesPerNetwork> synapses_{};

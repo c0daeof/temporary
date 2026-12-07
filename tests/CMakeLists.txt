@@ -3,6 +3,7 @@ add_executable(nw_tests
     test_config.cpp
     test_controller.cpp
     test_log.cpp
+    test_hash.cpp
     test_movement.cpp
     test_neural_network.cpp
     test_neural_io.cpp

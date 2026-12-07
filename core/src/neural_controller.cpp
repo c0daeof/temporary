@@ -2,11 +2,15 @@
 
 #include <cstdint>
 
+#include "neuralworld/hash.h"
 #include "neuralworld/neural_io.h"
 #include "neuralworld/sensors.h"
 
 namespace nw {
 namespace {
+
+constexpr std::uint8_t kControllerHashDomain[] = {'N', 'C', 'T', 'R'};
+constexpr std::uint16_t kControllerHashSchemaVersion = 1;
 
 bool same_organism(const OrganismId& a, const OrganismId& b) noexcept {
     return a.slot == b.slot && a.generation == b.generation;
@@ -32,6 +36,58 @@ bool NeuralController::configure(NetworkFactory factory) noexcept {
     }
     factory_ = factory;
     return true;
+}
+
+std::uint64_t NeuralController::state_hash() const noexcept {
+    Fnv1a64 hash;
+    hash.update_bytes(kControllerHashDomain, sizeof(kControllerHashDomain));
+    hash.update_u16(kControllerHashSchemaVersion);
+
+    const std::uint8_t factory_kind =
+        factory_.build == &build_default_network ? 0U : 1U;
+    hash.update_u8(factory_kind);
+    hash.update_u64(factory_.seed);
+
+    for (std::uint8_t slot_index = 0; slot_index < kMaxOrganisms;
+         ++slot_index) {
+        const NetworkSlot& slot = slots_[slot_index];
+        hash.update_u8(slot_index);
+        hash.update_u8(static_cast<std::uint8_t>(slot.state));
+        hash.update_u32(slot.organism.slot);
+        hash.update_u32(slot.organism.generation);
+
+        const Network& network = slot.network;
+        hash.update_u16(network.active_neurons_);
+        hash.update_u16(network.active_synapses_);
+        hash.update_u64(network.topology_revision_);
+        hash.update_u32(network.input_schema_version_);
+        hash.update_u32(network.output_schema_version_);
+
+        for (const Neuron& neuron : network.neurons_) {
+            hash.update_u16(neuron.id.slot);
+            hash.update_u16(neuron.id.generation);
+            hash.update_i16(neuron.bias_q8_8);
+            hash.update_i16(neuron.output_q8_8);
+            hash.update_u8(static_cast<std::uint8_t>(neuron.kind));
+            hash.update_u8(static_cast<std::uint8_t>(neuron.activation));
+            hash.update_u8(neuron.channel);
+            hash.update_u8(neuron.flags);
+        }
+
+        for (const Synapse& synapse : network.synapses_) {
+            hash.update_u16(synapse.id.slot);
+            hash.update_u16(synapse.id.generation);
+            hash.update_u16(synapse.from.slot);
+            hash.update_u16(synapse.from.generation);
+            hash.update_u16(synapse.to.slot);
+            hash.update_u16(synapse.to.generation);
+            hash.update_i16(synapse.weight_q8_8);
+            hash.update_u8(synapse.flags);
+            hash.update_u8(synapse.reserved);
+        }
+    }
+
+    return hash.value();
 }
 
 void NeuralController::reset() noexcept {
