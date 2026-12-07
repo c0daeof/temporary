@@ -31,3 +31,5 @@ architecture baseline; актуальные уточнения — в Stage 03.2
 Дизайн Stage 03.3: [`STAGE_03_3_DESIGN.md`](STAGE_03_3_DESIGN.md) — sensor encoding, action decoding и границы NeuralController/Simulation integration.
 
 Дизайн Stage 03.4: [`STAGE_03_4_DESIGN.md`](STAGE_03_4_DESIGN.md) — NetworkFactory, NeuralController, слоты/generation и границы Stage 03.5.
+
+Дизайн Stage 03.5: [`STAGE_03_5_DESIGN.md`](STAGE_03_5_DESIGN.md) — SimulationSession, snapshot/restore, replay и state hash policy.
