@@ -1,11 +1,12 @@
 # NeuralWorld — Stage 03.5: Simulation Integration and Snapshot/Replay Design
 
-Версия: 1.0 (design-only).
+Версия: 1.1 (design-only, review corrections).
 Базовая контрольная точка: `21216e169adeb4e80499517c17c2a70e403bb9b5`.
 Ветка: `main`.
 
-Статус: **design proposal на ревью**. Исходный код, тесты, CMake и Desktop
-в рамках этой задачи не изменялись. Stage 03.5 не реализован.
+Статус: **design proposal на повторное ревью**. Учтены замечания по
+checksum, two-pass restore, factory compatibility, replay events и lifecycle.
+Исходный код, тесты, CMake и Desktop не изменялись. Stage 03.5 не реализован.
 
 ## 1. Цель и границы Stage 03.5
 
@@ -196,6 +197,12 @@ struct SimulationSessionConfig {
 
 class SimulationSession {
 public:
+    SimulationSession() = default;
+    SimulationSession(const SimulationSession&) = delete;
+    SimulationSession& operator=(const SimulationSession&) = delete;
+    SimulationSession(SimulationSession&&) = delete;
+    SimulationSession& operator=(SimulationSession&&) = delete;
+
     static Status create(const SimulationSessionConfig& config,
                          SimulationSession& out) noexcept;
 
@@ -226,25 +233,60 @@ private:
 
 Семантика:
 
-- `create`: валидирует config/tuning через `Simulation::create`, создаёт
-  NeuralController с переданным factory. При ошибке `out` остаётся
-  неинициализированным.
+- `create`: нормализует null factory в default, проверяет, что factory —
+  default (v1), затем валидирует config/tuning через `Simulation::create` и
+  создаёт NeuralController. Custom factory отклоняется с
+  `ErrorCode::InvalidArgument` до создания Simulation/Controller; `out`
+  остаётся неинициализированным. При ошибке `out` остаётся неинициализированным.
 - `tick`: вызывает `simulation_.tick(controller_)`. Simulation по-прежнему
   видит только `Controller&`; NeuralController не получает World.
 - `spawn_*`/`remove_organism`: делегируют Simulation; Controller не получает
   отдельных callbacks. Lazy binding остаётся ответственным за новые
   generation.
-- `reset`: `Simulation::create(config_, tuning_, simulation_)` создаёт мир
-  заново и очищает реестр; затем `controller_.reset()`. Порядок до первого
-  tick; старые Networks не должны пережить reset.
+- `reset`: сначала проверяются сохранённые config/tuning. Затем
+  `Simulation::create(config_, tuning_, simulation_)` создаёт мир заново и
+  очищает реестр; после успеха вызывается `controller_.reset()`. При ошибке
+  session переводится в безопасное неинициализированное состояние:
+  `simulation_` очищается, `controller_.reset()`, `initialized_ = false`.
+  Смешанное состояние «старая Simulation + сброшенный Controller» или
+  «новая Simulation + старый recurrent state» запрещено.
+  `Simulation::create` фактически очищает `out` в начале; поэтому reset не
+  обещает сохранить старый run при ошибке. Если caller нужен old-run
+  preservation, он должен снять snapshot/использовать отдельную staged
+  session; Stage 03.5 не требует двух полных `SimulationSession`
+  одновременно.
 - `simulation_hash`: `simulation_.state_hash()`.
 - `controller_hash`: новый `NeuralController::state_hash()`.
 - `state_hash`: combined hash с domain separator; существующий
   `Simulation::state_hash` не меняется.
-- `SimulationSession` не копируется неявно: копирование 124+ KB сетей и
-  World vector не должно быть скрытой операцией. Реализация должна явно
-  решить copy/move policy; рекомендуется non-copyable.
+- `SimulationSession` non-copyable и non-movable; скрытое копирование 124+ KB
+  сетей и World vector запрещено. `create(config, out)` инициализирует уже
+  существующий `out` in place, без return-by-value и больших временных
+  объектов. `out` должен быть default-constructed; создание поверх живой
+  session не поддерживается.
 - `SimulationSession` создаётся один раз (member/static), а не в hot path.
+
+### 3.2.1 Factory compatibility v1
+
+- `SimulationSession::create` принимает только default factory. Null
+  `NetworkFactory::build` нормализуется в `build_default_network`; любой
+  явный custom function pointer отклоняется с
+  `ErrorCode::InvalidArgument` до создания session.
+- `NeuralController` как отдельный класс может использовать custom factory
+  вне `SimulationSession`; snapshot/session policy v1 на него не
+  распространяется.
+- Snapshot format v1 имеет `factory_kind = 0` (default) как единственное
+  допустимое значение. `factory_seed` сохраняется и входит в controller и
+  combined session hash, даже если default factory его пока игнорирует.
+- Адрес function pointer не хэшируется и не сериализуется.
+- `snapshot_measure`/`snapshot_write` не должны молча трактовать custom
+  factory как default: при обнаружении non-default factory возвращается
+  `UnsupportedFactory`.
+- Текущая value-структура `NetworkFactory` позволяет определить default через
+  нормализованный `build == &build_default_network`. Если в будущем появятся
+  несколько встроенных factory, минимальным изменением будет добавить
+  `NetworkFactoryKind`/descriptor в `NetworkFactory` и новый snapshot value;
+  в v1 такого изменения не требуется.
 
 ### 3.3 Интеграция в Desktop SimulationRunner
 
@@ -372,13 +414,16 @@ struct SnapshotSource {
 
 struct SnapshotInfo {
     std::uint16_t format_version = 1;
+    std::uint16_t factory_kind = 0; // 0 = default factory
+    std::uint16_t reserved = 0;
+    std::uint32_t input_schema_version = 1;
+    std::uint32_t output_schema_version = 1;
     std::uint32_t world_width = 0;
     std::uint32_t world_height = 0;
     std::uint64_t tick_count = 0;
     std::uint64_t simulation_hash = 0;
     std::uint64_t controller_hash = 0;
     std::uint64_t state_hash = 0;
-    std::uint32_t factory_kind = 0; // 0 = default factory
     std::uint64_t factory_seed = 0;
     std::uint64_t config_seed = 0;
 };
@@ -396,15 +441,16 @@ SnapshotError snapshot_restore(SnapshotSource& source,
 - `SnapshotSink`/`SnapshotSource` — единственный I/O boundary; Core не знает о
   файлах, ОС, SDL или ImGui.
 - `snapshot_measure` не пишет и не выделяет память.
-- `snapshot_write` только читает session.
+- `snapshot_write` только читает session; custom factory отвергается
+  `UnsupportedFactory`.
 - `snapshot_validate` требует `rewind`, проверяет весь snapshot и
-  восстанавливает source в начало.
+  восстанавливает source в начало на успехе.
 - `snapshot_restore` требует уже созданный целевой `SimulationSession` с
   matching world dimensions; snapshot-модуль не выделяет память и не меняет
   живой session.
 - `NetworkFactory` function pointer не сериализуется. Snapshot хранит
-  `factory_kind` (0 = default) и `factory_seed`; non-default factory в
-  Stage 03.5 отвергается `UnsupportedFactory`.
+  `factory_kind` (v1: только 0 = default) и `factory_seed`; non-default
+  factory в Stage 03.5 отвергается `UnsupportedFactory`.
 
 ### 5.2.1 Доступ к приватному состоянию
 
@@ -454,7 +500,7 @@ tick_count            u64
 simulation_hash       u64
 controller_hash       u64
 state_hash            u64
-header_checksum       u64
+header_crc32          u32
 ```
 
 После header:
@@ -466,17 +512,40 @@ header_checksum       u64
    - Organism slots: state u8, generation u32; Active organism fields:
      `OrganismId`, `BodyId`, physiology fields, age, alive, intent.
    - `active_organisms`, `tuning` (8 × u32), `tick_count`, `config_seed`
-  (provenance/reset; не влияет на уже сгенерированные cells).
+     (provenance/reset; не влияет на уже сгенерированные cells).
 2. **Controller section**
    - all 32 `NetworkSlot`: state u8, full `OrganismId`, full Network.
    - Network: active counts, topology revision, schema versions, all 64 neuron
      slots (id slot/generation, bias, output, kind, activation, channel,
      flags), all 192 synapse slots (id, from, to, weight, flags, reserved).
-3. Footer checksum (`u64`) over header+payload.
+3. Footer: `footer_crc32` (`u32`).
 
-Секции имеют длины, чтобы валидатор мог проверить отсутствие trailing bytes и
-не выходить за границы. Format version и schema versions проверяются до
-мутаций.
+`total_size` включает header, payload и footer. Секции имеют длины, чтобы
+валидатор мог проверить отсутствие trailing bytes и не выходить за границы.
+Format version и schema versions проверяются до мутаций.
+
+### 5.3.1 Checksum algorithm
+
+Для повреждения/ошибок передачи используется **CRC-32/ISO-HDLC**
+(называемый также CRC-32; полином `0x04C11DB7`, reflected polynomial
+`0xEDB88320`, `init = 0xFFFFFFFF`, refin/refout = true,
+`xorout = 0xFFFFFFFF`). Проверочное значение для ASCII `"123456789"` —
+`0xCBF43926`.
+
+Правила v1:
+
+- байты обрабатываются в порядке их появления в snapshot (serialized order),
+  LSB-first внутри байта (reflected update);
+- `header_crc32` — последние 4 байта header; вычисляется по всем байтам
+  header `[0, header_size - 4)` и **не включает сами 4 байта checksum**;
+- `footer_crc32` — последние 4 байта snapshot; вычисляется по всем байтам
+  `[0, total_size - 4)`, то есть включает header (включая `header_crc32`) и
+  оба payload section;
+- оба CRC хранятся как little-endian `u32`; используются только явные
+  serialized bytes, без raw struct/ABI padding/host-endian;
+- CRC не является криптографической защитой. Его задача — обнаружение
+  случайного повреждения и ошибок передачи. Для сравнения семантического
+  состояния используется отдельный FNV-1a 64 state hash (см. §7), а не CRC.
 
 ### 5.4 Что именно сохраняется
 
@@ -517,25 +586,42 @@ RNG state сейчас не нужен: `Rng` не хранится в Simulatio
 Политика:
 
 1. Caller создаёт **отдельный** `SimulationSession` с matching world dimensions
-   (и default factory) до restore.
-2. `snapshot_validate` полностью читает и проверяет header, section sizes,
-   checksum, schema versions, hashes, World/body/organism invariants, all
-   networks, bindings и bounds. Никакой target state не меняется.
-3. `snapshot_restore` требует seekable source (`rewind`), делает validation
-   pass, затем apply pass в новый target.
-4. Apply не вызывает factory и не делает `Network::clear()`: поля Network
-   копируются точно, включая generations и persistent outputs.
-5. Target должен быть freshly created, без активных организмов и tick
-   history; restore полностью перезаписывает его состояние. World dimensions
-   должны совпадать с header; иначе `TargetMismatch`. Factory target —
-   default (snapshot v1 не поддерживает custom factory). Stored
-   `config_seed`/factory seed восстанавливаются через `SnapshotAccess`.
-6. После apply вычисляются `simulation_hash`, `controller_hash`,
-   `state_hash`; при несовпадении с header target считается invalid
-   (`HashMismatch`), а caller не должен его использовать.
-7. Живой/старый session не модифицируется. Caller заменяет старую session
-   только при успешном restore. Это даёт атомарность на уровне session и
-   сохраняет старый run при ошибке.
+   (и default factory) до restore. Целевой target fresh: без активных
+   организмов и tick history.
+2. Caller гарантирует, что содержимое `SnapshotSource` не изменяется на
+   протяжении всей операции `snapshot_restore` (между validation и apply
+   проходами). Storage-контракт — ответственность caller-а; Core не может
+   обеспечить неизменность произвольного внешнего хранилища.
+3. `snapshot_restore` **сам** выполняет полную validation pass и не полагается
+   на предыдущий вызов `snapshot_validate`. До первой мутации target
+   проверяются magic/version/header size/section sizes, header и footer CRC,
+   schema versions, все структурные ограничения, World/body/organism
+   invariants, networks, bindings и bounds.
+4. Restore требует seekable source (`rewind`) и делает второй (apply) проход.
+   Второй проход **повторно** проверяет header/footer CRC, section sizes,
+   границы полей, структурные ограничения по мере загрузки и итоговые
+   `simulation_hash`, `controller_hash`, `state_hash`.
+5. Если второй проход обнаруживает отличие/повреждение данных, target
+   помечается неинициализированным/непригодным для использования, возвращается
+   `BadChecksum`, `Truncated`, `Invalid*` или `HashMismatch`. Частично
+   заполненный target нельзя использовать и нельзя считать восстановленным.
+6. Apply не вызывает factory и не делает `Network::clear()`: поля Network
+   копируются точно, включая generations и persistent outputs. Factory target
+   — default; `config_seed`/factory seed восстанавливаются через
+   `SnapshotAccess`.
+7. Живой/старый session никогда не модифицируется. Caller заменяет старую
+   session только при успешном restore. Это даёт атомарность на уровне
+   session boundary для корректного неизменного источника; это **не** обещает
+   атомарность произвольного внешнего хранилища, которое может измениться
+   между проходами.
+
+`snapshot_validate` — самостоятельная операция:
+
+- требует `rewind`; при отсутствии — `SourceNotSeekable`;
+- начинает с `rewind`, проверяет полный snapshot и возвращает `SnapshotInfo`;
+- при успехе снова делает `rewind` и оставляет source в начале;
+- при ошибке позиция source не определена; caller должен вызвать `rewind`
+  перед повторным использованием.
 
 Целевой `SimulationSession` должен быть создан с теми же world dimensions.
 Snapshot-модуль не создаёт World vector и не выделяет память; `World` vector
@@ -548,7 +634,7 @@ Snapshot-модуль не создаёт World vector и не выделяет 
 До мутаций проверяется:
 
 - magic, format version, header size, section sizes/trailing bytes;
-- header/footer checksum;
+- header/footer CRC-32/ISO-HDLC по §5.3.1;
 - `input_schema_version`/`output_schema_version` и schema versions всех
   Network;
 - dimensions/cell_count и точный размер cells;
@@ -566,6 +652,8 @@ Snapshot-модуль не создаёт World vector и не выделяет 
   следующим decide); все binding IDs должны быть structurally valid;
 - hashes after restore.
 
+Проверки выполняются в validation pass и повторно в apply pass; target не
+считается валидным до успешного apply pass и совпадения итоговых hashes.
 Invalid snapshot не должен давать частично валидный session.
 
 ## 6. Replay policy
@@ -585,7 +673,30 @@ Invalid snapshot не должен давать частично валидны�
 tick N, после чего продолжаются tick-и. Wall-clock/Desktop speed не входят в
 replay: биология шагает по tick, а не по времени кадра.
 
-### 6.2 Команды
+### 6.2 Внешние события run
+
+Seed, config, factory и число ticks **недостаточны** для replay: caller обязан
+воспроизвести все внешние события, изменяющие Simulation, в том же порядке и
+на тех же tick boundaries:
+
+- создание начальной группы организмов:
+  `spawn_initial_group(initial, count, order)` с точной `Physiology`, count и
+  порядком; либо эквивалентная последовательность `spawn_in_cave`;
+- последующие `spawn_in_cave`/`spawn_initial_group` с точными аргументами;
+- `remove_organism` с точным `OrganismId`;
+- события применяются между ticks, не внутри tick; для каждого события
+  фиксируется `tick_count`, перед которым оно произошло, и его ordinal среди
+  событий этого boundary;
+- события после snapshot restore воспроизводятся только для tick-ов после
+  восстановленного `tick_count`;
+- изменение порядка событий может изменить slot allocation/generation и
+  дальнейший run даже при одинаковом seed.
+
+Формат event log, его файловое представление и API записи остаются за
+пределами Stage 03.5; документ фиксирует требование к replay caller-у.
+Snapshot v1 сохраняет состояние после событий, но не сам event log.
+
+### 6.3 Команды
 
 Current `Simulation` не принимает внешние ActionCommand: команды приходят
 только от injected `Controller`. Поэтому для neural run отдельный command
@@ -598,7 +709,7 @@ Existing `Simulation::tick(Controller&)` остаётся пригодным д�
 через этот интерфейс. В Stage 03.5 такие команды не входят в snapshot format;
 это отдельное диагностическое расширение.
 
-### 6.3 Обнаружение расхождения
+### 6.4 Обнаружение расхождения
 
 Checkpoint — caller-owned fixed data, без динамического контейнера в Core:
 
@@ -622,7 +733,7 @@ struct RunCheckpoint {
 - Snapshot restore сразу проверяет hashes на восстановленном tick; затем
   продолжение сравнивается per-tick.
 
-### 6.4 Порядок
+### 6.5 Порядок
 
 Детерминизм обеспечивается существующим порядком:
 
@@ -730,8 +841,12 @@ not allocate or use dynamic containers.
   session.
 - `snapshot_validate` returns `SnapshotError`; source is left rewinded on
   success.
-- `snapshot_restore` requires matching target; failure leaves old session
-  untouched and target invalid.
+- `snapshot_restore` requires matching target; source must remain unchanged
+  between passes. Failure (including changed source data, bad second-pass CRC,
+  truncation or hash mismatch) leaves old session untouched and target
+  uninitialized/unusable.
+- `snapshot_validate` on success leaves source at start; on failure source
+  position is unspecified and caller must `rewind` before reuse.
 - `Simulation::tick` failure сохраняет существующую частичную/неатомарную
   семантику; `SimulationSession::tick` возвращает `Status`, а replay обязан
   остановиться на этом tick и сообщить ошибку. Rollback нет.
@@ -757,7 +872,13 @@ not allocate or use dynamic containers.
    produce `None` without network mutation.
 6. Factory error/evaluation error behavior under tick: safe `None`, tick
    continues.
-7. Desktop runner integration test (implementation stage): runner uses
+7. `SimulationSession::create` rejects custom factory with a clear
+   `InvalidArgument` before any session work; standalone `NeuralController`
+   still accepts custom factory.
+8. Non-copyable/non-movable `SimulationSession` compile-time checks; reset
+   success resets both Simulation and Controller; reset failure leaves no
+   mixed old-Simulation/new-controller state.
+9. Desktop runner integration test (implementation stage): runner uses
    session, reset resets both, Start/Pause/Reset remains deterministic.
 
 ### 10.2 Snapshot
@@ -779,6 +900,13 @@ not allocate or use dynamic containers.
    leaves target unsafe/uninitialized and never partially valid.
 9. Source without rewind → `SourceNotSeekable`; write sink error → `IoError`.
 10. Snapshot default factory only; custom factory → `UnsupportedFactory`.
+11. CRC-32/ISO-HDLC known check value for `"123456789"`; header CRC excludes
+    its own last 4 bytes; footer CRC covers header and both payload sections.
+12. Corrupt only header / only footer / one payload byte → `BadChecksum`;
+    corrupt structural data with valid CRC → corresponding `Invalid*`/hash
+    error.
+13. A test `SnapshotSource` returns different bytes on the second pass →
+    target invalid, old live session unchanged; no partial recovery accepted.
 
 ### 10.3 Replay and hash
 
@@ -790,8 +918,13 @@ not allocate or use dynamic containers.
 4. Replay from snapshot at tick N matches reference tick N+1...; first
    mismatch reports exact tick.
 5. Replay after session reset from initial config matches reference.
-6. Fixed timestep: Desktop speed/wall time does not affect tick sequence.
-7. No heap/FP/RNG symbols in new Core snapshot/session hot paths; snapshot
+6. Replay with exact external events (initial group, later spawn, remove,
+   exact order/tick boundaries) matches; same seed/ticks with different spawn
+   or removal order diverges and is reported at first divergent tick.
+7. ScriptedController command replay remains a separate diagnostic path; no
+   external ActionCommand stream is needed for NeuralController replay.
+8. Fixed timestep: Desktop speed/wall time does not affect tick sequence.
+9. No heap/FP/RNG symbols in new Core snapshot/session hot paths; snapshot
    callbacks are caller-owned.
 
 ### 10.4 MCU / portability
@@ -837,6 +970,12 @@ not allocate or use dynamic containers.
 - Snapshot includes full World, organisms, Network topology, IDs/generations,
   weights, activations, flags, persistent outputs, bindings and factory
   parameters.
+- Snapshot v1 uses CRC-32/ISO-HDLC with the exact byte coverage in §5.3.1;
+  CRC is damage detection, not cryptographic protection.
+- `SimulationSession` v1 accepts only default factory; custom factory is
+  rejected before session creation.
+- `SimulationSession` is non-copyable/non-movable; reset either fully succeeds
+  or leaves a safe uninitialized session, never a mixed old/new state.
 - Snapshot never serializes raw structs/padding/pointers.
 - Restore validates before applying and never mutates a live session on
   failure.
@@ -856,9 +995,10 @@ not allocate or use dynamic containers.
 2. **Factory seed source.** Default factory сейчас игнорирует seed. Нужно
    решить, будет ли seed браться из `Config.seed`, отдельного session config
    или будущего genome; snapshot должен сохранять фактическое значение.
-3. **Snapshot source/sink and seekability.** Предлагается callback API с
-   обязательным `rewind` для двухфазного restore. Нужно подтвердить, что
-   ReadOnly/stream интерфейс с seek приемлем для MCU/Desktop.
+3. **Snapshot source/sink and seekability.** Контракт v1 требует callback
+   API с `rewind` и неизменным источником между проходами. Остаётся
+   подтвердить, что целевое MCU/Desktop storage это поддерживает; иначе
+   caller должен буферизовать snapshot или потребуется отдельная версия API.
 4. **Atomic restore memory.** Предлагается restore в отдельный fresh
    `SimulationSession`, чтобы не портить live run. На MCU это может требовать
    освобождения старой session; нужно подтвердить стратегию памяти.
@@ -872,5 +1012,8 @@ not allocate or use dynamic containers.
 7. **External command replay.** Для neural run отдельный command stream не
    нужен; для будущих внешних действий потребуется `ReplayController`/
    command log отдельного формата, не часть snapshot v1.
-8. **Snapshot UI/save location.** Полноценный Desktop save/load UI
+8. **External event log format.** Требования к порядку событий зафиксированы,
+   но формат/хранение event log вне Stage 03.5; нужен отдельный дизайн для
+   Desktop/экспериментов.
+9. **Snapshot UI/save location.** Полноценный Desktop save/load UI
    откладывается до Stage 10; Stage 03.5 определяет только Core format.
