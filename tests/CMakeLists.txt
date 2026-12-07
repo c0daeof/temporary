@@ -12,6 +12,7 @@ add_executable(nw_tests
     test_rng.cpp
     test_sensors.cpp
     test_simulation.cpp
+    test_simulation_session.cpp
     test_tick.cpp
     test_tuning_tick.cpp
     test_world.cpp

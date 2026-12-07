@@ -1,0 +1,58 @@
+#ifndef NEURALWORLD_SIMULATION_SESSION_H
+#define NEURALWORLD_SIMULATION_SESSION_H
+
+#include <cstddef>
+#include <cstdint>
+
+#include "neuralworld/config.h"
+#include "neuralworld/neural_controller.h"
+#include "neuralworld/neural_factory.h"
+#include "neuralworld/organism.h"
+#include "neuralworld/physiology_tuning.h"
+#include "neuralworld/simulation.h"
+#include "neuralworld/status.h"
+
+namespace nw {
+
+struct SimulationSessionConfig {
+    Config config{};
+    PhysiologyTuning tuning = kDefaultPhysiologyTuning;
+    NetworkFactory factory{};
+};
+
+class SimulationSession {
+public:
+    SimulationSession() = default;
+    SimulationSession(const SimulationSession&) = delete;
+    SimulationSession& operator=(const SimulationSession&) = delete;
+    SimulationSession(SimulationSession&&) = delete;
+    SimulationSession& operator=(SimulationSession&&) = delete;
+
+    static Status create(const SimulationSessionConfig& config,
+                         SimulationSession& out);
+
+    Status reset();
+    Status tick();
+
+    Status spawn_in_cave(const Physiology& initial, OrganismId& out);
+    Status spawn_initial_group(const Physiology& initial, std::uint32_t count,
+                               OrganismId* out_ids,
+                               std::size_t out_capacity);
+    Status remove_organism(OrganismId id);
+
+    const Simulation& simulation() const noexcept { return simulation_; }
+    const NeuralController& controller() const noexcept { return controller_; }
+
+private:
+    void clear_state() noexcept;
+
+    Config config_{};
+    PhysiologyTuning tuning_{};
+    Simulation simulation_{};
+    NeuralController controller_{};
+    bool initialized_ = false;
+};
+
+} // namespace nw
+
+#endif // NEURALWORLD_SIMULATION_SESSION_H

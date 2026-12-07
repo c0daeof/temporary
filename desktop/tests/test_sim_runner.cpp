@@ -34,18 +34,17 @@ bool nearly_equal(double a, double b) {
     return std::abs(a - b) <= 1e-12;
 }
 
-nw::desktop::SimulationRunner make_runner() {
-    nw::desktop::SimulationRunner runner;
+void init_runner(nw::desktop::SimulationRunner& runner) {
     std::string error;
     check(runner.initialize(error), "runner initialization failed");
     if (!error.empty()) {
         std::fprintf(stderr, "runner error: %s\n", error.c_str());
     }
-    return runner;
 }
 
 void test_paused_start_pause_reset() {
-    nw::desktop::SimulationRunner runner = make_runner();
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
     check(runner.simulation().tick_count() == 0, "initial tick must be zero");
     check(runner.simulation().organism_count() == 8, "demo population must be 8");
 
@@ -73,8 +72,10 @@ void test_paused_start_pause_reset() {
 }
 
 void test_speed_does_not_change_core_time() {
-    nw::desktop::SimulationRunner a = make_runner();
-    nw::desktop::SimulationRunner b = make_runner();
+    nw::desktop::SimulationRunner a;
+    init_runner(a);
+    nw::desktop::SimulationRunner b;
+    init_runner(b);
 
     a.set_speed(1.0);
     b.set_speed(2.0);
@@ -91,7 +92,8 @@ void test_speed_does_not_change_core_time() {
 }
 
 void test_speed_clamping_and_nonfinite() {
-    nw::desktop::SimulationRunner runner = make_runner();
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
 
     runner.set_speed(0.0);
     check(nearly_equal(runner.speed(), nw::desktop::SimulationRunner::kMinSpeed),
@@ -114,7 +116,8 @@ void test_speed_clamping_and_nonfinite() {
 }
 
 void test_wall_dt_rejection_and_clamping() {
-    nw::desktop::SimulationRunner runner = make_runner();
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
     runner.start();
 
     runner.update(-1.0);
@@ -139,7 +142,8 @@ void test_wall_dt_rejection_and_clamping() {
 }
 
 void test_backlog_limit() {
-    nw::desktop::SimulationRunner runner = make_runner();
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
     runner.start();
     nw::desktop::SimulationRunnerTestAccess::set_accumulator(runner, 1000.0);
     runner.update(1e-9);
@@ -154,7 +158,8 @@ void test_backlog_limit() {
 }
 
 void test_reset_while_running() {
-    nw::desktop::SimulationRunner runner = make_runner();
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
     const std::uint64_t initial_hash = runner.simulation().state_hash();
     runner.start();
     runner.update(0.25);

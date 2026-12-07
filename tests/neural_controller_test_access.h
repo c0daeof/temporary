@@ -14,7 +14,15 @@ struct NeuralControllerTestAccess {
     static Network& network(NeuralController& controller, std::uint32_t slot) {
         return controller.slots_[slot].network;
     }
+    static const Network& network(const NeuralController& controller,
+                                  std::uint32_t slot) {
+        return controller.slots_[slot].network;
+    }
     static OrganismId organism(NeuralController& controller,
+                               std::uint32_t slot) {
+        return controller.slots_[slot].organism;
+    }
+    static OrganismId organism(const NeuralController& controller,
                                std::uint32_t slot) {
         return controller.slots_[slot].organism;
     }
@@ -22,11 +30,26 @@ struct NeuralControllerTestAccess {
         return controller.slots_[slot].state ==
                NeuralController::SlotState::Empty;
     }
+    static bool is_empty(const NeuralController& controller,
+                         std::uint32_t slot) {
+        return controller.slots_[slot].state ==
+               NeuralController::SlotState::Empty;
+    }
     static bool is_bound(NeuralController& controller, std::uint32_t slot) {
         return controller.slots_[slot].state ==
                NeuralController::SlotState::Bound;
     }
+    static bool is_bound(const NeuralController& controller,
+                         std::uint32_t slot) {
+        return controller.slots_[slot].state ==
+               NeuralController::SlotState::Bound;
+    }
     static bool is_failed(NeuralController& controller, std::uint32_t slot) {
+        return controller.slots_[slot].state ==
+               NeuralController::SlotState::Failed;
+    }
+    static bool is_failed(const NeuralController& controller,
+                          std::uint32_t slot) {
         return controller.slots_[slot].state ==
                NeuralController::SlotState::Failed;
     }

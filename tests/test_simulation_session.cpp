@@ -1,0 +1,246 @@
+#include "test_framework.h"
+
+#include <array>
+#include <cstdint>
+#include <type_traits>
+
+#include "neural_controller_test_access.h"
+#include "neural_network_test_access.h"
+#include "neuralworld/neural_factory.h"
+#include "neuralworld/physiology_tuning.h"
+#include "neuralworld/simulation_session.h"
+
+namespace {
+
+using nw::Config;
+using nw::Network;
+using nw::NetworkBuildContext;
+using nw::NetworkFactory;
+using nw::NetworkResult;
+using nw::NeuralController;
+using nw::OrganismId;
+using nw::Physiology;
+using nw::SimulationSession;
+using nw::SimulationSessionConfig;
+
+static_assert(!std::is_copy_constructible<SimulationSession>::value,
+              "SimulationSession must not be copy constructible");
+static_assert(!std::is_copy_assignable<SimulationSession>::value,
+              "SimulationSession must not be copy assignable");
+static_assert(!std::is_move_constructible<SimulationSession>::value,
+              "SimulationSession must not be move constructible");
+static_assert(!std::is_move_assignable<SimulationSession>::value,
+              "SimulationSession must not be move assignable");
+
+Config make_config(std::uint32_t width = 256, std::uint32_t height = 128,
+                   std::uint64_t seed = 1) {
+    Config config{};
+    config.world_width = width;
+    config.world_height = height;
+    config.seed = seed;
+    return config;
+}
+
+SimulationSessionConfig make_session_config() {
+    SimulationSessionConfig config{};
+    config.config = make_config();
+    config.tuning = nw::kDefaultPhysiologyTuning;
+    config.factory = NetworkFactory{};
+    return config;
+}
+
+Physiology make_physiology() {
+    Physiology physiology{};
+    physiology.energy = nw::kDefaultPhysiologyTuning.initial_energy;
+    physiology.max_energy = nw::kDefaultPhysiologyTuning.default_max_energy;
+    physiology.health = nw::kDefaultPhysiologyTuning.initial_health;
+    physiology.max_health = nw::kDefaultPhysiologyTuning.default_max_health;
+    physiology.age_ticks = 0;
+    physiology.alive = true;
+    return physiology;
+}
+
+NetworkResult custom_factory(Network& out,
+                             const NetworkBuildContext& context) noexcept {
+    (void)context;
+    out.clear();
+    return NetworkResult{};
+}
+
+bool controller_slots_equal(const NeuralController& a,
+                            const NeuralController& b, std::uint32_t slot) {
+    if (nw::NeuralControllerTestAccess::is_empty(a, slot) !=
+            nw::NeuralControllerTestAccess::is_empty(b, slot) ||
+        nw::NeuralControllerTestAccess::is_bound(a, slot) !=
+            nw::NeuralControllerTestAccess::is_bound(b, slot) ||
+        nw::NeuralControllerTestAccess::is_failed(a, slot) !=
+            nw::NeuralControllerTestAccess::is_failed(b, slot)) {
+        return false;
+    }
+    const OrganismId a_id = nw::NeuralControllerTestAccess::organism(a, slot);
+    const OrganismId b_id = nw::NeuralControllerTestAccess::organism(b, slot);
+    if (a_id.slot != b_id.slot || a_id.generation != b_id.generation) {
+        return false;
+    }
+    const Network& a_network = nw::NeuralControllerTestAccess::network(a, slot);
+    const Network& b_network = nw::NeuralControllerTestAccess::network(b, slot);
+    if (a_network.active_neuron_count() != b_network.active_neuron_count() ||
+        a_network.active_synapse_count() != b_network.active_synapse_count()) {
+        return false;
+    }
+    for (std::uint16_t neuron = 0; neuron < nw::kMaxNeuronsPerNetwork;
+         ++neuron) {
+        if (nw::NetworkTestAccess::neuron(a_network, neuron).output_q8_8 !=
+            nw::NetworkTestAccess::neuron(b_network, neuron).output_q8_8) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+TEST(simulation_session_create_and_tick) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    CHECK_EQ(session.simulation().world().width(), 256u);
+    CHECK_EQ(session.simulation().organism_count(), std::size_t{0});
+    CHECK_EQ(session.simulation().tick_count(), 0u);
+    CHECK(session.tick().ok());
+    CHECK_EQ(session.simulation().tick_count(), 1u);
+    CHECK(session.tick().ok());
+    CHECK_EQ(session.simulation().tick_count(), 2u);
+}
+
+TEST(simulation_session_rejects_invalid_config_and_custom_factory) {
+    SimulationSession invalid;
+    SimulationSessionConfig invalid_config = make_session_config();
+    invalid_config.config.world_width = 0;
+    CHECK(!SimulationSession::create(invalid_config, invalid).ok());
+    CHECK_EQ(invalid.simulation().world().width(), 0u);
+    CHECK(!invalid.tick().ok());
+
+    SimulationSession custom;
+    SimulationSessionConfig custom_config = make_session_config();
+    custom_config.factory = NetworkFactory{&custom_factory, 0};
+    CHECK(!SimulationSession::create(custom_config, custom).ok());
+    CHECK_EQ(custom.simulation().world().width(), 0u);
+
+    SimulationSession before_create;
+    OrganismId id{};
+    CHECK(!before_create.tick().ok());
+    CHECK(!before_create.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(!before_create.remove_organism(OrganismId{0, 1}).ok());
+    CHECK(!before_create.reset().ok());
+}
+
+TEST(simulation_session_spawn_and_neural_binding) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    CHECK(nw::NeuralControllerTestAccess::is_empty(session.controller(), 0));
+
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    CHECK_EQ(id.slot, 0u);
+    CHECK_EQ(id.generation, 1u);
+    CHECK(nw::NeuralControllerTestAccess::is_empty(session.controller(), 0));
+
+    CHECK(session.tick().ok());
+    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 0));
+    const OrganismId bound =
+        nw::NeuralControllerTestAccess::organism(session.controller(), 0);
+    CHECK_EQ(bound.slot, id.slot);
+    CHECK_EQ(bound.generation, id.generation);
+    CHECK_EQ(nw::NeuralControllerTestAccess::network(session.controller(), 0)
+                 .active_neuron_count(),
+             49u);
+
+    CHECK(session.tick().ok());
+    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 0));
+}
+
+TEST(simulation_session_remove_and_reuse_generation) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    std::array<OrganismId, 2> ids{};
+    CHECK(session.spawn_initial_group(make_physiology(), 2, ids.data(),
+                                      ids.size())
+              .ok());
+    CHECK(session.tick().ok());
+    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 0));
+    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 1));
+
+    CHECK(session.remove_organism(ids[0]).ok());
+    OrganismId reused{};
+    CHECK(session.spawn_in_cave(make_physiology(), reused).ok());
+    CHECK_EQ(reused.slot, 0u);
+    CHECK_EQ(reused.generation, 2u);
+    CHECK(session.tick().ok());
+    const OrganismId bound =
+        nw::NeuralControllerTestAccess::organism(session.controller(), 0);
+    CHECK_EQ(bound.generation, 2u);
+    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 0));
+}
+
+TEST(simulation_session_reset_clears_simulation_and_controller) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    std::array<OrganismId, 3> ids{};
+    CHECK(session.spawn_initial_group(make_physiology(), 3, ids.data(),
+                                      ids.size())
+              .ok());
+    CHECK(session.tick().ok());
+    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 0));
+    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 1));
+    CHECK(nw::NeuralControllerTestAccess::is_bound(session.controller(), 2));
+
+    CHECK(session.reset().ok());
+    CHECK_EQ(session.simulation().tick_count(), 0u);
+    CHECK_EQ(session.simulation().organism_count(), std::size_t{0});
+    for (std::uint32_t slot = 0; slot < nw::kMaxOrganisms; ++slot) {
+        CHECK(nw::NeuralControllerTestAccess::is_empty(session.controller(),
+                                                       slot));
+    }
+
+    CHECK(session.tick().ok());
+    CHECK_EQ(session.simulation().tick_count(), 1u);
+}
+
+TEST(simulation_session_null_factory_normalizes) {
+    SimulationSession session;
+    SimulationSessionConfig config = make_session_config();
+    config.factory.build = nullptr;
+    CHECK(SimulationSession::create(config, session).ok());
+    CHECK(session.tick().ok());
+}
+
+TEST(simulation_session_is_deterministic) {
+    SimulationSession first;
+    SimulationSession second;
+    CHECK(SimulationSession::create(make_session_config(), first).ok());
+    CHECK(SimulationSession::create(make_session_config(), second).ok());
+
+    std::array<OrganismId, 2> first_ids{};
+    std::array<OrganismId, 2> second_ids{};
+    CHECK(first.spawn_initial_group(make_physiology(), 2, first_ids.data(),
+                                    first_ids.size())
+              .ok());
+    CHECK(second.spawn_initial_group(make_physiology(), 2, second_ids.data(),
+                                     second_ids.size())
+              .ok());
+    for (std::size_t i = 0; i < first_ids.size(); ++i) {
+        CHECK_EQ(first_ids[i].slot, second_ids[i].slot);
+        CHECK_EQ(first_ids[i].generation, second_ids[i].generation);
+    }
+
+    for (int tick = 0; tick < 6; ++tick) {
+        CHECK(first.tick().ok());
+        CHECK(second.tick().ok());
+        CHECK_EQ(first.simulation().state_hash(),
+                 second.simulation().state_hash());
+        for (std::uint32_t slot = 0; slot < nw::kMaxOrganisms; ++slot) {
+            CHECK(controller_slots_equal(first.controller(),
+                                         second.controller(), slot));
+        }
+    }
+}

@@ -11,6 +11,9 @@ struct NetworkTestAccess {
     static Neuron& neuron(Network& network, std::uint16_t slot) {
         return network.neurons_[slot];
     }
+    static const Neuron& neuron(const Network& network, std::uint16_t slot) {
+        return network.neurons_[slot];
+    }
     static Synapse& synapse(Network& network, std::uint16_t slot) {
         return network.synapses_[slot];
     }

@@ -5,8 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "idle_controller.h"
-#include "neuralworld/simulation.h"
+#include "neuralworld/simulation_session.h"
 
 namespace nw::desktop {
 
@@ -38,7 +37,7 @@ public:
         return executed_ticks_last_update_;
     }
 
-    const Simulation& simulation() const { return simulation_; }
+    const Simulation& simulation() const { return session_.simulation(); }
     const std::vector<OrganismId>& organism_ids() const { return organism_ids_; }
     const std::string& error() const { return error_; }
 
@@ -49,12 +48,12 @@ private:
     bool spawn_demo_organisms(std::string& error);
     void set_error(std::string error);
 
-    Simulation simulation_{};
-    IdleController controller_{};
+    SimulationSession session_{};
     Config config_{};
     PhysiologyTuning tuning_{};
     std::vector<OrganismId> organism_ids_{};
     bool initialized_ = false;
+    bool session_created_ = false;
     bool running_ = false;
     double speed_ = 1.0;
     double accumulator_ticks_ = 0.0;

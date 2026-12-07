@@ -18,6 +18,8 @@ public:
     explicit NeuralController(
         NetworkFactory factory = NetworkFactory{}) noexcept;
 
+    bool configure(NetworkFactory factory) noexcept;
+
     void reset() noexcept;
 
     ActionCommand decide(const Sensors& sensors,

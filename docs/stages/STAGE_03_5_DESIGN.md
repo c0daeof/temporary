@@ -1179,4 +1179,3 @@ Real remaining questions are deferred beyond Stage 03.5 v1:
 5. **MCU snapshot/profile measurement.** Actual RAM, flash and stack numbers
    for the full session/snapshot path, and possible capacity reduction, remain
    Stage 11 measurements.
-

@@ -21,6 +21,19 @@ NeuralController::NeuralController(NetworkFactory factory) noexcept
     }
 }
 
+bool NeuralController::configure(NetworkFactory factory) noexcept {
+    for (const NetworkSlot& slot : slots_) {
+        if (slot.state != SlotState::Empty) {
+            return false;
+        }
+    }
+    if (factory.build == nullptr) {
+        factory.build = &build_default_network;
+    }
+    factory_ = factory;
+    return true;
+}
+
 void NeuralController::reset() noexcept {
     for (NetworkSlot& slot : slots_) {
         slot.network.clear();

@@ -492,3 +492,67 @@ TEST(neural_controller_is_deterministic_for_same_recurrent_sequence) {
         }
     }
 }
+
+TEST(neural_controller_configure_empty_and_repeatable) {
+    NeuralController controller;
+    CHECK(controller.configure(factory_for(&build_echo_network)));
+    CHECK(nw::NeuralControllerTestAccess::is_empty(controller, 0));
+    CHECK(controller.configure(factory_for(&build_recurrent_network)));
+    CHECK(nw::NeuralControllerTestAccess::is_empty(controller, 0));
+
+    const Organism organism = make_organism(0, 1);
+    CHECK(controller.decide(sensors_with_oob_north(), organism).move ==
+          MoveDir::N);
+    CHECK(nw::NeuralControllerTestAccess::is_bound(controller, 0));
+}
+
+TEST(neural_controller_configure_rejected_after_bound) {
+    NeuralController controller(factory_for(&build_echo_network));
+    const Organism organism = make_organism(0, 1);
+    CHECK(controller.decide(neutral_sensors(), organism).move == MoveDir::None);
+    CHECK(nw::NeuralControllerTestAccess::is_bound(controller, 0));
+    const Network& network =
+        nw::NeuralControllerTestAccess::network(controller, 0);
+    const std::uint16_t neurons = network.active_neuron_count();
+    const std::uint16_t synapses = network.active_synapse_count();
+
+    CHECK(!controller.configure(factory_for(&build_recurrent_network)));
+    CHECK(nw::NeuralControllerTestAccess::is_bound(controller, 0));
+    CHECK_EQ(network.active_neuron_count(), neurons);
+    CHECK_EQ(network.active_synapse_count(), synapses);
+}
+
+TEST(neural_controller_configure_rejected_after_failed) {
+    NeuralController controller(factory_for(&build_failing_network));
+    const Organism organism = make_organism(0, 1);
+    CHECK(controller.decide(neutral_sensors(), organism).move == MoveDir::None);
+    CHECK(nw::NeuralControllerTestAccess::is_failed(controller, 0));
+
+    CHECK(!controller.configure(factory_for(&build_echo_network)));
+    CHECK(nw::NeuralControllerTestAccess::is_failed(controller, 0));
+}
+
+TEST(neural_controller_configure_allowed_after_reset) {
+    NeuralController controller(factory_for(&build_echo_network));
+    const Organism organism = make_organism(0, 1);
+    CHECK(controller.decide(neutral_sensors(), organism).move == MoveDir::None);
+    CHECK(nw::NeuralControllerTestAccess::is_bound(controller, 0));
+
+    controller.reset();
+    CHECK(nw::NeuralControllerTestAccess::is_empty(controller, 0));
+    CHECK(controller.configure(factory_for(&build_recurrent_network)));
+    CHECK(controller.decide(sensors_with_oob_north(), organism).move ==
+          MoveDir::N);
+    CHECK(nw::NeuralControllerTestAccess::is_bound(controller, 0));
+}
+
+TEST(neural_controller_configure_normalizes_null_factory) {
+    NeuralController controller(factory_for(&build_echo_network));
+    NetworkFactory null_factory{};
+    null_factory.build = nullptr;
+    CHECK(controller.configure(null_factory));
+    const Organism organism = make_organism(0, 1);
+    CHECK(controller.decide(sensors_with_oob_north(), organism).move ==
+          MoveDir::None);
+    CHECK(nw::NeuralControllerTestAccess::is_bound(controller, 0));
+}

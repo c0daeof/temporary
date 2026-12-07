@@ -9,6 +9,7 @@ add_library(nw_core STATIC
     src/rng.cpp
     src/sensors.cpp
     src/simulation.cpp
+    src/simulation_session.cpp
     src/world.cpp
 )
 

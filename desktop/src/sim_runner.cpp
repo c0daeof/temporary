@@ -51,8 +51,22 @@ bool SimulationRunner::reset(std::string& error) {
 }
 
 bool SimulationRunner::create_world(std::string& error) {
-    const Status status = Simulation::create(config_, tuning_, simulation_);
+    SimulationSessionConfig session_config{};
+    session_config.config = config_;
+    session_config.tuning = tuning_;
+    session_config.factory = NetworkFactory{};
+
+    Status status;
+    if (session_created_) {
+        status = session_.reset();
+    } else {
+        status = SimulationSession::create(session_config, session_);
+        if (status.ok()) {
+            session_created_ = true;
+        }
+    }
     if (!status.ok()) {
+        session_created_ = false;
         error_ = "failed to create simulation: " + status.message;
         error = error_;
         return false;
@@ -62,14 +76,14 @@ bool SimulationRunner::create_world(std::string& error) {
         initialized_ = false;
         return false;
     }
-    last_tick_count_ = simulation_.tick_count();
+    last_tick_count_ = session_.simulation().tick_count();
     return true;
 }
 
 bool SimulationRunner::spawn_demo_organisms(std::string& error) {
     std::array<OrganismId, kDemoOrganismCount> ids{};
     const Physiology initial = demo_physiology(tuning_);
-    const Status status = simulation_.spawn_initial_group(
+    const Status status = session_.spawn_initial_group(
         initial, kDemoOrganismCount, ids.data(), ids.size());
     if (!status.ok()) {
         error_ = "failed to spawn demo organisms: " + status.message;
@@ -115,7 +129,7 @@ void SimulationRunner::update(double wall_dt_seconds) {
         std::min(accumulator_ticks_, SimulationRunner::kMaxAccumulatedTicks);
 
     for (std::uint32_t i = 0; i < ticks; ++i) {
-        const Status status = simulation_.tick(controller_);
+        const Status status = session_.tick();
         if (!status.ok()) {
             set_error("simulation tick failed: " + status.message);
             running_ = false;
@@ -124,7 +138,7 @@ void SimulationRunner::update(double wall_dt_seconds) {
         }
         ++executed_ticks_last_update_;
     }
-    last_tick_count_ = simulation_.tick_count();
+    last_tick_count_ = session_.simulation().tick_count();
 }
 
 void SimulationRunner::set_speed(double speed) {

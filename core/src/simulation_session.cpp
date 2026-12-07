@@ -1,0 +1,120 @@
+#include "neuralworld/simulation_session.h"
+
+#include <utility>
+
+namespace nw {
+
+namespace {
+
+NetworkFactory normalize_factory(NetworkFactory factory) noexcept {
+    if (factory.build == nullptr) {
+        factory.build = &build_default_network;
+    }
+    return factory;
+}
+
+Status invalid_session() {
+    return Status::error(ErrorCode::InvalidArgument,
+                         "simulation session is not initialized");
+}
+
+} // namespace
+
+void SimulationSession::clear_state() noexcept {
+    controller_.reset();
+    simulation_ = Simulation{};
+    config_ = Config{};
+    tuning_ = kDefaultPhysiologyTuning;
+    initialized_ = false;
+}
+
+Status SimulationSession::create(const SimulationSessionConfig& config,
+                                 SimulationSession& out) {
+    if (out.initialized_) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "simulation session is already initialized");
+    }
+
+    NetworkFactory factory = normalize_factory(config.factory);
+    if (factory.build != &build_default_network) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "simulation session v1 supports only default factory");
+    }
+
+    out.config_ = config.config;
+    out.tuning_ = config.tuning;
+    out.controller_.reset();
+    try {
+        const Status status =
+            Simulation::create(out.config_, out.tuning_, out.simulation_);
+        if (!status.ok()) {
+            out.clear_state();
+            return status;
+        }
+        if (!out.controller_.configure(factory)) {
+            out.clear_state();
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "neural controller could not be configured");
+        }
+        out.initialized_ = true;
+        return Status::success();
+    } catch (...) {
+        out.clear_state();
+        throw;
+    }
+}
+
+Status SimulationSession::reset() {
+    if (!initialized_) {
+        return invalid_session();
+    }
+
+    try {
+        const Status status =
+            Simulation::create(config_, tuning_, simulation_);
+        if (!status.ok()) {
+            clear_state();
+            return status;
+        }
+        controller_.reset();
+        initialized_ = true;
+        return Status::success();
+    } catch (...) {
+        clear_state();
+        throw;
+    }
+}
+
+Status SimulationSession::tick() {
+    if (!initialized_) {
+        return invalid_session();
+    }
+    return simulation_.tick(controller_);
+}
+
+Status SimulationSession::spawn_in_cave(const Physiology& initial,
+                                        OrganismId& out) {
+    if (!initialized_) {
+        return invalid_session();
+    }
+    return simulation_.spawn_in_cave(initial, out);
+}
+
+Status SimulationSession::spawn_initial_group(
+    const Physiology& initial, std::uint32_t count, OrganismId* out_ids,
+    std::size_t out_capacity) {
+    if (!initialized_) {
+        return invalid_session();
+    }
+    return simulation_.spawn_initial_group(initial, count, out_ids,
+                                            out_capacity);
+}
+
+Status SimulationSession::remove_organism(OrganismId id) {
+    if (!initialized_) {
+        return invalid_session();
+    }
+    return simulation_.remove_organism(id);
+}
+
+} // namespace nw
