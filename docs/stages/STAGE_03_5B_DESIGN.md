@@ -289,6 +289,36 @@ default config/tuning/Simulation, empty default controller. `snapshot_write`
 и `snapshot_measure` для неинициализированной session возвращают
 `InvalidSession`; state hash остаётся диагностически доступным.
 
+### 4.3 Hash noexcept contract
+
+Фактические объявления Stage 03.5a:
+
+```cpp
+std::uint64_t World::state_hash() const;
+std::uint64_t Simulation::state_hash() const;
+```
+
+Они не объявлены `noexcept`, хотя их loops выполняют только integer mixing,
+доступ к fixed arrays/`std::vector` и не аллоцируют. `NeuralController`/
+`SimulationSession` hash methods предлагаются как `noexcept`.
+
+Решение для реализации Stage 03.5b: изменить объявления существующих
+`World::state_hash()` и `Simulation::state_hash()` на `const noexcept` и
+сохранить новыми методами тот же контракт:
+
+```cpp
+std::uint64_t World::state_hash() const noexcept;
+std::uint64_t Simulation::state_hash() const noexcept;
+std::uint64_t NeuralController::state_hash() const noexcept;
+std::uint64_t SimulationSession::state_hash() const noexcept;
+```
+
+Обоснование: hash loops не содержат allocation, исключений, FP или
+пользовательских callback-ов. Это source-compatible изменение сигнатуры;
+snapshot validation и hash tests могут полагаться на no-throw contract.
+Если реализация откажется менять существующие методы, новые Session hash
+методы не должны обещать `noexcept`; это отдельное архитектурное решение.
+
 ## 5. Snapshot format v1
 
 ### 5.1 Общие правила
@@ -608,6 +638,41 @@ SnapshotError snapshot_restore(SnapshotSource& source,
 - Все функции `noexcept` при non-throwing callbacks и preallocated target.
 - Snapshot module не аллоцирует и не использует dynamic containers.
 
+### 6.2.1 Exact callback semantics
+
+`SnapshotSource` has three mandatory callbacks (`read`, `size`, `rewind`);
+missing/null callback → `InvalidSource`.
+
+`SnapshotSource::read`:
+
+- `Ok` only when the complete requested byte count was filled;
+- partial read must not return `Ok`; the callback must internally retry until
+  full count, EOF, or I/O error;
+- `EndOfStream` means fewer bytes than requested are available;
+- `IoError` means source failure, not EOF;
+- read does not guarantee source position on error except for normal
+  sequential consumption.
+
+`SnapshotSource::size`:
+
+- returns the exact total snapshot byte size;
+- must not change the read position;
+- false result is an invalid source/I/O failure.
+
+`SnapshotSource::rewind`:
+
+- mandatory;
+- `snapshot_validate` calls it before first read and again after successful
+  validation;
+- `snapshot_restore` calls it before validation and again before apply;
+- caller does not need to pre-position the source.
+
+`SnapshotSink::write`:
+
+- `true` only when the complete requested byte count was accepted;
+- `false` is an error even if the backend already wrote a prefix;
+- `snapshot_write` does not claim rollback of partial sink output.
+
 ### 6.3 Internal access seam
 
 Snapshot/hash implementation needs private fields, которые отсутствуют в
@@ -685,22 +750,142 @@ session никогда не передаётся в restore как target.
 
 Validation pass не меняет target.
 
+### 7.2.1 Canonical inactive Network slots
+
+`Network::clear()`, `remove_neuron()` and `remove_synapse()` preserve slot
+generation but clear the payload by assigning `Neuron{}`/`Synapse{}` and then
+restoring `id.generation`. `Network::validate()` skips inactive slots, so
+snapshot validation must check them explicitly.
+
+For every inactive Neuron slot:
+
+- `id.slot == kInvalidNetworkSlot` (0xFFFF);
+- `id.generation` is preserved exactly (including 0, intermediate and
+  `kMaxGeneration`);
+- `bias_q8_8 == 0`;
+- `output_q8_8 == 0`;
+- `kind == NeuronKind::Hidden`;
+- `activation == Activation::Identity`;
+- `channel == 0`;
+- `flags == 0`.
+
+For every inactive Synapse slot:
+
+- `id.slot == kInvalidNetworkSlot`;
+- `id.generation` is preserved exactly;
+- `from` and `to` both equal default `NeuronId{}` (invalid slot, gen 0);
+- `weight_q8_8 == 0`;
+- `flags == 0`;
+- `reserved == 0`.
+
+Generation history must be restored exactly, including retired
+`kMaxGeneration` slots. Snapshot validation rejects arbitrary payload values in
+inactive slots, even if they do not affect current behavior.
+
+### 7.2.2 Persistent neural outputs
+
+`Neuron::output_q8_8` is persistent recurrent state. For active neurons,
+snapshot validation requires normal `evaluate()`-compatible values:
+
+- Input neuron: `output_q8_8 == 0`;
+- Hidden/Output with `Activation::Identity`: `-256 <= output <= +256`;
+- Hidden/Output with `Activation::Relu`: `0 <= output <= +256`.
+
+Inactive neurons require output 0 as above. Bias, weight, channel, kind,
+activation and flags must satisfy the normal Network validator; additional
+persistent `topology_revision` is preserved as any u64 from the serialized
+state, while Empty/Failed networks require revision 0.
+
+### 7.2.3 NetworkSlot state invariants
+
+For controller slot index `i`:
+
+**Empty**
+
+- `organism == OrganismId{}` (`slot=0`, `generation=0`);
+- `network.active_neurons == 0`;
+- `network.active_synapses == 0`;
+- `network.topology_revision == 0`;
+- input/output schema versions == 1;
+- all inactive Neuron/Synapse payloads are canonical;
+- generation history is preserved.
+
+**Bound**
+
+- `organism.slot == i`;
+- `organism.generation != 0`;
+- Network fully valid (`Network::validate() == ok`);
+- active counters/revision/schema and persistent outputs satisfy the normal
+  valid-network rules.
+
+**Failed**
+
+- `organism.slot == i`;
+- `organism.generation != 0`;
+- no active neurons/synapses;
+- active counters == 0;
+- `topology_revision == 0`;
+- schema versions == 1;
+- inactive payloads canonical and generation history preserved.
+
+These rules match `NeuralController::reset()` (clear, Empty),
+`NeuralController::decide()` (Bound), factory/validation failure (clear,
+Failed), and slot reuse with a new generation (clear, then Bound/Failed).
+
+### 7.2.4 Canonical inactive World/Simulation slots
+
+`World::remove_body()` writes `body = Body{}` (x=0, y=0, width=1, height=1),
+sets state Free, preserves generation. `World::add_body()` writes active body
+and increments generation; generation max retires the slot and writes
+`Body{}`. `Simulation::remove_organism()` writes `organism = Organism{}`,
+sets state Free and preserves generation; `allocate_slot()` retires at max
+generation with `Organism{}`.
+
+Snapshot validation therefore requires:
+
+- Free/Retired World body: canonical `Body{0,0,1,1}`; state Free/Retired;
+  generation preserved exactly; `active_bodies` equals active body count;
+- Active World body: `width > 0`, `height > 0`, in-bounds, no cell/body
+  overlap; generation nonzero; state Active;
+- Free/Retired organism: canonical `Organism{}` (default id, invalid BodyId,
+  zero physiology, intent None); generation preserved;
+- Active organism: `id.slot == slot index`, `id.generation == slot
+  generation != 0`, valid BodyId, 3×3 body, `physiology_is_valid`, and body
+  ownership consistent with World;
+- `active_organisms` equals active organism count;
+- `CellType` only Empty/Soil;
+- slot states only Free/Active/Retired (World/Simulation) or
+  Empty/Bound/Failed (Controller);
+- `alive` serialized byte only 0 or 1;
+- `MoveDir` only None/N/NE/E/SE/S/SW/W/NW;
+- `NeuronKind`, `Activation`, channel and flags only valid values;
+- active counters match active slots; inactive payloads are canonical.
+
+`World::state_hash()` and `Simulation::state_hash()` intentionally skip
+inactive payloads/derived counters; snapshot validation must do the stricter
+canonical check separately.
+
 ### 7.3 Apply pass
 
-1. Caller уже держит source в начале (`rewind`).
+1. `snapshot_restore` сам вызывает `rewind` перед apply; caller не обязан
+   предварительно позиционировать source.
 2. Прочитать header повторно, повторно проверить CRC, section sizes, границы
    и schema/version.
-3. Записать World/Simulation/Controller поля в target через `SnapshotAccess`.
+3. **Apply begins at the first write to target.** Before that point all target
+   compatibility checks, header/section validation, CRC, invariants and
+   source-size/rewind checks are complete. No target field is touched during
+   validation.
+4. Записать World/Simulation/Controller поля в target через `SnapshotAccess`.
    Никаких factory/clear; Network поля копируются точно, включая generations
    и persistent outputs.
-4. При чтении каждой секции повторно проверять структурные ограничения и
+5. При чтении каждой секции повторно проверять структурные ограничения и
    границы; любое отличие от validation pass → `SourceChanged`/`BadChecksum`/
    `HashMismatch`.
-5. После apply вычислить `simulation_hash`, `controller_hash`,
+6. После apply вычислить `simulation_hash`, `controller_hash`,
    `state_hash`; сравнить с header.
-6. При успехе оставить target `initialized_ = true`; caller переключает
+7. При успехе оставить target `initialized_ = true`; caller переключает
    active handle/pointer на target.
-7. При любой ошибке после начала apply: target `initialized_ = false`,
+8. При любой ошибке после начала apply: target `initialized_ = false`,
    target считается непригодным; caller не должен его использовать.
    Старая active session не изменяется.
 
@@ -720,8 +905,13 @@ Core не может гарантировать неизменность про�
 - Source changed between passes → `SourceChanged` (или конкретная ошибка
   целостности).
 - Final hashes mismatch → `HashMismatch`.
-- All restore errors leave the old active session untouched and the target
-  unusable.
+- Errors **before apply begins** (header/section/CRC/schema/target
+  compatibility/source-size/structural validation): target is unchanged,
+  remains fresh/initialized, and may be used for another restore attempt.
+- Errors **after apply begins** (first target write): target
+  `initialized_ = false`, is unusable, and requires full
+  `SimulationSession::create(...)` before reuse.
+- In both cases the old active session remains untouched.
 - No automatic rollback/repair of a partially applied target.
 
 ### 7.5 Invalid target after apply failure
@@ -845,6 +1035,9 @@ Validate/apply each read the snapshot twice (two passes) from a seekable source.
 - `reset()` changes hash if generation history remains; deterministic repeat
   reset.
 - Hash does not depend on object address or padding.
+- Compile-time checks: `World::state_hash`, `Simulation::state_hash`,
+  `NeuralController::state_hash` and `SimulationSession::state_hash` are
+  `noexcept` after the Stage 03.5b signature change.
 
 ### 10.3 Session hash
 
@@ -910,6 +1103,19 @@ Validate/apply each read the snapshot twice (two passes) from a seekable source.
 - Old live session unchanged after every restore failure.
 - Target after failure cannot be ticked as a valid session (`initialized_`
   false or equivalent invalid state).
+- Inactive Network slots with nonzero bias/output/kind/activation/channel/
+  flags or nondefault Synapse endpoints/weight/flags/reserved are rejected
+  even when `Network::validate()` would skip them.
+- Generation history, including retired `kMaxGeneration`, round-trips exactly.
+- Input neuron nonzero `output_q8_8` is rejected; Identity/ReLU outputs outside
+  [-256,256]/[0,256] are rejected.
+- Empty slot with nonzero organism or active topology is rejected; Failed
+  slot with active topology/counters is rejected; Bound slot with slot-index/
+  generation mismatch is rejected.
+- Free/Retired World/Simulation payload deviations are rejected; active
+  counters must match active slots.
+- Unknown CellType/SlotState/NeuronKind/Activation/MoveDir values and alive
+  bytes other than 0/1 are rejected.
 
 ### 10.6 Replay regression
 
