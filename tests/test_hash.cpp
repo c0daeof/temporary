@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 
 #include "neuralworld/hash.h"
 
@@ -71,4 +72,58 @@ TEST(fnv1a64_integer_encoding_is_little_endian) {
     const std::array<std::uint8_t, 2> expected_signed{{0xFFU, 0xFFU}};
     signed_bytes.update_bytes(expected_signed.data(), expected_signed.size());
     CHECK_EQ(signed_value.value(), signed_bytes.value());
+}
+
+TEST(fnv1a64_u8_and_bool_encoding) {
+    nw::Fnv1a64 u8_value;
+    u8_value.update_u8(static_cast<std::uint8_t>(0xA5));
+    nw::Fnv1a64 u8_byte;
+    u8_byte.update_byte(static_cast<std::uint8_t>(0xA5));
+    CHECK_EQ(u8_value.value(), u8_byte.value());
+
+    nw::Fnv1a64 false_value;
+    false_value.update_bool(false);
+    nw::Fnv1a64 false_byte;
+    false_byte.update_byte(static_cast<std::uint8_t>(0));
+    CHECK_EQ(false_value.value(), false_byte.value());
+
+    nw::Fnv1a64 true_value;
+    true_value.update_bool(true);
+    nw::Fnv1a64 true_byte;
+    true_byte.update_byte(static_cast<std::uint8_t>(1));
+    CHECK_EQ(true_value.value(), true_byte.value());
+}
+
+TEST(fnv1a64_i16_extremes_and_streaming) {
+    struct Case {
+        std::int16_t value;
+        std::array<std::uint8_t, 2> bytes;
+    };
+    const std::array<Case, 3> cases{{
+        {-1, {{0xFFU, 0xFFU}}},
+        {std::numeric_limits<std::int16_t>::min(), {{0x00U, 0x80U}}},
+        {std::numeric_limits<std::int16_t>::max(), {{0xFFU, 0x7FU}}},
+    }};
+    for (const Case& item : cases) {
+        nw::Fnv1a64 value_hash;
+        value_hash.update_i16(item.value);
+        nw::Fnv1a64 bytes_hash;
+        bytes_hash.update_bytes(item.bytes.data(), item.bytes.size());
+        CHECK_EQ(value_hash.value(), bytes_hash.value());
+    }
+
+    nw::Fnv1a64 stream;
+    stream.update_u8(static_cast<std::uint8_t>(0x70));
+    stream.update_bool(false);
+    stream.update_bool(true);
+    stream.update_i16(-1);
+    stream.update_i16(std::numeric_limits<std::int16_t>::min());
+    stream.update_i16(std::numeric_limits<std::int16_t>::max());
+
+    nw::Fnv1a64 expected;
+    const std::array<std::uint8_t, 9> bytes{{
+        0x70U, 0x00U, 0x01U, 0xFFU, 0xFFU, 0x00U, 0x80U, 0xFFU, 0x7FU,
+    }};
+    expected.update_bytes(bytes.data(), bytes.size());
+    CHECK_EQ(stream.value(), expected.value());
 }

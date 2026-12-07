@@ -32,6 +32,14 @@ using nw::SynapseId;
 static_assert(noexcept(std::declval<const NeuralController&>().state_hash()),
               "NeuralController::state_hash must be noexcept");
 
+std::uint64_t check_hash_changed(const NeuralController& controller,
+                                 std::uint64_t previous) {
+    const std::uint64_t changed = controller.state_hash();
+    CHECK_NE(changed, previous);
+    CHECK_EQ(controller.state_hash(), changed);
+    return changed;
+}
+
 int controlled_factory_calls = 0;
 
 Organism make_organism(std::uint32_t slot, std::uint32_t generation,
@@ -730,4 +738,46 @@ TEST(neural_controller_state_hash_empty_slot_persistent_state) {
     const std::uint64_t before = controller.state_hash();
     nw::NetworkTestAccess::neuron(network, 0).id.generation = 4;
     CHECK_NE(controller.state_hash(), before);
+}
+
+TEST(neural_controller_state_hash_neuron_id_sensitivity) {
+    NeuralController controller;
+    const Organism organism = make_organism(0, 1);
+    CHECK(controller.decide(neutral_sensors(), organism).move == MoveDir::None);
+    Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
+    nw::Neuron& neuron = nw::NetworkTestAccess::neuron(network, 0);
+    std::uint64_t previous = controller.state_hash();
+
+    neuron.id.slot = 2;
+    previous = check_hash_changed(controller, previous);
+
+    neuron.id.generation = 5;
+    (void)check_hash_changed(controller, previous);
+}
+
+TEST(neural_controller_state_hash_synapse_id_and_endpoint_sensitivity) {
+    NeuralController controller(factory_for(&build_echo_network));
+    const Organism organism = make_organism(0, 1);
+    CHECK(controller.decide(neutral_sensors(), organism).move == MoveDir::None);
+    Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
+    nw::Synapse& synapse = nw::NetworkTestAccess::synapse(network, 0);
+    std::uint64_t previous = controller.state_hash();
+
+    synapse.id.slot = 4;
+    previous = check_hash_changed(controller, previous);
+
+    synapse.id.generation = 7;
+    previous = check_hash_changed(controller, previous);
+
+    synapse.from.slot = 3;
+    previous = check_hash_changed(controller, previous);
+
+    synapse.from.generation = 8;
+    previous = check_hash_changed(controller, previous);
+
+    synapse.to.slot = 5;
+    previous = check_hash_changed(controller, previous);
+
+    synapse.to.generation = 9;
+    (void)check_hash_changed(controller, previous);
 }
