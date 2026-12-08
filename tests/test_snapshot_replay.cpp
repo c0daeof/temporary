@@ -33,7 +33,11 @@ struct CaptureSink {
                       std::size_t size) noexcept {
         auto* sink = static_cast<CaptureSink*>(context);
         const auto* source = static_cast<const std::uint8_t*>(data);
-        sink->bytes.insert(sink->bytes.end(), source, source + size);
+        try {
+            sink->bytes.insert(sink->bytes.end(), source, source + size);
+        } catch (...) {
+            return false;
+        }
         return true;
     }
 };
