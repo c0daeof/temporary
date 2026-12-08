@@ -283,6 +283,19 @@ const Item* World::item(ItemId id) const {
     return slot == nullptr ? nullptr : &slot->item;
 }
 
+bool World::item_id_at_slot(std::size_t slot, ItemId& out) const {
+    out = ItemId{};
+    if (slot >= nw::kMaxItems) {
+        return false;
+    }
+    const ItemSlot& entry = item_slots_[slot];
+    if (entry.state != SlotState::Active) {
+        return false;
+    }
+    out = entry.item.id;
+    return true;
+}
+
 bool World::item_is_carried(ItemId id) const {
     const ItemSlot* slot = find_item_slot(id);
     return slot != nullptr && slot->carried;

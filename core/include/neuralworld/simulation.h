@@ -59,6 +59,9 @@ public:
     // consistency requires every valid inventory ID to be active and carried.
     std::int64_t inventory_mass(OrganismId id) const noexcept;
     bool inventory_is_consistent(OrganismId id) const noexcept;
+    // Global ownership check: each active item is either ground and unclaimed,
+    // or carried and referenced by exactly one inventory slot.
+    bool inventory_ownership_is_consistent() const noexcept;
 
     // Full deterministic biological tick. Controller is injected per call and
     // never stored. See docs/architecture/SIMULATION.md for the phase order and

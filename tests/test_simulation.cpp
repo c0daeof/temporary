@@ -12,6 +12,7 @@
 #include "neuralworld/physiology_tuning.h"
 #include "neuralworld/simulation.h"
 #include "neuralworld/world.h"
+#include "inventory_test_access.h"
 #include "simulation_test_access.h"
 #include "world_test_access.h"
 
@@ -62,6 +63,17 @@ public:
 private:
     nw::MoveDir direction_ = nw::MoveDir::None;
 };
+
+void clear_world(Simulation& simulation) {
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    for (std::uint32_t y = 0; y < world.height(); ++y) {
+        for (std::uint32_t x = 0; x < world.width(); ++x) {
+            (void)nw::WorldTestAccess::set_cell(world, static_cast<int>(x),
+                                                static_cast<int>(y),
+                                                nw::CellType::Empty);
+        }
+    }
+}
 
 bool rects_overlap(const nw::Body& a, const nw::Body& b) {
     const std::int64_t ax0 = a.x;
@@ -651,4 +663,128 @@ TEST(simulation_inventory_consistency_rejects_ground_and_stale_ids) {
     CHECK(simulation.remove_item(item).ok());
     CHECK(!simulation.inventory_is_consistent(organism->id));
     CHECK(!simulation.tick(idle).ok());
+}
+
+
+TEST(simulation_inventory_ownership_rejects_duplicates_and_ownerless_items) {
+    const nw::Config config = make_config(32, 32, 24);
+    nw::PhysiologyTuning tuning = nw::kDefaultPhysiologyTuning;
+    Simulation simulation;
+    CHECK(Simulation::create(config, tuning, simulation).ok());
+    clear_world(simulation);
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 1, 8, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* first =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    nw::Organism* second =
+        nw::SimulationTestAccess::organism_slot(simulation, 1);
+    CHECK(first != nullptr);
+    CHECK(second != nullptr);
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+
+    nw::ItemId carried{};
+    CHECK(simulation.spawn_item(make_test_item(), 20, 20, carried).ok());
+    nw::WorldTestAccess::set_item_carried(world, carried, true);
+    CHECK(first->inventory.add(carried));
+    CHECK(simulation.inventory_ownership_is_consistent());
+
+    // The same carried ItemId in a second organism is rejected.
+    CHECK(second->inventory.add(carried));
+    CHECK(!simulation.inventory_ownership_is_consistent());
+    CHECK(second->inventory.remove(carried));
+    CHECK(simulation.inventory_ownership_is_consistent());
+
+    // A carried item with no inventory owner is rejected.
+    nw::ItemId ownerless{};
+    CHECK(simulation.spawn_item(make_test_item(), 21, 20, ownerless).ok());
+    nw::WorldTestAccess::set_item_carried(world, ownerless, true);
+    CHECK(!simulation.inventory_ownership_is_consistent());
+    CHECK(first->inventory.add(ownerless));
+    CHECK(simulation.inventory_ownership_is_consistent());
+
+    // A ground item placed in inventory is rejected.
+    nw::ItemId ground{};
+    CHECK(simulation.spawn_item(make_test_item(), 22, 20, ground).ok());
+    CHECK(first->inventory.add(ground));
+    CHECK(!simulation.inventory_ownership_is_consistent());
+    CHECK(first->inventory.remove(ground));
+
+    // A carried item referenced by a stale ID is rejected after removal.
+    CHECK(simulation.remove_item(carried).ok());
+    CHECK(!simulation.inventory_ownership_is_consistent());
+}
+
+TEST(simulation_inventory_ownership_rejects_duplicate_in_one_inventory) {
+    const nw::Config config = make_config(32, 32, 25);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    clear_world(simulation);
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    nw::ItemId item{};
+    CHECK(simulation.spawn_item(make_test_item(), 20, 20, item).ok());
+    nw::WorldTestAccess::set_item_carried(world, item, true);
+    CHECK(organism->inventory.add(item));
+    CHECK(simulation.inventory_ownership_is_consistent());
+    nw::InventoryTestAccess::set_slot(organism->inventory, 1, item);
+    CHECK(!simulation.inventory_ownership_is_consistent());
+}
+
+TEST(simulation_tick_rejects_inconsistent_inventory_before_mutation) {
+    const nw::Config config = make_config(32, 32, 26);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    clear_world(simulation);
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    nw::ItemId item{};
+    CHECK(simulation.spawn_item(make_test_item(), 20, 20, item).ok());
+    CHECK(organism->inventory.add(item)); // ground item in inventory
+
+    const std::uint64_t hash_before = simulation.state_hash();
+    const std::uint64_t tick_before = simulation.tick_count();
+    StepController idle(nw::MoveDir::None);
+    CHECK(!simulation.tick(idle).ok());
+    CHECK_EQ(simulation.state_hash(), hash_before);
+    CHECK_EQ(simulation.tick_count(), tick_before);
+}
+
+TEST(simulation_inventory_ownership_accepts_valid_ground_and_carried) {
+    const nw::Config config = make_config(32, 32, 27);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    clear_world(simulation);
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+
+    nw::ItemId ground{};
+    CHECK(simulation.spawn_item(make_test_item(), 20, 20, ground).ok());
+    CHECK(world.item_at(20, 20, nullptr));
+    nw::ItemId carried{};
+    CHECK(simulation.spawn_item(make_test_item(), 21, 20, carried).ok());
+    nw::WorldTestAccess::set_item_carried(world, carried, true);
+    CHECK(organism->inventory.add(carried));
+    CHECK(!world.item_at(21, 20, nullptr));
+    CHECK(simulation.inventory_ownership_is_consistent());
+    StepController idle(nw::MoveDir::None);
+    CHECK(simulation.tick(idle).ok());
+    CHECK_EQ(organism->phys.age_ticks, 1U);
 }

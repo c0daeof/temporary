@@ -422,7 +422,11 @@ public:
 - `Simulation::inventory_is_consistent(OrganismId)` проверяет active/carried
   IDs и отсутствие дублей;
 - item не может одновременно быть ground и inventory: `World` хранит
-  `carried` flag, `item_at` игнорирует carried items.
+  `carried` flag, `item_at` игнорирует carried items;
+- `Simulation::inventory_ownership_is_consistent()` проверяет глобально все
+  active organisms, inventory slots и item slots: carried item должен иметь
+  ровно одного владельца, ground item не должен быть в inventory, а
+  ownerless/stale/duplicate IDs отклоняются.
 
 Stage 04.2 **не** реализует pickup/drop/eat. Inventory API предназначен для
 проверки структуры и будущих Stage 04.3–04.4 действий. `kInventoryCapacity=4`
@@ -855,8 +859,9 @@ MCU RAM в Stage 11. Не объявлять 18 hidden slots достаточн�
 
 Дополнительно Stage 04.2:
 
-- preflight проверяет `inventory_is_consistent` для каждого Active
-  организма;
+- preflight сначала проверяет
+  `inventory_ownership_is_consistent` глобально, затем локальную
+  согласованность каждого Active организма;
 - перед physiology считается `inventory_mass` через ItemId references;
 - `advance_physiology` получает carried mass и moved flag;
 - fatigue увеличивается на successful move от `fatigue_per_move` и carried
@@ -973,7 +978,18 @@ Stage 04.2 transitional behavior:
   hash mismatch;
 - v2 остаётся Stage 04.6.
 
-### 6.3 Snapshot v2
+### 6.3 Final snapshot version policy (Stage 04.6)
+
+Однозначное решение для последующего перехода:
+
+- Stage 04.6 реализует Snapshot **v2 как единственный актуальный формат**;
+- после перехода Snapshot v1 **отклоняется** (`UnsupportedVersion`);
+- старые v1-сохранения **не мигрируются** и **не поддерживаются**;
+- конвертер v1 → v2 не создаётся;
+- обязательное диагностическое чтение v1 не проектируется;
+- Stage 04.2 v1 guard — временная мера до v2, а не обещание совместимости.
+
+### 6.4 Snapshot v2 design details
 
 Предлагаемая стратегия:
 
@@ -1006,7 +1022,7 @@ Stage 04.2 transitional behavior:
 Точные offsets/размеры v2 будут зафиксированы в implementation design перед
 кодом; формат v1 не меняется.
 
-### 6.4 Snapshot/restore tests
+### 6.5 Snapshot/restore tests
 
 Нужны:
 
@@ -1020,7 +1036,7 @@ Stage 04.2 transitional behavior:
 - source mutation и atomicity;
 - snapshot replay tests обновляются для v2.
 
-### 6.5 Desktop read-only access
+### 6.6 Desktop read-only access
 
 Desktop не должен получать mutable-доступ к World/Simulation. Минимальные
 read-only данные для визуализации и инспектора:
@@ -1137,6 +1153,8 @@ physics tests pass with item-aware extensions.
 Тесты:
 
 - inventory capacity/duplicate/invalid/stale;
+- global ownership: duplicates across organisms/slots, ownerless carried,
+  ground-in-inventory and stale references;
 - inventory mass and consistency;
 - fatigue validation/clamps/accumulation/recovery/load;
 - hash includes fatigue/inventory;

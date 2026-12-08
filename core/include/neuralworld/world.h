@@ -102,6 +102,7 @@ public:
     Status remove_item_deferred(ItemId id);
     Status update_item(ItemId id, const ItemValue& value);
     const Item* item(ItemId id) const; // nullptr for invalid or stale id
+    bool item_id_at_slot(std::size_t slot, ItemId& out) const;
     bool item_at(int x, int y, ItemId* out = nullptr) const;
     // True iff id is an active item with carried location. A carried item is
     // not visible to item_at() or ground placement.

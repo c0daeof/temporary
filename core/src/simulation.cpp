@@ -350,6 +350,49 @@ bool Simulation::inventory_is_consistent(OrganismId id) const noexcept {
     return true;
 }
 
+bool Simulation::inventory_ownership_is_consistent() const noexcept {
+    std::array<std::uint8_t, nw::kMaxItems> claimed{};
+    for (std::uint32_t organism_slot = 0; organism_slot < nw::kMaxOrganisms;
+         ++organism_slot) {
+        const OrganismSlot& slot = organism_slots_[organism_slot];
+        if (slot.state != SlotState::Active) {
+            continue;
+        }
+        for (std::size_t inventory_slot = 0;
+             inventory_slot < slot.organism.inventory.capacity();
+             ++inventory_slot) {
+            const ItemId item_id = slot.organism.inventory.at(inventory_slot);
+            if (!item_id.is_valid()) {
+                continue;
+            }
+            if (item_id.slot >= nw::kMaxItems ||
+                world_.item(item_id) == nullptr ||
+                !world_.item_is_carried(item_id)) {
+                return false;
+            }
+            if (claimed[item_id.slot] != 0) {
+                return false;
+            }
+            claimed[item_id.slot] = 1;
+        }
+    }
+
+    for (std::size_t item_slot = 0; item_slot < nw::kMaxItems; ++item_slot) {
+        ItemId item_id{};
+        if (!world_.item_id_at_slot(item_slot, item_id)) {
+            continue;
+        }
+        const bool carried = world_.item_is_carried(item_id);
+        if (carried && claimed[item_slot] == 0) {
+            return false;
+        }
+        if (!carried && claimed[item_slot] != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 Status Simulation::move_phase(
     const std::array<ActionCommand, nw::kMaxOrganisms>& commands,
     const std::array<std::uint8_t, nw::kMaxOrganisms>& present,
@@ -448,7 +491,12 @@ Status Simulation::tick(Controller& controller) {
                              "simulation is not initialized");
     }
 
-    // Preflight validation (read-only, includes dead organisms).
+    // Preflight validation (read-only, includes dead organisms). Check global
+    // item ownership before any organism or World mutation.
+    if (!inventory_ownership_is_consistent()) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "inconsistent item ownership");
+    }
     for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
         const OrganismSlot& slot = organism_slots_[i];
         if (slot.state != SlotState::Active) {

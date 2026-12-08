@@ -9,6 +9,8 @@
 
 namespace nw {
 
+struct InventoryTestAccess;
+
 inline constexpr std::uint8_t kInventoryCapacity = 4;
 
 // Fixed-size inventory of item references. Empty slots contain an invalid
@@ -80,6 +82,8 @@ public:
     void clear() { slots_ = {}; }
 
 private:
+    friend struct InventoryTestAccess;
+
     std::array<ItemId, kInventoryCapacity> slots_{};
 };
 
