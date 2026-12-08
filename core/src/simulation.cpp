@@ -475,7 +475,7 @@ Status Simulation::tick(Controller& controller) {
     return Status::success();
 }
 
-std::uint64_t Simulation::state_hash() const {
+std::uint64_t Simulation::state_hash() const noexcept {
     std::uint64_t hash = kFnvOffsetBasis;
     mix_u64(hash, world_.state_hash());
     mix_u64(hash, tick_count_);

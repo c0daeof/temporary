@@ -53,7 +53,7 @@ public:
     // failure contract.
     Status tick(Controller& controller);
 
-    std::uint64_t state_hash() const;
+    std::uint64_t state_hash() const noexcept;
 
 private:
     enum class SlotState : std::uint8_t {

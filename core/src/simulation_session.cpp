@@ -2,9 +2,15 @@
 
 #include <utility>
 
+#include "neuralworld/hash.h"
+
 namespace nw {
 
 namespace {
+
+constexpr std::uint8_t kSessionHashSimuDomain[] = {'S', 'I', 'M', 'U'};
+constexpr std::uint8_t kSessionHashNeurDomain[] = {'N', 'E', 'U', 'R'};
+constexpr std::uint16_t kSessionHashSchemaVersion = 1;
 
 NetworkFactory normalize_factory(NetworkFactory factory) noexcept {
     if (factory.build == nullptr) {
@@ -90,6 +96,28 @@ Status SimulationSession::tick() {
         return invalid_session();
     }
     return simulation_.tick(controller_);
+}
+
+std::uint64_t SimulationSession::simulation_hash() const noexcept {
+    return simulation_.state_hash();
+}
+
+std::uint64_t SimulationSession::controller_hash() const noexcept {
+    return controller_.state_hash();
+}
+
+std::uint64_t SimulationSession::state_hash() const noexcept {
+    Fnv1a64 hash;
+    hash.update_u16(kSessionHashSchemaVersion);
+    hash.update_u8(initialized_ ? 1U : 0U);
+    hash.update_u64(config_.seed);
+
+    hash.update_bytes(kSessionHashSimuDomain, sizeof(kSessionHashSimuDomain));
+    hash.update_u64(simulation_hash());
+
+    hash.update_bytes(kSessionHashNeurDomain, sizeof(kSessionHashNeurDomain));
+    hash.update_u64(controller_hash());
+    return hash.value();
 }
 
 Status SimulationSession::spawn_in_cave(const Physiology& initial,

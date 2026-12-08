@@ -94,7 +94,7 @@ public:
     // byte order.
     // No pointers or addresses are used. Diagnostic/test aid only, not a save
     // format.
-    std::uint64_t state_hash() const;
+    std::uint64_t state_hash() const noexcept;
 
 private:
     enum class SlotState : std::uint8_t {

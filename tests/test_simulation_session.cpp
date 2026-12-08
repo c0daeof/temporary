@@ -6,8 +6,11 @@
 #include <utility>
 
 #include "neural_controller_test_access.h"
+#include "simulation_test_access.h"
+#include "world_test_access.h"
 #include "simulation_session_test_access.h"
 #include "neural_network_test_access.h"
+#include "neuralworld/hash.h"
 #include "neuralworld/neural_factory.h"
 #include "neuralworld/physiology_tuning.h"
 #include "neuralworld/simulation_session.h"
@@ -21,8 +24,11 @@ using nw::NetworkFactory;
 using nw::NetworkResult;
 using nw::NeuralController;
 using nw::OrganismId;
+using nw::CellType;
 using nw::Physiology;
+using nw::Simulation;
 using nw::SimulationSession;
+using nw::World;
 using nw::SimulationSessionConfig;
 
 static_assert(!std::is_copy_constructible<SimulationSession>::value,
@@ -44,6 +50,17 @@ struct has_public_controller<
 
 static_assert(!has_public_controller<SimulationSession>::value,
               "SimulationSession must not expose NeuralController");
+
+static_assert(noexcept(std::declval<const SimulationSession&>().simulation_hash()),
+              "SimulationSession::simulation_hash must be noexcept");
+static_assert(noexcept(std::declval<const SimulationSession&>().controller_hash()),
+              "SimulationSession::controller_hash must be noexcept");
+static_assert(noexcept(std::declval<const SimulationSession&>().state_hash()),
+              "SimulationSession::state_hash must be noexcept");
+static_assert(noexcept(std::declval<const nw::World&>().state_hash()),
+              "World::state_hash must be noexcept");
+static_assert(noexcept(std::declval<const nw::Simulation&>().state_hash()),
+              "Simulation::state_hash must be noexcept");
 
 Config make_config(std::uint32_t width = 256, std::uint32_t height = 128,
                    std::uint64_t seed = 1) {
@@ -256,4 +273,103 @@ TEST(simulation_session_is_deterministic) {
                                          nw::SimulationSessionTestAccess::controller(second), slot));
         }
     }
+}
+
+TEST(simulation_session_hash_delegates_and_is_stable) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    CHECK_EQ(session.simulation_hash(), session.simulation().state_hash());
+    CHECK_EQ(session.controller_hash(),
+             nw::SimulationSessionTestAccess::controller(session).state_hash());
+
+    const std::uint64_t first = session.state_hash();
+    CHECK_EQ(session.state_hash(), first);
+    CHECK(session.tick().ok());
+    CHECK_NE(session.state_hash(), first);
+}
+
+TEST(simulation_session_hash_expected_encoding) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    const Config& config = nw::SimulationSessionTestAccess::config(session);
+
+    nw::Fnv1a64 expected;
+    expected.update_u16(1);
+    expected.update_u8(static_cast<std::uint8_t>(1));
+    expected.update_u64(config.seed);
+    const std::array<std::uint8_t, 4> simu{{
+        static_cast<std::uint8_t>('S'), static_cast<std::uint8_t>('I'),
+        static_cast<std::uint8_t>('M'), static_cast<std::uint8_t>('U')}};
+    expected.update_bytes(simu.data(), simu.size());
+    expected.update_u64(session.simulation_hash());
+    const std::array<std::uint8_t, 4> neur{{
+        static_cast<std::uint8_t>('N'), static_cast<std::uint8_t>('E'),
+        static_cast<std::uint8_t>('U'), static_cast<std::uint8_t>('R')}};
+    expected.update_bytes(neur.data(), neur.size());
+    expected.update_u64(session.controller_hash());
+
+    CHECK_EQ(expected.value(), session.state_hash());
+}
+
+TEST(simulation_session_hash_uninitialized_and_initialized) {
+    SimulationSession empty;
+    const std::uint64_t first = empty.state_hash();
+    CHECK_EQ(empty.state_hash(), first);
+
+    SimulationSession initialized;
+    CHECK(SimulationSession::create(make_session_config(), initialized).ok());
+    CHECK_NE(empty.state_hash(), initialized.state_hash());
+}
+
+TEST(simulation_session_hash_config_sensitivity) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    Config& config = nw::SimulationSessionTestAccess::config(session);
+    const std::uint64_t first = session.state_hash();
+
+    config.seed += 1;
+    const std::uint64_t seed_changed = session.state_hash();
+    CHECK_NE(seed_changed, first);
+
+    config.log_level = nw::LogLevel::Debug;
+    CHECK_EQ(session.state_hash(), seed_changed);
+}
+
+TEST(simulation_session_hash_simulation_and_world_sensitivity) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    Simulation& simulation = nw::SimulationSessionTestAccess::simulation(session);
+    const std::uint64_t first = session.state_hash();
+
+    nw::SimulationTestAccess::set_tick_count(simulation, 9);
+    const std::uint64_t tick_changed = session.state_hash();
+    CHECK_NE(tick_changed, first);
+
+    World& world = nw::SimulationTestAccess::world_mut(simulation);
+    const CellType original = world.cell(0, 0);
+    const CellType changed =
+        original == CellType::Soil ? CellType::Empty : CellType::Soil;
+    CHECK(nw::WorldTestAccess::set_cell(world, 0, 0, changed));
+    CHECK_NE(session.state_hash(), tick_changed);
+}
+
+TEST(simulation_session_hash_controller_sensitivity) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    NeuralController& controller =
+        nw::SimulationSessionTestAccess::controller(session);
+    const std::uint64_t first = session.state_hash();
+
+    Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
+    nw::NetworkTestAccess::neuron(network, 0).output_q8_8 = 7;
+    CHECK_NE(session.state_hash(), first);
+}
+
+TEST(simulation_session_hash_spawn_sensitivity) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    const std::uint64_t first = session.state_hash();
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    CHECK_NE(session.state_hash(), first);
 }

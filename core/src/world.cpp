@@ -371,7 +371,7 @@ Status World::move_body(BodyId id, int new_x, int new_y) {
     return stabilize();
 }
 
-std::uint64_t World::state_hash() const {
+std::uint64_t World::state_hash() const noexcept {
     // True byte-wise FNV-1a 64 over a fixed little-endian encoding of the
     // world state. Diagnostic/test aid only.
     std::uint64_t hash = 14695981039346656037ULL;

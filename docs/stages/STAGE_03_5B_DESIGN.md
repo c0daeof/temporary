@@ -1,13 +1,13 @@
 # NeuralWorld — Stage 03.5b: Neural State Hash, Session Hash, Snapshot and Restore
 
-Версия: 1.1 (design + Stage 03.5b.1 implementation sync).
+Версия: 1.2 (design + Stage 03.5b.1/03.5b.2 implementation sync).
 Базовая контрольная точка: `c9c5cb3f29c411f9f1b6366ea00c690bdfd2d298`.
 Ветка: `main`.
 
-Статус: Stage 03.5b.1 (`Fnv1a64` и `NeuralController::state_hash()`)
-реализован и проверен. Остальные части Stage 03.5b — combined session hash,
-snapshot writer/reader, validation/restore и replay — пока не реализованы и
-остаются design-only.
+Статус: Stage 03.5b.1 (`Fnv1a64` и `NeuralController::state_hash()`) и
+Stage 03.5b.2 (combined SimulationSession hash и `noexcept`-контракт)
+реализованы и проверены. Snapshot writer/reader, validation/restore и replay
+пока не реализованы и остаются design-only.
 
 ## 1. Цель и границы
 
@@ -48,7 +48,8 @@ in-place; `clear_state()` сбрасывает controller, Simulation, config/tu
 `initialized_`.
 
 `NeuralController::state_hash()` реализован в Stage 03.5b.1.
-`SimulationSession::state_hash()` и snapshot API пока отсутствуют.
+`SimulationSession::simulation_hash()`, `controller_hash()` и `state_hash()`
+реализованы в Stage 03.5b.2. Snapshot API пока отсутствует.
 
 `tuning_` существует в двух местах: `SimulationSession::tuning_` и
 `Simulation::tuning_`. Это одно логическое состояние с обязательным
@@ -142,7 +143,7 @@ energy/max, health/max, age_ticks, alive. Все эти поля влияют н
 ### 2.5 Отсутствующие API
 
 - `NeuralController::state_hash()` реализован в Stage 03.5b.1.
-- Нет combined session hash.
+- Combined SimulationSession hash реализован в Stage 03.5b.2.
 - Нет snapshot types/serializer/restore.
 - Нет публичного доступа к внутренним NetworkSlot для snapshot.
 - `World`/`Simulation`/`Network` не имеют публичного mutable API и не имеют
@@ -275,8 +276,8 @@ generation history и recurrent `output_q8_8` входят в hash.
 Проверки Stage 03.5b.1: full Core suite **342 passed**, Native CTest 2/2,
 Desktop CTest 3/3, Windows x64 MinGW Core/Desktop builds successful.
 
-`SimulationSession::state_hash()`, combined hash, snapshot writer/reader,
-validation/restore и replay остаются в следующих подэтапах.
+Snapshot writer/reader, validation/restore и replay остаются в следующих
+подэтапах. Combined SimulationSession hash реализован в Stage 03.5b.2.
 
 ## 4. Combined SimulationSession state hash
 
@@ -288,8 +289,9 @@ std::uint64_t SimulationSession::controller_hash() const noexcept;
 std::uint64_t SimulationSession::state_hash() const noexcept;
 ```
 
-`simulation_hash()` делегирует `simulation_.state_hash()`.
-`controller_hash()` делегирует `controller_.state_hash()`.
+Реализовано в Stage 03.5b.2. `simulation_hash()` делегирует
+`simulation_.state_hash()`; `controller_hash()` делегирует
+`controller_.state_hash()`.
 
 ### 4.2 Combined hash
 
@@ -330,33 +332,40 @@ default config/tuning/Simulation, empty default controller. `snapshot_write`
 
 ### 4.3 Hash noexcept contract
 
-Фактические объявления Stage 03.5a:
-
-```cpp
-std::uint64_t World::state_hash() const;
-std::uint64_t Simulation::state_hash() const;
-```
-
-Они не объявлены `noexcept`, хотя их loops выполняют только integer mixing,
-доступ к fixed arrays/`std::vector` и не аллоцируют. `NeuralController`/
-`SimulationSession` hash methods предлагаются как `noexcept`.
-
-Решение для реализации Stage 03.5b: изменить объявления существующих
-`World::state_hash()` и `Simulation::state_hash()` на `const noexcept` и
-сохранить новыми методами тот же контракт:
+Stage 03.5b.2 реализовал единый no-throw контракт:
 
 ```cpp
 std::uint64_t World::state_hash() const noexcept;
 std::uint64_t Simulation::state_hash() const noexcept;
 std::uint64_t NeuralController::state_hash() const noexcept;
+std::uint64_t SimulationSession::simulation_hash() const noexcept;
+std::uint64_t SimulationSession::controller_hash() const noexcept;
 std::uint64_t SimulationSession::state_hash() const noexcept;
 ```
 
-Обоснование: hash loops не содержат allocation, исключений, FP или
-пользовательских callback-ов. Это source-compatible изменение сигнатуры;
-snapshot validation и hash tests могут полагаться на no-throw contract.
-Если реализация откажется менять существующие методы, новые Session hash
-методы не должны обещать `noexcept`; это отдельное архитектурное решение.
+Hash loops выполняют только чтение, integer mixing и доступ к fixed
+arrays/`std::vector`; allocation, FP и пользовательских callbacks нет.
+Compile-time `noexcept` assertions добавлены в Core tests.
+
+### 4.4 Stage 03.5b.2 implementation status
+
+Реализовано и проверено:
+
+- `SimulationSession::simulation_hash()`;
+- `SimulationSession::controller_hash()`;
+- `SimulationSession::state_hash()` с domain tags `SIMU`/`NEUR`;
+- `World::state_hash()` и `Simulation::state_hash()` переведены в
+  `const noexcept`;
+- Session hash tests: determinism, uninitialized/initialized distinction,
+  config seed/log-level behavior, simulation/world/controller sensitivity,
+  spawn sensitivity, delegated methods and manual FNV expected sequence.
+
+Проверки Stage 03.5b.2: full Core suite **349 passed** (342 baseline + 7 new),
+Native CTest 2/2, Desktop CTest 3/3, Windows x64 MinGW Core/Desktop builds
+successful.
+
+Snapshot writer/reader, validation/restore и replay остаются следующими
+подэтапами.
 
 ## 5. Snapshot format v1
 
@@ -1183,9 +1192,9 @@ To reduce risk:
    - shared explicit FNV mixers/access seam;
    - `NeuralController::state_hash`;
    - hash tests; 342 Core tests passed.
-2. **03.5b.2 — combined session hash**
+2. **03.5b.2 — combined session hash (implemented/verified)**
    - `simulation_hash`, `controller_hash`, `state_hash`;
-   - domain/version tests; no snapshot.
+   - domain/version tests; no snapshot; 349 Core tests passed.
 3. **03.5b.3 — Snapshot writer/measure**
    - header/sections/CRC, sink APIs;
    - deterministic size/write tests.

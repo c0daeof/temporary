@@ -44,6 +44,10 @@ public:
 
     const Simulation& simulation() const noexcept { return simulation_; }
 
+    std::uint64_t simulation_hash() const noexcept;
+    std::uint64_t controller_hash() const noexcept;
+    std::uint64_t state_hash() const noexcept;
+
 private:
     void clear_state() noexcept;
 
