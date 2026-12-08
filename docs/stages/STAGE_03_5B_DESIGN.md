@@ -1,15 +1,13 @@
 # NeuralWorld — Stage 03.5b: Neural State Hash, Session Hash, Snapshot and Restore
 
-Версия: 1.4 (design + Stage 03.5b.1/03.5b.2/03.5b.3/03.5b.4 implementation
-sync).
-Базовая контрольная точка: `cdace8f9eb9dc16fcd88052ec65a66fcebf6d1a4`.
+Версия: 1.5 (design + Stage 03.5b.1/03.5b.2/03.5b.3/03.5b.4/03.5b.5
+implementation sync).
+Базовая контрольная точка: `29ef12a0adcab68704f4263edf7f7ba41a1c3a8e`.
 Ветка: `main`.
 
-Статус: Stage 03.5b.1 (`Fnv1a64` и `NeuralController::state_hash()`),
-Stage 03.5b.2 (combined SimulationSession hash и `noexcept`-контракт),
-Stage 03.5b.3 (snapshot measure/writer) и Stage 03.5b.4 (snapshot source,
-validation и restore) реализованы и проверены. Replay regression остаётся
-следующим подэтапом.
+Статус: Stage 03.5b.1–03.5b.5 реализованы и проверены. Stage 03.5b.5
+добавляет только deterministic snapshot/replay regression tests: полноценный
+event log и replay-команды по-прежнему не реализованы.
 
 ## 1. Цель и границы
 
@@ -1105,6 +1103,12 @@ deterministic ticks — единственный заявленный replay pri
 spawn/remove события должны быть воспроизведены caller-ом в том же порядке
 и на тех же tick boundaries; seed/ticks сами по себе недостаточны.
 
+Stage 03.5b.5 проверяет это test-only кодом: исходная и восстановленная
+сессии продолжаются независимо, а после каждого tick сравнивается combined
+`state_hash()`. Сценарии с одинаковыми событиями проверяют совпадение всей
+последовательности, с разным порядком/границами — фиксируют первый
+divergent tick. Это не event log и не новый replay API.
+
 ## 9. Memory and MCU
 
 World limit audit:
@@ -1286,11 +1290,20 @@ tests total).
 
 ### 10.6 Replay regression
 
-- Reference run from snapshot at tick N matches post-restore ticks.
-- Same seed/config/factory/event order produces same per-tick combined hash.
-- Different spawn/removal order or different event boundary produces a
-  reported first divergent tick.
-- Snapshot restore at tick 0 and subsequent ticks match uninterrupted run.
+Реализовано в `tests/test_snapshot_replay.cpp` (Stage 03.5b.5, 415 Core
+tests total):
+
+- продолжение после snapshot на tick N: сравнение combined hash после каждого
+  последующего tick;
+- snapshot на tick 0: восстановление во вторую сессию и сравнение каждого tick;
+- одинаковые события после restore: одинаковые spawn/remove на одинаковых
+  boundaries дают одинаковую последовательность hash;
+- разный порядок spawn/remove даёт обнаруженное расхождение и диагностирует
+  первый divergent tick;
+- одинаковые события на разных tick boundaries дают обнаруженное расхождение
+  и диагностирует первый divergent tick.
+
+Полноценный event log, формат replay-команд и Desktop UI не реализованы.
 
 ### 10.7 Non-goals/regression
 
@@ -1318,8 +1331,9 @@ To reduce risk:
    - two-pass validation/apply into fresh target;
    - failure injection, source-mutation and old-session preservation tests;
    - 410 Core tests passed.
-5. **03.5b.5 — Deterministic snapshot/replay regression**
-   - post-restore tick comparisons; event-boundary replay tests;
+5. **03.5b.5 — Deterministic snapshot/replay regression (implemented/verified)**
+   - post-restore tick comparisons; event-order and event-boundary tests;
+   - first-divergent-tick diagnostics; 415 Core tests passed;
    - no event-log format/UI.
 
 No extra public API beyond necessary hash/snapshot functions; `SnapshotAccess`
