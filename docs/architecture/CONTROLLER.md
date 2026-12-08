@@ -41,16 +41,24 @@ public:
 };
 ```
 
-- `ActionCommand` содержит только `MoveDir move`; по умолчанию `None`.
+- `ActionCommand` содержит `MoveDir move` (по умолчанию `None`) и
+  `ActionKind action` (по умолчанию `Move`).
 - `Controller` — абстрактный интерфейс; `decide` const `noexcept`, принимает
   read-only ссылки и возвращает `ActionCommand` по значению.
 - `controller.h` не включает `world.h`/`simulation.h` (ни прямо, ни косвенно).
   Он включает `organism.h` (для `MoveDir`/`Organism`) и forward-объявляет
   `Sensors`.
-- Контроллер не получает World/Simulation и не владеет сущностями.
+- Базовый Controller не получает World/Simulation и не владеет сущностями.
   Simulation не хранит Controller; `tick(Controller&)` инъектирует его на
-  каждый tick. Controller не входит в `state_hash`.
-- Никаких аллокаций, FP, RNG, шума, глобального mutable-состояния.
+  каждый tick. Состояние базового Controller не входит в
+  `Simulation::state_hash` и не управляется Simulation.
+- `NeuralController` — конкретный Controller с собственным persistent
+  состоянием сетей. Его сети сохраняются между ticks и входят в
+  `NeuralController::state_hash()`, `SimulationSession::controller_hash()` и
+  `SimulationSession::state_hash()`.
+- Никаких динамических аллокаций, FP, RNG, шума или глобального mutable
+  состояния; конкретный Controller может иметь собственное детерминированное
+  внутреннее состояние.
 
 ## 2. Контракт
 
@@ -58,18 +66,28 @@ public:
 - Controller не меняет World/Simulation; возвращает только команду.
 - `decide` не имеет доступа к mutable-состоянию симуляции.
 - Все Sensors собираются до первого `decide`; все решения собираются до Move.
-- Controller обязан быть детерминированным и не иметь скрытого состояния,
-  влияющего на решения. Для replay нужны одинаковые Simulation/tuning,
-  последовательность вызовов и одинаковый Controller.
+- Конкретный Controller может иметь внутреннее состояние. Его поведение
+  должно быть детерминированным при одинаковом начальном состоянии Controller
+  и одинаковой последовательности вызовов; wall-clock, host randomness и
+  адресная зависимость запрещены.
+- Состояние `NeuralController` (сети, bindings, recurrent outputs)
+  сохраняется между ticks и учитывается в hash. Состояние произвольного
+  базового Controller не входит в Simulation state_hash, поэтому replay
+  требует эквивалентного начального состояния этого Controller.
+- Для replay нужны одинаковые Simulation/tuning, последовательность вызовов и
+  одинаковый Controller.
 - `noexcept`: исключения не пересекают границу tick; Simulation не ловит их.
 
 ## 3. Организм и intent (утверждённая семантика)
 
 - `Organism::intent` — последняя movement-команда, обработанная Move-фазой.
-- Move-фаза записывает команду **до** проверки успешности перемещения; даже
-  заблокированное движение обновляет intent запрошенным направлением.
+- Move-фаза применяет intent только для `ActionKind::Move` и записывает
+  команду **до** проверки успешности перемещения; даже заблокированное
+  движение обновляет intent запрошенным направлением. Eat/Pickup/Drop/Rest
+  не двигают организм и не обновляют intent.
 - `MoveDir::None` сбрасывает intent в `None`.
-- Порядок тика: Sense → Decide → Move → Physiology → Death marking. Sense
+- Порядок тика: Sense → Decide → ActionCommand validation → Move (только
+  ActionKind::Move) → Interaction → Physiology → Death marking. Sense
   выполняется до Decide/Move, поэтому `Sensors::last_intent` видит значение от
   предыдущей обработанной Move-фазы (при spawn — `None`).
 - Death marking сбрасывает intent в `None` (согласно lifecycle design).
