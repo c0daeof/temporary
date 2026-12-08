@@ -1,7 +1,7 @@
 # Stage 04.3-W.1 — Live Simulation Visualization
 
-**Статус:** реализован, ожидает независимой проверки владельцем проекта. Агент не
-объявляет этап принятым и не создаёт commit до явного разрешения.
+**Статус:** реализован, проверен и принят владельцем проекта, включая успешную
+проверку Windows Runtime.
 
 ## Цель
 
@@ -126,8 +126,9 @@ NeuralController; детерминизм; соблюдение границ/ко
 
 ### Windows runtime
 
-Реальный запуск на Windows в этом окружении **не выполнялся** (нет Windows
-runtime и Wine). MinGW cross-build не считается проверкой Windows runtime.
+Реальный запуск на Windows проверен пользователем и подтверждён успешным
+(Windows Runtime принят). MinGW cross-build дополнительно подтверждает сборку,
+но сам по себе не заменяет runtime-проверку.
 
 ## Windows package
 
@@ -171,5 +172,5 @@ reset tick=0 hash=F580A5CBF3258E80 alive=8 food=12 units=60 inv=0 demo_move=1
 
 ## Границы
 
-Работа только в `main`; commit не создавался; push/reset/rebase/stash/amend не
-выполнялись; Stage 04.4 не начат.
+Работа только в `main`; Stage 04.4 не начат. Этап принят после независимой
+проверки и успешного Windows Runtime теста.

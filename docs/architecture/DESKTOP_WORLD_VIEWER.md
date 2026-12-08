@@ -171,7 +171,8 @@ cmake --build build/windows-x64-mingw-desktop-deps --target package-windows
 консоль.
 
 MinGW cross-build не является проверкой Windows runtime. Реальный запуск на
-Windows в этом окружении не выполнялся (см. отчёты Stage 04.3-W/04.3-W.1).
+Windows проверен пользователем и подтверждён успешным; подробности — в отчёте
+Stage 04.3-W.1.
 
 ## Снимки
 
