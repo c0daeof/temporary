@@ -140,6 +140,7 @@ public:
 private:
     friend struct NetworkTestAccess;
     friend class NeuralController;
+    friend struct SnapshotAccess;
 
     std::array<Neuron, kMaxNeuronsPerNetwork> neurons_{};
     std::array<Synapse, kMaxSynapsesPerNetwork> synapses_{};

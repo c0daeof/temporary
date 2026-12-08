@@ -21,6 +21,10 @@ struct SimulationSessionTestAccess {
         return session.config_;
     }
 
+    static PhysiologyTuning& tuning(SimulationSession& session) {
+        return session.tuning_;
+    }
+
     static Simulation& simulation(SimulationSession& session) {
         return session.simulation_;
     }

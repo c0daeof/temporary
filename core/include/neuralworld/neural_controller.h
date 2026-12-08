@@ -47,6 +47,7 @@ private:
     mutable std::array<NetworkSlot, kMaxOrganisms> slots_{};
 
     friend struct NeuralControllerTestAccess;
+    friend struct SnapshotAccess;
 };
 
 } // namespace nw

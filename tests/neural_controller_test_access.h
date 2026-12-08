@@ -53,6 +53,10 @@ struct NeuralControllerTestAccess {
         return controller.slots_[slot].state ==
                NeuralController::SlotState::Failed;
     }
+    static void set_factory(NeuralController& controller,
+                            NetworkFactory factory) {
+        controller.factory_ = factory;
+    }
     static std::size_t network_slot_size() {
         return sizeof(NeuralController::NetworkSlot);
     }

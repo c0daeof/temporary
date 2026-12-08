@@ -58,6 +58,7 @@ private:
     bool initialized_ = false;
 
     friend struct SimulationSessionTestAccess;
+    friend struct SnapshotAccess;
 };
 
 } // namespace nw

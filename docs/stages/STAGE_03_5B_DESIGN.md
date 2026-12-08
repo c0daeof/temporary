@@ -1,13 +1,14 @@
 # NeuralWorld — Stage 03.5b: Neural State Hash, Session Hash, Snapshot and Restore
 
-Версия: 1.2 (design + Stage 03.5b.1/03.5b.2 implementation sync).
-Базовая контрольная точка: `cc35261db641d935ae6d249ca7a54252da7b7d0c`.
+Версия: 1.3 (design + Stage 03.5b.1/03.5b.2/03.5b.3 implementation sync).
+Базовая контрольная точка: `b9f7bc572b10ddf99c27dc780a171677c16bc8d1`.
 Ветка: `main`.
 
-Статус: Stage 03.5b.1 (`Fnv1a64` и `NeuralController::state_hash()`) и
-Stage 03.5b.2 (combined SimulationSession hash и `noexcept`-контракт)
-реализованы и проверены. Snapshot writer/reader, validation/restore и replay
-пока не реализованы и остаются design-only.
+Статус: Stage 03.5b.1 (`Fnv1a64` и `NeuralController::state_hash()`),
+Stage 03.5b.2 (combined SimulationSession hash и `noexcept`-контракт) и
+Stage 03.5b.3 (snapshot measure/writer) реализованы и проверены. Snapshot
+reader, validation/restore и replay пока не реализованы и остаются
+design-only.
 
 ## 1. Цель и границы
 
@@ -276,8 +277,8 @@ generation history и recurrent `output_q8_8` входят в hash.
 Проверки Stage 03.5b.1: full Core suite **342 passed**, Native CTest 2/2,
 Desktop CTest 3/3, Windows x64 MinGW Core/Desktop builds successful.
 
-Snapshot writer/reader, validation/restore и replay остаются в следующих
-подэтапах. Combined SimulationSession hash реализован в Stage 03.5b.2.
+Snapshot reader, validation/restore и replay остаются в следующих подэтапах.
+Snapshot writer/measure и combined SimulationSession hash реализованы.
 
 ## 4. Combined SimulationSession state hash
 
@@ -360,12 +361,11 @@ Compile-time `noexcept` assertions добавлены в Core tests.
   config seed/log-level behavior, simulation/world/controller sensitivity,
   spawn sensitivity, delegated methods and manual FNV expected sequence.
 
-Проверки Stage 03.5b.2: full Core suite **349 passed** (342 baseline + 7 new),
+Проверки Stage 03.5b.2: full Core suite **351 passed** (342 baseline + 9 new),
 Native CTest 2/2, Desktop CTest 3/3, Windows x64 MinGW Core/Desktop builds
 successful.
 
-Snapshot writer/reader, validation/restore и replay остаются следующими
-подэтапами.
+Snapshot reader, validation/restore и replay остаются следующими подэтапами.
 
 ## 5. Snapshot format v1
 
@@ -686,6 +686,23 @@ SnapshotError snapshot_restore(SnapshotSource& source,
 - Все функции `noexcept` при non-throwing callbacks и preallocated target.
 - Snapshot module не аллоцирует и не использует dynamic containers.
 
+### 6.2.1 Stage 03.5b.3 implemented subset
+
+Implemented in Stage 03.5b.3:
+
+```cpp
+SnapshotError snapshot_measure(const SimulationSession& session,
+                               std::uint64_t& out_size) noexcept;
+SnapshotError snapshot_write(const SimulationSession& session,
+                             SnapshotSink& sink) noexcept;
+```
+
+`SnapshotSource`, `SnapshotInfo`, `snapshot_validate` и `snapshot_restore`
+пока не реализованы. Writer uses a fixed 256-byte buffer, explicit LE field
+encoding, header CRC over first 104 bytes and footer CRC over every preceding
+byte. Snapshot module is read-only relative to session and has no heap/OS/FP/RNG
+dependencies.
+
 ### 6.2.1 Exact callback semantics
 
 `SnapshotSource` has three mandatory callbacks (`read`, `size`, `rewind`);
@@ -738,6 +755,22 @@ restore. Он не даёт внешнему коду mutable-доступ, не
 не вызывается из hot path. Альтернатива — добавлять публичные getters/setters
 для каждого private поля — отклоняется как более широкий API и риск
 нарушения инвариантов.
+
+### 6.4 Stage 03.5b.3 implementation status
+
+Реализовано и проверено:
+
+- `core/include/neuralworld/snapshot.h` — public `SnapshotError`,
+  `SnapshotSink`, `snapshot_measure`, `snapshot_write`;
+- `core/include/neuralworld/crc32.h` — streaming CRC-32/ISO-HDLC;
+- `core/src/snapshot.cpp` — measure/writer, internal `SnapshotAccess`;
+- `tests/test_snapshot.cpp` — measure, header/section content, CRC, sink
+  failure, deterministic output, read-only behavior and section sensitivity.
+
+Проверки Stage 03.5b.3: full Core suite **359 passed** (351 baseline + 8 new),
+Native CTest 2/2, Desktop CTest 3/3, Windows x64 MinGW Core/Desktop builds
+successful. Snapshot writer/measure готовы; reader, validation, restore и
+replay остаются следующими подэтапами.
 
 ## 7. Restore semantics
 
@@ -1194,10 +1227,10 @@ To reduce risk:
    - hash tests; 342 Core tests passed.
 2. **03.5b.2 — combined session hash (implemented/verified)**
    - `simulation_hash`, `controller_hash`, `state_hash`;
-   - domain/version tests; no snapshot; 349 Core tests passed.
-3. **03.5b.3 — Snapshot writer/measure**
+   - domain/version tests; no snapshot; 351 Core tests passed.
+3. **03.5b.3 — Snapshot writer/measure (implemented/verified)**
    - header/sections/CRC, sink APIs;
-   - deterministic size/write tests.
+   - deterministic size/write tests; 359 Core tests passed.
 4. **03.5b.4 — Snapshot validator/restore**
    - two-pass validation/apply into fresh target;
    - failure injection and old-session preservation tests.

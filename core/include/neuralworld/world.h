@@ -135,6 +135,7 @@ private:
 
     // Test-only access seam for generation-wrap retirement. Not public API.
     friend struct WorldTestAccess;
+    friend struct SnapshotAccess;
 };
 
 } // namespace nw
