@@ -749,3 +749,87 @@ TEST(simulation_session_explicit_controller_requires_initialized_session) {
     nw::test::ScriptedController<1> controller(sequence);
     CHECK(!session.tick(controller).ok());
 }
+
+TEST(simulation_session_network_is_read_only_and_null_before_bind) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+
+    const std::uint64_t hash_before = session.state_hash();
+    CHECK(session.network(id) == nullptr);
+    CHECK(session.network(OrganismId{}) == nullptr);
+    CHECK_EQ(session.state_hash(), hash_before);
+    CHECK(nw::NeuralControllerTestAccess::is_empty(
+        nw::SimulationSessionTestAccess::controller(session), 0));
+
+    const std::array<nw::MoveDir, 1> sequence{nw::MoveDir::E};
+    nw::test::ScriptedController<1> controller(sequence);
+    CHECK(session.tick(controller).ok());
+    // The explicit-controller path must not bind or mutate NeuralController.
+    CHECK(session.network(id) == nullptr);
+    CHECK(nw::NeuralControllerTestAccess::is_empty(
+        nw::SimulationSessionTestAccess::controller(session), 0));
+}
+
+TEST(simulation_session_network_exposes_real_structure) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(session.tick().ok());
+
+    const nw::Network* network = session.network(id);
+    CHECK(network != nullptr);
+    if (network == nullptr) {
+        return;
+    }
+    CHECK_EQ(network->input_schema_version(), 2u);
+    CHECK_EQ(network->output_schema_version(), 2u);
+    CHECK_EQ(network->active_neuron_count(), nw::kNeuralInputChannels +
+                                                nw::kNeuralOutputChannels);
+    CHECK_EQ(network->active_synapse_count(), 0u);
+    CHECK_EQ(network->input_channel_count(), nw::kNeuralInputChannels);
+    CHECK_EQ(network->output_channel_count(), nw::kNeuralOutputChannels);
+    CHECK_EQ(network->neuron_capacity(), nw::kMaxNeuronsPerNetwork);
+    CHECK_EQ(network->synapse_capacity(), nw::kMaxSynapsesPerNetwork);
+
+    std::uint16_t inputs = 0;
+    std::uint16_t outputs = 0;
+    std::uint16_t hidden = 0;
+    std::uint16_t active_neurons = 0;
+    for (std::uint16_t slot = 0; slot < nw::kMaxNeuronsPerNetwork; ++slot) {
+        const nw::Neuron* neuron = network->neuron_at_slot(slot);
+        if (neuron == nullptr) {
+            continue;
+        }
+        CHECK_EQ(neuron->id.slot, slot);
+        ++active_neurons;
+        switch (neuron->kind) {
+        case nw::NeuronKind::Input: ++inputs; break;
+        case nw::NeuronKind::Output: ++outputs; break;
+        case nw::NeuronKind::Hidden: ++hidden; break;
+        }
+    }
+    CHECK_EQ(active_neurons, network->active_neuron_count());
+    CHECK_EQ(inputs, nw::kNeuralInputChannels);
+    CHECK_EQ(outputs, nw::kNeuralOutputChannels);
+    CHECK_EQ(hidden, 0u);
+
+    std::uint16_t active_synapses = 0;
+    for (std::uint16_t slot = 0; slot < nw::kMaxSynapsesPerNetwork; ++slot) {
+        if (network->synapse_at_slot(slot) != nullptr) {
+            ++active_synapses;
+        }
+    }
+    CHECK_EQ(active_synapses, network->active_synapse_count());
+    CHECK_EQ(active_synapses, 0u);
+
+    const std::uint64_t hash_before = session.state_hash();
+    (void)session.network(id);
+    (void)network->active_neuron_count();
+    (void)network->active_synapse_count();
+    (void)network->neuron_at_slot(0);
+    (void)network->synapse_at_slot(0);
+    CHECK_EQ(session.state_hash(), hash_before);
+}

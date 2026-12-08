@@ -13,8 +13,11 @@
 
 С этого этапа действует постоянное архитектурное и процессное требование:
 
-> Каждый завершённый этап и каждый завершённый субэтап NeuralWorld обязан иметь
-> видимое отражение в PC Viewer там, где это технически применимо.
+> Каждый завершённый этап и каждый завершённый субэтап NeuralWorld должен иметь
+> видимое представление в PC Viewer. Если этап не меняет состояние симуляции,
+> его результат представляется через информацию, диагностический индикатор,
+> состояние реализации или иной достоверный элемент Viewer. Нельзя откладывать
+> визуализацию до Stage 10 из-за отсутствия новой биологической механики.
 
 Viewer показывает реальное состояние Core, не дублирует и не симулирует
 механику отдельно, честно показывает отсутствующие возможности и не меняет
@@ -80,11 +83,31 @@ NeuralController; тот связывается лениво при первом
 - переключатель временного источника движения и честная пометка, что это не
   биологическое поведение.
 
+## Нейросеть в Viewer (read-only)
+
+Добавлено минимальное публичное read-only API без изменяющего доступа и без
+изменения вычисления сети:
+
+- `Network::neuron_at_slot` / `synapse_at_slot` — перебор активных элементов;
+- `Network::neuron_capacity` / `synapse_capacity`;
+- `Network::input_channel_count()` / `output_channel_count()` из schema;
+- `NeuralController::network(OrganismId)` — `const Network*` только для
+  связанного организма, без ленивого связывания/вычисления;
+- `SimulationSession::network(OrganismId)` и passthrough в `SimulationRunner`.
+
+Панель выбранного организма показывает schema-версии, количество входных и
+выходных каналов, активные нейроны по типам (input/hidden/output), активные связи
+(ноль выводится явно) и компактную схему реальных нейронов/связей. Фиктивных
+связей и значений нет. При включённом временном Move-источнике NeuralController
+не связывается, поэтому панель честно показывает «not bound»; после обычного
+NeuralController-тика отображается фактическая связанная сеть. Тесты проверяют
+read-only характер доступа и неизменность `state_hash`.
+
 ## Проверки
 
 | Проверка | Команда | Результат |
 |---|---|---|
-| Core tests | `./build/linux-native/tests/nw_tests` | **476 test(s) passed** |
+| Core tests | `./build/linux-native/tests/nw_tests` | **478 test(s) passed** |
 | Linux native | `ctest --test-dir build/linux-native` | 2/2 passed |
 | Desktop | `ctest --test-dir build/linux-native-desktop-deps` | 3/3 passed |
 | Clang | `ctest --test-dir build-clang` | 2/2 passed |
@@ -95,9 +118,11 @@ NeuralController; тот связывается лениво при первом
 
 Новые Core-тесты: явный контроллер двигает организм через Core, не трогает
 NeuralController; детерминизм; соблюдение границ/коллизий; возврат к обычному
-`tick()`; неинициализированная сессия. Новые Desktop-тесты: движение включено и
-воспроизводимо; выключение останавливает тела; Step/Reset; выбор организма и
-read-only статистика не меняют state hash.
+`tick()`; неинициализированная сессия; read-only доступ к сети (schema, каналы,
+нейроны, нулевые связи) и неизменность hash. Новые Desktop-тесты: движение
+включено и воспроизводимо; выключение останавливает тела; Step/Reset; выбор
+организма и read-only статистика не меняют state hash; сеть не связывается при
+временном источнике и доступна только как read-only.
 
 ### Windows runtime
 
@@ -119,7 +144,8 @@ runtime и Wine). MinGW cross-build не считается проверкой W
 - `04_world_changed.png` — мир после нескольких тиков (tick 45);
 - `05_movement_off.png` — источник движения выключен (tick 67, тела не
   изменились);
-- `06_reset_same_seed.png` — Reset (tick 0, hash совпадает с начальным).
+- `06_neural_network.png` — реальная schema и структура NeuralController;
+- `07_reset_same_seed.png` — Reset (tick 0, hash совпадает с начальным).
 
 Capture-лог:
 
@@ -130,6 +156,7 @@ selected tick=22 hash=160B2145FB1DCD92 alive=8 food=12 units=60 inv=0 demo_move=
 changed tick=45 hash=03B67067932980D3 alive=8 food=12 units=60 inv=0 demo_move=1
 movement_off changed_bodies=0 tick=67
 movement_off tick=67 hash=9839F2444EAAF49F alive=8 food=12 units=60 inv=0 demo_move=0
+neural_network tick=67 hash=9839F2444EAAF49F alive=8 food=12 units=60 inv=0 demo_move=0
 reset tick=0 hash=F580A5CBF3258E80 alive=8 food=12 units=60 inv=0 demo_move=1
 ```
 

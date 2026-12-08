@@ -569,6 +569,56 @@ void test_selection_and_stats_are_read_only() {
           "read-only viewer queries changed the simulation state hash");
 }
 
+
+void test_neural_network_data_is_read_only() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::OrganismId id = runner.organism_ids().front();
+    std::string error;
+
+    // The temporary Move source must not bind or mutate NeuralController.
+    check(runner.network(id) == nullptr,
+          "network was bound before a NeuralController tick");
+    for (int i = 0; i < 20; ++i) {
+        check(runner.step(error), "demo step failed");
+    }
+    check(runner.network(id) == nullptr,
+          "temporary Move source bound the NeuralController network");
+
+    // Switching back to the normal path binds the real controller network.
+    runner.set_demo_movement_enabled(false);
+    check(runner.step(error), "NeuralController step failed");
+    const nw::Network* network = runner.network(id);
+    check(network != nullptr, "bound network is missing");
+    if (network == nullptr) {
+        return;
+    }
+    check(network->input_schema_version() == 2u,
+          "unexpected input schema version");
+    check(network->output_schema_version() == 2u,
+          "unexpected output schema version");
+    check(network->active_neuron_count() ==
+              nw::kNeuralInputChannels + nw::kNeuralOutputChannels,
+          "unexpected active neuron count");
+    check(network->active_synapse_count() == 0,
+          "default network unexpectedly has synapses");
+    check(network->input_channel_count() == nw::kNeuralInputChannels,
+          "unexpected input channel count");
+    check(network->output_channel_count() == nw::kNeuralOutputChannels,
+          "unexpected output channel count");
+
+    const std::uint64_t hash_before = runner.simulation().state_hash();
+    (void)runner.network(id);
+    for (std::uint16_t slot = 0; slot < nw::kMaxNeuronsPerNetwork; ++slot) {
+        (void)network->neuron_at_slot(slot);
+    }
+    for (std::uint16_t slot = 0; slot < nw::kMaxSynapsesPerNetwork; ++slot) {
+        (void)network->synapse_at_slot(slot);
+    }
+    check(runner.simulation().state_hash() == hash_before,
+          "read-only network inspection changed the state hash");
+}
+
 } // namespace
 
 int main() {
@@ -591,6 +641,7 @@ int main() {
     test_demo_movement_is_deterministic();
     test_disabling_demo_movement_stops_body_motion();
     test_selection_and_stats_are_read_only();
+    test_neural_network_data_is_read_only();
     if (failures != 0) {
         std::fprintf(stderr, "%d desktop runner check(s) failed\n", failures);
         return 1;

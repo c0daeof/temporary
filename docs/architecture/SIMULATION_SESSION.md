@@ -71,8 +71,24 @@ Status remove_item(ItemId id);
 детерминированные сцены через тот же API, что и биологические операции, не
 работая напрямую с `Simulation` и `NeuralController`.
 
-## Хэши
+## Read-only нейросеть
 
+```cpp
+const Network* network(OrganismId organism) const noexcept;
+```
+
+Возвращает `const Network*` только для организма, чья сеть уже связана штатным
+`NeuralController`, иначе `nullptr`. Метод никогда не связывает, не вычисляет и
+не изменяет контроллер. Изменяющего доступа к сети нет. Для диагностики и Viewer
+используются `Network::neuron_at_slot`/`synapse_at_slot`,
+`active_neuron_count`/`active_synapse_count`, schema-версии и
+`input_channel_count()`/`output_channel_count()`.
+
+Во время работы временного явного `Controller` (например, Desktop Move-источника)
+NeuralController не вызывается, поэтому `network()` возвращает `nullptr`; это
+честно отражает отсутствие связанной сети, а не подменяет её фиктивными данными.
+
+## Хэши
 ```cpp
 std::uint64_t simulation_hash() const noexcept; // Simulation::state_hash()
 std::uint64_t controller_hash() const noexcept; // NeuralController::state_hash()
@@ -85,6 +101,7 @@ std::uint64_t state_hash() const noexcept;      // SIMU + NEUR + схема/seed
 
 ## Ограничения
 
-- Публичного доступа к `NeuralController` или к изменяемому `Simulation` нет.
+- Публичного изменяющего доступа к `NeuralController` или `Simulation` нет;
+  доступна только read-only сеть уже связанного организма.
 - Нет Snapshot v2 и Save/Load: сессия не сериализуется.
 - Обходных путей изменения биологии через `SimulationSession` нет.

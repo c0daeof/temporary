@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <algorithm>
+#include <array>
 #include <string>
 #include <utility>
 #include <vector>
@@ -103,6 +104,131 @@ const char* item_kind_name(nw::ItemKind kind) {
     return "?";
 }
 
+void draw_network_section(const nw::Network* network, bool demo_movement) {
+    ImGui::TextDisabled("NEURAL NETWORK (READ-ONLY)");
+    if (network == nullptr) {
+        ImGui::TextDisabled(
+            demo_movement
+                ? "Not bound: temporary Move source is active."
+                : "Not bound yet: run one NeuralController tick.");
+        return;
+    }
+
+    std::uint16_t inputs = 0;
+    std::uint16_t hidden = 0;
+    std::uint16_t outputs = 0;
+    for (std::uint16_t slot = 0; slot < nw::kMaxNeuronsPerNetwork; ++slot) {
+        const nw::Neuron* neuron = network->neuron_at_slot(slot);
+        if (neuron == nullptr) {
+            continue;
+        }
+        switch (neuron->kind) {
+        case nw::NeuronKind::Input: ++inputs; break;
+        case nw::NeuronKind::Hidden: ++hidden; break;
+        case nw::NeuronKind::Output: ++outputs; break;
+        }
+    }
+
+    ImGui::Text("Schema: %u / %u", network->input_schema_version(),
+                network->output_schema_version());
+    ImGui::Text("Channels: %u in / %u out", network->input_channel_count(),
+                network->output_channel_count());
+    ImGui::Text("Neurons: %u (in %u, hidden %u, out %u)",
+                network->active_neuron_count(), inputs, hidden, outputs);
+    ImGui::Text("Synapses: %u", network->active_synapse_count());
+    if (network->active_synapse_count() == 0) {
+        ImGui::TextDisabled("No synapses: network emits no actions.");
+    }
+
+    const ImVec2 canvas_pos = ImGui::GetCursorScreenPos();
+    const float canvas_w = ImGui::GetContentRegionAvail().x;
+    const float canvas_h = 200.0F;
+    if (canvas_w <= 1.0F) {
+        return;
+    }
+    ImGui::InvisibleButton("##network_graph", ImVec2(canvas_w, canvas_h));
+    ImDrawList* draw_list = ImGui::GetWindowDrawList();
+    const ImVec2 canvas_max(canvas_pos.x + canvas_w, canvas_pos.y + canvas_h);
+    draw_list->AddRectFilled(canvas_pos, canvas_max,
+                             IM_COL32(10, 12, 15, 255));
+    draw_list->AddRect(canvas_pos, canvas_max, IM_COL32(70, 80, 92, 255));
+
+    const float pad = 8.0F;
+    const float usable = canvas_h - 2.0F * pad;
+    const auto column_y = [&](int index, std::uint16_t count) {
+        const float denom = count > 0 ? static_cast<float>(count) : 1.0F;
+        return canvas_pos.y + pad + usable *
+                                    (static_cast<float>(index) + 0.5F) / denom;
+    };
+    const float input_x = canvas_pos.x + pad + 3.0F;
+    const float output_x = canvas_pos.x + canvas_w - pad - 3.0F;
+    const float hidden_x = canvas_pos.x + canvas_w * 0.5F;
+
+    std::array<ImVec2, nw::kMaxNeuronsPerNetwork> positions{};
+    std::array<bool, nw::kMaxNeuronsPerNetwork> present{};
+    int input_index = 0;
+    int hidden_index = 0;
+    int output_index = 0;
+    for (std::uint16_t slot = 0; slot < nw::kMaxNeuronsPerNetwork; ++slot) {
+        const nw::Neuron* neuron = network->neuron_at_slot(slot);
+        if (neuron == nullptr) {
+            continue;
+        }
+        ImVec2 position;
+        ImU32 color = IM_COL32(160, 170, 184, 255);
+        float radius = 2.0F;
+        switch (neuron->kind) {
+        case nw::NeuronKind::Input:
+            position = ImVec2(input_x, column_y(input_index++, inputs));
+            color = IM_COL32(120, 200, 140, 255);
+            radius = 1.7F;
+            break;
+        case nw::NeuronKind::Hidden:
+            position = ImVec2(hidden_x, column_y(hidden_index++, hidden));
+            color = IM_COL32(220, 180, 110, 255);
+            radius = 2.4F;
+            break;
+        case nw::NeuronKind::Output:
+            position = ImVec2(output_x, column_y(output_index++, outputs));
+            color = IM_COL32(120, 165, 225, 255);
+            radius = 2.4F;
+            break;
+        }
+        positions[slot] = position;
+        present[slot] = true;
+        draw_list->AddCircleFilled(position, radius, color);
+    }
+
+    for (std::uint16_t slot = 0; slot < nw::kMaxSynapsesPerNetwork; ++slot) {
+        const nw::Synapse* synapse = network->synapse_at_slot(slot);
+        if (synapse == nullptr) {
+            continue;
+        }
+        if (synapse->from.slot >= nw::kMaxNeuronsPerNetwork ||
+            synapse->to.slot >= nw::kMaxNeuronsPerNetwork ||
+            !present[synapse->from.slot] || !present[synapse->to.slot]) {
+            continue;
+        }
+        const bool enabled =
+            (synapse->flags & nw::kSynapseFlagEnabled) != 0;
+        draw_list->AddLine(positions[synapse->from.slot],
+                           positions[synapse->to.slot],
+                           enabled ? IM_COL32(120, 220, 140, 180)
+                                   : IM_COL32(120, 120, 120, 120),
+                           1.0F);
+    }
+
+    if (network->active_synapse_count() == 0) {
+        draw_list->AddText(ImVec2(canvas_pos.x + pad, canvas_pos.y + 4.0F),
+                           IM_COL32(150, 158, 168, 255), "no synapses");
+    }
+    draw_list->AddText(ImVec2(canvas_pos.x + pad, canvas_max.y - 16.0F),
+                       IM_COL32(120, 200, 140, 255), "IN");
+    draw_list->AddText(ImVec2(canvas_max.x - pad - 24.0F,
+                              canvas_max.y - 16.0F),
+                       IM_COL32(120, 165, 225, 255), "OUT");
+}
+
 void draw_control_panel(nw::desktop::SimulationRunner& runner,
                         nw::desktop::WorldView& world_view,
                         bool& world_ready,
@@ -193,6 +319,10 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                                       item->value.quantity,
                                       item->value.unit_mass);
                 }
+                ImGui::Spacing();
+                draw_network_section(runner.network(selected),
+                                     runner.demo_movement_enabled());
+                ImGui::Spacing();
                 if (ImGui::Button("Focus Selection", ImVec2(136.0F, 0.0F))) {
                     world_view.focus_on_cell(body->x + 1, body->y + 1, 16.0);
                 }
@@ -722,6 +852,26 @@ int main(int argc, char** argv) {
                 return 1;
             }
 
+            // The off-phase above already ticked through NeuralController, so
+            // this organism's real network is bound. Re-select it and show the
+            // read-only structure (no binding or mutation happens here).
+            if (!select_first_alive()) {
+                std::fprintf(stderr, "no living organism to inspect\n");
+                return 1;
+            }
+            if (runner.network(selected) == nullptr) {
+                std::fprintf(stderr, "expected a bound NeuralController network\n");
+                return 1;
+            }
+            render_frame();
+            render_frame();
+            log_scene("neural_network");
+            if (!save_screenshot(renderer, prefix + "06_neural_network.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
             runner.set_demo_movement_enabled(true);
             std::string reset_error;
             if (!runner.reset(reset_error)) {
@@ -741,7 +891,7 @@ int main(int argc, char** argv) {
             render_frame();
             render_frame();
             log_scene("reset");
-            if (!save_screenshot(renderer, prefix + "06_reset_same_seed.bmp",
+            if (!save_screenshot(renderer, prefix + "07_reset_same_seed.bmp",
                                  render_error)) {
                 std::fprintf(stderr, "%s\n", render_error.c_str());
                 return 1;

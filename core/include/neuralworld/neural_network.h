@@ -130,6 +130,24 @@ public:
         return active_synapses_;
     }
 
+    // Read-only slot access for diagnostics/viewers. Free slots return nullptr.
+    static constexpr std::uint16_t neuron_capacity() noexcept {
+        return kMaxNeuronsPerNetwork;
+    }
+    static constexpr std::uint16_t synapse_capacity() noexcept {
+        return kMaxSynapsesPerNetwork;
+    }
+    const Neuron* neuron_at_slot(std::uint16_t slot) const noexcept;
+    const Synapse* synapse_at_slot(std::uint16_t slot) const noexcept;
+
+    // Channel counts implied by the configured schema (0 for unknown schema).
+    std::uint8_t input_channel_count() const noexcept {
+        return input_channel_count(input_schema_version_);
+    }
+    std::uint8_t output_channel_count() const noexcept {
+        return output_channel_count(output_schema_version_);
+    }
+
     NetworkResult evaluate(const NeuralInputs& inputs,
                            NeuralOutputs& outputs) noexcept;
     void reset_state() noexcept;

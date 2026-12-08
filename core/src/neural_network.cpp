@@ -260,6 +260,22 @@ const Neuron* Network::neuron(NeuronId id) const noexcept {
     return slot == kInvalidNetworkSlot ? nullptr : &neurons_[slot];
 }
 
+const Neuron* Network::neuron_at_slot(std::uint16_t slot) const noexcept {
+    if (slot >= kMaxNeuronsPerNetwork) {
+        return nullptr;
+    }
+    const Neuron& neuron = neurons_[slot];
+    return neuron.id.slot == slot ? &neuron : nullptr;
+}
+
+const Synapse* Network::synapse_at_slot(std::uint16_t slot) const noexcept {
+    if (slot >= kMaxSynapsesPerNetwork) {
+        return nullptr;
+    }
+    const Synapse& synapse = synapses_[slot];
+    return synapse.id.slot == slot ? &synapse : nullptr;
+}
+
 NetworkResult Network::add_synapse(NeuronId from, NeuronId to,
                                    NeuralWeight weight_q8_8,
                                    SynapseId& out) noexcept {

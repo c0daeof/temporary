@@ -127,6 +127,13 @@ std::uint64_t SimulationSession::state_hash() const noexcept {
     return hash.value();
 }
 
+const Network* SimulationSession::network(OrganismId organism) const noexcept {
+    if (!initialized_) {
+        return nullptr;
+    }
+    return controller_.network(organism);
+}
+
 Status SimulationSession::spawn_in_cave(const Physiology& initial,
                                         OrganismId& out) {
     if (!initialized_) {

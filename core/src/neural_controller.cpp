@@ -103,6 +103,18 @@ void NeuralController::reset() noexcept {
     }
 }
 
+const Network* NeuralController::network(OrganismId organism) const noexcept {
+    if (organism.slot >= kMaxOrganisms || organism.generation == 0) {
+        return nullptr;
+    }
+    const NetworkSlot& slot = slots_[organism.slot];
+    if (slot.state != SlotState::Bound ||
+        !same_organism(slot.organism, organism)) {
+        return nullptr;
+    }
+    return &slot.network;
+}
+
 ActionCommand NeuralController::evaluate(
     Network& network, const Sensors& sensors) const noexcept {
     NeuralInputs inputs{};

@@ -64,6 +64,11 @@ public:
     std::uint64_t controller_hash() const noexcept;
     std::uint64_t state_hash() const noexcept;
 
+    // Read-only view of an organism's bound NeuralController network. Returns
+    // nullptr when no network is bound (including while a temporary explicit
+    // controller is used). This never binds or mutates the controller.
+    const Network* network(OrganismId organism) const noexcept;
+
 private:
     void clear_state() noexcept;
 

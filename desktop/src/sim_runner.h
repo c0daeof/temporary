@@ -61,6 +61,10 @@ public:
     std::size_t ground_food_count() const;
     std::uint64_t ground_food_total_quantity() const;
     std::size_t inventory_item_count() const;
+    // Read-only: bound network for the organism, or nullptr. Never binds.
+    const Network* network(OrganismId organism) const {
+        return session_.network(organism);
+    }
     // Resolves a world cell to the organism whose 3x3 body covers it. Read-only
     // and deterministic; returns false when the cell is empty.
     bool organism_at_cell(int x, int y, OrganismId& out) const;

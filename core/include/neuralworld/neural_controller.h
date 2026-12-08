@@ -22,6 +22,11 @@ public:
 
     std::uint64_t state_hash() const noexcept;
 
+    // Read-only access to the organism's bound network. Returns nullptr when
+    // the organism has no bound network (empty/failed slot or different id).
+    // This never binds, evaluates or otherwise mutates controller state.
+    const Network* network(OrganismId organism) const noexcept;
+
     void reset() noexcept;
 
     ActionCommand decide(const Sensors& sensors,
