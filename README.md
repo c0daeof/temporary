@@ -11,14 +11,20 @@ NeuralWorld — автономная эволюционирующая экоси
 План этапов — [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md).
 Правила работы агента — [`docs/AGENT_RULES.md`](docs/AGENT_RULES.md).
 
-**Текущий статус: Stage 01 завершён; Stage 02 выполняется.**
+**Текущий статус: Stage 04.3 принят; Stage 04.3-W реализован и ожидает проверки
+владельцем; Stage 04.4 ещё не начат.**
 Реализованы платформенно-независимое ядро, конфигурация, детерминированный RNG,
-тесты, клеточный мир, stable `BodyId` (Stage 02.1), модель организма и
-fixed-point физиология (Stage 02.2), `Simulation` с реестром организмов,
-cave-first спавном и state hashing (Stage 02.3), read-only сенсоры (Stage 02.4a),
-Controller interface (Stage 02.4b) и private movement helper (Stage 02.5b).
-Публичный tick, физиология-апдейты, смерть, нейросети, генетика, растения и
-поведение пока не реализованы.
+тесты, клеточный мир, stable `BodyId`, организм и fixed-point физиология,
+`Simulation` с реестром организмов, cave-first спавном и state hashing,
+read-only сенсоры, Controller interface, movement helper, нейросеть с
+`NeuralController` и `SimulationSession` (Stage 03), предметы, инвентарь,
+усталость, нейронные действия и поедание (Stage 04.1–04.3). Stage 04.3-W
+добавляет Desktop World Viewer на SDL3 + Dear ImGui. Core остаётся независимым
+от Desktop; Desktop использует `SimulationSession`.
+
+Стандартная нейросеть пока не имеет синапсов и не генерирует действий, поэтому
+демонстрационная сцена статична. Генетика, растения, размножение, обучение и
+полноценное поведение ещё не реализованы.
 
 ## Структура
 
@@ -27,7 +33,7 @@ CMakeLists.txt          Корневая сборка (Core + Desktop + tests)
 core/                   Платформенно-независимое ядро (C++17)
   include/neuralworld/  Публичные заголовки
   src/                  Реализация: config, rng, log, world
-desktop/                Host-приложение (smoke), без GUI
+desktop/                Host-приложение: smoke и Desktop World Viewer (SDL3 + Dear ImGui, opt-in)
 tests/                  Модульные тесты и проверка воспроизводимости
 configs/                Примеры конфигурации
 docs/                   Спецификация, дорожная карта, архитектура, отчёты

@@ -383,176 +383,176 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // WorldView owns an SDL_Texture, which must be released before the
-    // renderer is destroyed by shutdown().
-    nw::desktop::WorldView world_view(renderer);
-    std::string render_error;
-    std::string action_error;
-    bool world_ready = false;
-    std::uint64_t rendered_tick = ~static_cast<std::uint64_t>(0);
+    // WorldView owns an SDL_Texture. Run the application inside an inner scope
+    // (a lambda) so the WorldView is destroyed before shutdown() destroys the
+    // renderer on every exit path, including capture mode and error returns.
+    auto run_application = [&]() -> int {
+        nw::desktop::WorldView world_view(renderer);
+        std::string render_error;
+        std::string action_error;
+        bool world_ready = false;
+        std::uint64_t rendered_tick = ~static_cast<std::uint64_t>(0);
 
-    auto render_frame = [&]() {
-        if (!world_ready || runner.last_tick_count() != rendered_tick) {
-            if (world_view.update(runner.simulation(), render_error)) {
-                world_ready = true;
-                rendered_tick = runner.last_tick_count();
-            } else {
-                world_ready = false;
+        auto render_frame = [&]() {
+            if (!world_ready || runner.last_tick_count() != rendered_tick) {
+                if (world_view.update(runner.simulation(), render_error)) {
+                    world_ready = true;
+                    rendered_tick = runner.last_tick_count();
+                } else {
+                    world_ready = false;
+                }
+            }
+
+            ImGui_ImplSDLRenderer3_NewFrame();
+            ImGui_ImplSDL3_NewFrame();
+            ImGui::NewFrame();
+
+            ImGui::SetNextWindowPos(ImVec2(0.0F, 0.0F));
+            ImGui::SetNextWindowSize(io.DisplaySize);
+            const ImGuiWindowFlags root_flags =
+                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                ImGuiWindowFlags_NoSavedSettings |
+                ImGuiWindowFlags_NoBringToFrontOnFocus;
+            ImGui::Begin("##NeuralWorldRoot", nullptr, root_flags);
+            ImGui::BeginChild("##controls", ImVec2(kControlPanelWidth, 0.0F),
+                              ImGuiChildFlags_Borders);
+            draw_control_panel(runner, world_view, world_ready, action_error,
+                               render_error);
+            ImGui::EndChild();
+            ImGui::SameLine();
+            ImGui::BeginChild("##world", ImVec2(0.0F, 0.0F),
+                              ImGuiChildFlags_Borders,
+                              ImGuiWindowFlags_NoScrollbar |
+                                  ImGuiWindowFlags_NoScrollWithMouse);
+            ImGui::TextDisabled("WORLD VIEW");
+            ImGui::Separator();
+            if (!render_error.empty()) {
+                ImGui::TextColored(ImVec4(0.95F, 0.42F, 0.36F, 1.0F), "%s",
+                                   render_error.c_str());
+            }
+            world_view.draw(runner.simulation(), runner.organism_ids());
+            ImGui::EndChild();
+            ImGui::End();
+
+            ImGui::Render();
+            SDL_SetRenderDrawColor(renderer, 12, 14, 17, 255);
+            SDL_RenderClear(renderer);
+            ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(),
+                                                  renderer);
+            SDL_RenderPresent(renderer);
+        };
+
+        auto log_scene = [&](const char* label) {
+            std::printf("%s tick=%" PRIu64 " hash=%016" PRIX64
+                        " alive=%zu food=%zu units=%" PRIu64 "\n",
+                        label, runner.simulation().tick_count(),
+                        runner.simulation().state_hash(),
+                        runner.alive_organism_count(),
+                        runner.ground_food_count(),
+                        runner.ground_food_total_quantity());
+        };
+
+        if (command_line.capture.enabled) {
+            std::error_code directory_error;
+            std::filesystem::create_directories(
+                command_line.capture.directory, directory_error);
+            if (directory_error) {
+                std::fprintf(stderr, "cannot create capture directory: %s\n",
+                             directory_error.message().c_str());
+                return 1;
+            }
+            const std::string prefix = command_line.capture.directory + "/";
+
+            render_frame();
+            render_frame();
+            log_scene("initial");
+            if (!save_screenshot(renderer, prefix + "01_initial_world.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            runner.start();
+            runner.update(0.25);
+            render_frame();
+            log_scene("running");
+            if (!save_screenshot(renderer, prefix + "02_running.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            runner.pause();
+            for (int i = 0; i < 5; ++i) {
+                std::string step_error;
+                if (!runner.step(step_error)) {
+                    render_error = step_error;
+                    break;
+                }
+            }
+            render_frame();
+            log_scene("after_steps");
+            if (!save_screenshot(renderer, prefix + "03_after_steps.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            std::string reset_error;
+            if (!runner.reset(reset_error)) {
+                std::fprintf(stderr, "reset failed: %s\n",
+                             reset_error.c_str());
+                return 1;
+            }
+            world_view.reset_camera();
+            world_ready = false;
+            rendered_tick = ~static_cast<std::uint64_t>(0);
+            render_frame();
+            log_scene("reset");
+            if (!save_screenshot(renderer, prefix + "04_reset_same_seed.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+            return 0;
+        }
+
+        bool quit = false;
+        std::uint64_t frames = 0;
+        std::uint64_t last_ticks = SDL_GetTicks();
+        while (!quit) {
+            SDL_Event event;
+            while (SDL_PollEvent(&event)) {
+                ImGui_ImplSDL3_ProcessEvent(&event);
+                if (event.type == SDL_EVENT_QUIT) {
+                    quit = true;
+                } else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+                           event.window.windowID == SDL_GetWindowID(window)) {
+                    quit = true;
+                } else if (event.type == SDL_EVENT_KEY_DOWN &&
+                           event.key.key == SDLK_ESCAPE) {
+                    quit = true;
+                }
+            }
+
+            const std::uint64_t now = SDL_GetTicks();
+            const double wall_dt =
+                static_cast<double>(now - last_ticks) / 1000.0;
+            last_ticks = now;
+            runner.update(wall_dt);
+
+            render_frame();
+
+            ++frames;
+            if (command_line.max_frames != 0 &&
+                frames >= command_line.max_frames) {
+                quit = true;
             }
         }
-
-        ImGui_ImplSDLRenderer3_NewFrame();
-        ImGui_ImplSDL3_NewFrame();
-        ImGui::NewFrame();
-
-        ImGui::SetNextWindowPos(ImVec2(0.0F, 0.0F));
-        ImGui::SetNextWindowSize(io.DisplaySize);
-        const ImGuiWindowFlags root_flags =
-            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-            ImGuiWindowFlags_NoSavedSettings |
-            ImGuiWindowFlags_NoBringToFrontOnFocus;
-        ImGui::Begin("##NeuralWorldRoot", nullptr, root_flags);
-        ImGui::BeginChild("##controls", ImVec2(kControlPanelWidth, 0.0F),
-                          ImGuiChildFlags_Borders);
-        draw_control_panel(runner, world_view, world_ready, action_error,
-                           render_error);
-        ImGui::EndChild();
-        ImGui::SameLine();
-        ImGui::BeginChild("##world", ImVec2(0.0F, 0.0F),
-                          ImGuiChildFlags_Borders,
-                          ImGuiWindowFlags_NoScrollbar |
-                              ImGuiWindowFlags_NoScrollWithMouse);
-        ImGui::TextDisabled("WORLD VIEW");
-        ImGui::Separator();
-        if (!render_error.empty()) {
-            ImGui::TextColored(ImVec4(0.95F, 0.42F, 0.36F, 1.0F), "%s",
-                               render_error.c_str());
-        }
-        world_view.draw(runner.simulation(), runner.organism_ids());
-        ImGui::EndChild();
-        ImGui::End();
-
-        ImGui::Render();
-        SDL_SetRenderDrawColor(renderer, 12, 14, 17, 255);
-        SDL_RenderClear(renderer);
-        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
-        SDL_RenderPresent(renderer);
-    };
-
-    auto log_scene = [&](const char* label) {
-        std::printf("%s tick=%" PRIu64 " hash=%016" PRIX64
-                    " alive=%zu food=%zu units=%" PRIu64 "\n",
-                    label, runner.simulation().tick_count(),
-                    runner.simulation().state_hash(),
-                    runner.alive_organism_count(), runner.ground_food_count(),
-                    runner.ground_food_total_quantity());
-    };
-
-    if (command_line.capture.enabled) {
-        std::error_code directory_error;
-        std::filesystem::create_directories(command_line.capture.directory,
-                                            directory_error);
-        if (directory_error) {
-            std::fprintf(stderr, "cannot create capture directory: %s\n",
-                         directory_error.message().c_str());
-            shutdown();
-            return 1;
-        }
-        const std::string prefix = command_line.capture.directory + "/";
-
-        render_frame();
-        render_frame();
-        log_scene("initial");
-        if (!save_screenshot(renderer, prefix + "01_initial_world.bmp",
-                             render_error)) {
-            std::fprintf(stderr, "%s\n", render_error.c_str());
-            shutdown();
-            return 1;
-        }
-
-        runner.start();
-        runner.update(0.25);
-        render_frame();
-        log_scene("running");
-        if (!save_screenshot(renderer, prefix + "02_running.bmp",
-                             render_error)) {
-            std::fprintf(stderr, "%s\n", render_error.c_str());
-            shutdown();
-            return 1;
-        }
-
-        runner.pause();
-        for (int i = 0; i < 5; ++i) {
-            std::string step_error;
-            if (!runner.step(step_error)) {
-                render_error = step_error;
-                break;
-            }
-        }
-        render_frame();
-        log_scene("after_steps");
-        if (!save_screenshot(renderer, prefix + "03_after_steps.bmp",
-                             render_error)) {
-            std::fprintf(stderr, "%s\n", render_error.c_str());
-            shutdown();
-            return 1;
-        }
-
-        std::string reset_error;
-        if (!runner.reset(reset_error)) {
-            std::fprintf(stderr, "reset failed: %s\n", reset_error.c_str());
-            shutdown();
-            return 1;
-        }
-        world_view.reset_camera();
-        world_ready = false;
-        rendered_tick = ~static_cast<std::uint64_t>(0);
-        render_frame();
-        log_scene("reset");
-        if (!save_screenshot(renderer, prefix + "04_reset_same_seed.bmp",
-                             render_error)) {
-            std::fprintf(stderr, "%s\n", render_error.c_str());
-            shutdown();
-            return 1;
-        }
-
-        shutdown();
         return 0;
-    }
+    };
 
-    bool quit = false;
-    std::uint64_t frames = 0;
-    std::uint64_t last_ticks = SDL_GetTicks();
-    while (!quit) {
-        SDL_Event event;
-        while (SDL_PollEvent(&event)) {
-            ImGui_ImplSDL3_ProcessEvent(&event);
-            if (event.type == SDL_EVENT_QUIT) {
-                quit = true;
-            } else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
-                       event.window.windowID == SDL_GetWindowID(window)) {
-                quit = true;
-            } else if (event.type == SDL_EVENT_KEY_DOWN &&
-                       event.key.key == SDLK_ESCAPE) {
-                quit = true;
-            }
-        }
-
-        const std::uint64_t now = SDL_GetTicks();
-        const double wall_dt =
-            static_cast<double>(now - last_ticks) / 1000.0;
-        last_ticks = now;
-        runner.update(wall_dt);
-
-        render_frame();
-
-        ++frames;
-        if (command_line.max_frames != 0 &&
-            frames >= command_line.max_frames) {
-            quit = true;
-        }
-    }
-
+    const int exit_code = run_application();
     shutdown();
-    return 0;
+    return exit_code;
 }
