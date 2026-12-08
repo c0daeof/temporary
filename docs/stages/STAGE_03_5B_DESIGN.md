@@ -765,9 +765,11 @@ restore. Он не даёт внешнему коду mutable-доступ, не
 - `core/include/neuralworld/crc32.h` — streaming CRC-32/ISO-HDLC;
 - `core/src/snapshot.cpp` — measure/writer, internal `SnapshotAccess`;
 - `tests/test_snapshot.cpp` — measure, header/section content, CRC, sink
-  failure, deterministic output, read-only behavior and section sensitivity.
+  failure, deterministic output, read-only behavior, section sensitivity,
+  exact body/organism/controller/neuron/synapse slot offsets and payloads,
+  and precondition-before-sink ordering.
 
-Проверки Stage 03.5b.3: full Core suite **359 passed** (351 baseline + 8 new),
+Проверки Stage 03.5b.3: full Core suite **365 passed** (351 baseline + 14 new),
 Native CTest 2/2, Desktop CTest 3/3, Windows x64 MinGW Core/Desktop builds
 successful. Snapshot writer/measure готовы; reader, validation, restore и
 replay остаются следующими подэтапами.
@@ -1230,7 +1232,7 @@ To reduce risk:
    - domain/version tests; no snapshot; 351 Core tests passed.
 3. **03.5b.3 — Snapshot writer/measure (implemented/verified)**
    - header/sections/CRC, sink APIs;
-   - deterministic size/write tests; 359 Core tests passed.
+   - deterministic size/write tests; 365 Core tests passed.
 4. **03.5b.4 — Snapshot validator/restore**
    - two-pass validation/apply into fresh target;
    - failure injection and old-session preservation tests.

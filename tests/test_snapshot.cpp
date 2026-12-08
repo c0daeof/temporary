@@ -47,10 +47,12 @@ struct CaptureSink {
     std::vector<std::uint8_t> bytes;
     std::size_t accept_limit = std::numeric_limits<std::size_t>::max();
     bool failed = false;
+    std::size_t calls = 0;
 
     static bool write(void* context, const void* data,
                       std::size_t size) noexcept {
         auto* sink = static_cast<CaptureSink*>(context);
+        ++sink->calls;
         if (sink->failed) {
             return false;
         }
@@ -131,6 +133,11 @@ std::uint64_t read_u64(const std::vector<std::uint8_t>& bytes,
     return value;
 }
 
+std::int16_t read_i16(const std::vector<std::uint8_t>& bytes,
+                      std::size_t offset) {
+    return static_cast<std::int16_t>(read_u16(bytes, offset));
+}
+
 std::int32_t read_i32(const std::vector<std::uint8_t>& bytes,
                       std::size_t offset) {
     return static_cast<std::int32_t>(read_u32(bytes, offset));
@@ -151,8 +158,26 @@ std::size_t organism_slot_offset(std::size_t cell_count, std::size_t slot) {
            slot * kOrganismSlotSize;
 }
 
+std::size_t body_slot_offset(std::size_t cell_count, std::size_t slot) {
+    return world_start() + 16 + cell_count + slot * 21;
+}
+
 std::size_t controller_slot_offset(std::size_t cell_count, std::size_t slot) {
     return controller_start(cell_count) + slot * 3869;
+}
+
+std::size_t neuron_slot_offset(std::size_t cell_count,
+                               std::size_t controller_slot,
+                               std::size_t neuron_slot) {
+    return controller_slot_offset(cell_count, controller_slot) + 29 +
+           neuron_slot * 12;
+}
+
+std::size_t synapse_slot_offset(std::size_t cell_count,
+                                 std::size_t controller_slot,
+                                 std::size_t synapse_slot) {
+    return controller_slot_offset(cell_count, controller_slot) + 29 +
+           64 * 12 + synapse_slot * 16;
 }
 
 bool snapshot_ok(const SimulationSession& session, CaptureSink& sink) {
@@ -343,6 +368,301 @@ TEST(snapshot_write_sections_contain_state) {
     CHECK_EQ(read_u16(sink.bytes, neuron + 2), 1U);
 }
 
+TEST(snapshot_write_body_slots_exact) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    Simulation& simulation = nw::SimulationSessionTestAccess::simulation(session);
+    World& world = nw::SimulationTestAccess::world_mut(simulation);
+    nw::WorldTestAccess::set_generation(world, 1, 42);
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+
+    CaptureSink sink;
+    CHECK(snapshot_ok(session, sink));
+
+    const std::size_t cell_count = world.cell_count();
+    const nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, id.slot);
+    CHECK(organism != nullptr);
+    const nw::BodyId body_id = organism->body;
+    const nw::Body* body = world.body(body_id);
+    CHECK(body != nullptr);
+
+    const std::size_t active = body_slot_offset(cell_count, body_id.slot);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[active]), 1U);
+    CHECK_EQ(read_u32(sink.bytes, active + 1), body_id.generation);
+    CHECK_EQ(read_i32(sink.bytes, active + 5), body->x);
+    CHECK_EQ(read_i32(sink.bytes, active + 9), body->y);
+    CHECK_EQ(read_i32(sink.bytes, active + 13), body->width);
+    CHECK_EQ(read_i32(sink.bytes, active + 17), body->height);
+
+    const std::size_t free = body_slot_offset(cell_count, 1);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[free]), 0U);
+    CHECK_EQ(read_u32(sink.bytes, free + 1), 42U);
+    CHECK_EQ(read_i32(sink.bytes, free + 5), 0);
+    CHECK_EQ(read_i32(sink.bytes, free + 9), 0);
+    CHECK_EQ(read_i32(sink.bytes, free + 13), 1);
+    CHECK_EQ(read_i32(sink.bytes, free + 17), 1);
+
+    CHECK_EQ(read_u32(sink.bytes, body_slot_offset(cell_count, 64)), 1U);
+}
+
+TEST(snapshot_write_organism_slots_exact) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    Simulation& simulation = nw::SimulationSessionTestAccess::simulation(session);
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, id.slot);
+    CHECK(organism != nullptr);
+    organism->phys.energy = 123;
+    organism->phys.max_energy = 1000;
+    organism->phys.health = 234;
+    organism->phys.max_health = 2000;
+    organism->phys.age_ticks = 77;
+    organism->phys.alive = true;
+    organism->intent = nw::MoveDir::NW;
+    const nw::BodyId body_id = organism->body;
+    nw::SimulationTestAccess::set_generation(simulation, 1, 42);
+
+    CaptureSink sink;
+    CHECK(snapshot_ok(session, sink));
+
+    const std::size_t cell_count = session.simulation().world().cell_count();
+    const std::size_t active = organism_slot_offset(cell_count, id.slot);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[active]), 1U);
+    CHECK_EQ(read_u32(sink.bytes, active + 1), id.generation);
+    CHECK_EQ(read_u32(sink.bytes, active + 5), id.slot);
+    CHECK_EQ(read_u32(sink.bytes, active + 9), id.generation);
+    CHECK_EQ(read_u32(sink.bytes, active + 13), body_id.slot);
+    CHECK_EQ(read_u32(sink.bytes, active + 17), body_id.generation);
+    CHECK_EQ(read_i32(sink.bytes, active + 21), 123);
+    CHECK_EQ(read_i32(sink.bytes, active + 25), 1000);
+    CHECK_EQ(read_i32(sink.bytes, active + 29), 234);
+    CHECK_EQ(read_i32(sink.bytes, active + 33), 2000);
+    CHECK_EQ(read_u64(sink.bytes, active + 37), 77U);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[active + 45]), 1U);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[active + 46]),
+             static_cast<std::uint8_t>(nw::MoveDir::NW));
+
+    const std::size_t free = organism_slot_offset(cell_count, 1);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[free]), 0U);
+    CHECK_EQ(read_u32(sink.bytes, free + 1), 42U);
+    CHECK_EQ(read_u32(sink.bytes, free + 5), 0U);
+    CHECK_EQ(read_u32(sink.bytes, free + 9), 0U);
+    CHECK_EQ(read_u32(sink.bytes, free + 13), nw::BodyId::kInvalidSlot);
+    CHECK_EQ(read_u32(sink.bytes, free + 17), 0U);
+    CHECK_EQ(read_i32(sink.bytes, free + 21), 0);
+    CHECK_EQ(read_i32(sink.bytes, free + 25), 0);
+    CHECK_EQ(read_i32(sink.bytes, free + 29), 0);
+    CHECK_EQ(read_i32(sink.bytes, free + 33), 0);
+    CHECK_EQ(read_u64(sink.bytes, free + 37), 0U);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[free + 45]), 0U);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[free + 46]), 0U);
+
+    CHECK_EQ(read_u32(sink.bytes, simulation_start(cell_count) + 40), 1U);
+}
+
+TEST(snapshot_write_controller_empty_slot_exact) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(session.tick().ok());
+
+    NeuralController& controller =
+        nw::SimulationSessionTestAccess::controller(session);
+    CHECK(nw::NeuralControllerTestAccess::is_empty(controller, 1));
+    Network& network = nw::NeuralControllerTestAccess::network(controller, 1);
+    nw::NetworkTestAccess::neuron(network, 0).id.generation = 7;
+    nw::NetworkTestAccess::synapse(network, 1).id.generation = 9;
+
+    CaptureSink sink;
+    CHECK(snapshot_ok(session, sink));
+
+    const std::size_t cell_count = session.simulation().world().cell_count();
+    const std::size_t slot = controller_slot_offset(cell_count, 1);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[slot]), 0U);
+    CHECK_EQ(read_u32(sink.bytes, slot + 1), 0U);
+    CHECK_EQ(read_u32(sink.bytes, slot + 5), 0U);
+    CHECK_EQ(read_u16(sink.bytes, slot + 9), 0U);
+    CHECK_EQ(read_u16(sink.bytes, slot + 11), 0U);
+    CHECK_EQ(read_u64(sink.bytes, slot + 13), 0U);
+    CHECK_EQ(read_u32(sink.bytes, slot + 21), 1U);
+    CHECK_EQ(read_u32(sink.bytes, slot + 25), 1U);
+
+    const std::size_t neuron = neuron_slot_offset(cell_count, 1, 0);
+    CHECK_EQ(read_u16(sink.bytes, neuron), nw::kInvalidNetworkSlot);
+    CHECK_EQ(read_u16(sink.bytes, neuron + 2), 7U);
+    CHECK_EQ(read_i16(sink.bytes, neuron + 4), 0);
+    CHECK_EQ(read_i16(sink.bytes, neuron + 6), 0);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[neuron + 8]),
+             static_cast<std::uint8_t>(nw::NeuronKind::Hidden));
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[neuron + 9]),
+             static_cast<std::uint8_t>(nw::Activation::Identity));
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[neuron + 10]), 0U);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[neuron + 11]), 0U);
+
+    const std::size_t synapse = synapse_slot_offset(cell_count, 1, 1);
+    CHECK_EQ(read_u16(sink.bytes, synapse), nw::kInvalidNetworkSlot);
+    CHECK_EQ(read_u16(sink.bytes, synapse + 2), 9U);
+    CHECK_EQ(read_u16(sink.bytes, synapse + 4), nw::kInvalidNetworkSlot);
+    CHECK_EQ(read_u16(sink.bytes, synapse + 6), 0U);
+    CHECK_EQ(read_u16(sink.bytes, synapse + 8), nw::kInvalidNetworkSlot);
+    CHECK_EQ(read_u16(sink.bytes, synapse + 10), 0U);
+    CHECK_EQ(read_i16(sink.bytes, synapse + 12), 0);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[synapse + 14]), 0U);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[synapse + 15]), 0U);
+}
+
+TEST(snapshot_write_neuron_slots_exact) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(session.tick().ok());
+
+    NeuralController& controller =
+        nw::SimulationSessionTestAccess::controller(session);
+    Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
+    nw::Neuron& output = nw::NetworkTestAccess::neuron(network, 40);
+    output.bias_q8_8 = -17;
+    output.output_q8_8 = -5;
+    output.kind = nw::NeuronKind::Output;
+    output.activation = nw::Activation::Identity;
+    output.channel = 0;
+    output.flags = 0;
+    const nw::NeuronId output_id = output.id;
+    nw::NetworkTestAccess::neuron(network, 63).id.generation = 9;
+
+    CaptureSink sink;
+    CHECK(snapshot_ok(session, sink));
+
+    const std::size_t cell_count = session.simulation().world().cell_count();
+    const std::size_t active = neuron_slot_offset(cell_count, 0, 40);
+    CHECK_EQ(read_u16(sink.bytes, active), output_id.slot);
+    CHECK_EQ(read_u16(sink.bytes, active + 2), output_id.generation);
+    CHECK_EQ(read_i16(sink.bytes, active + 4), -17);
+    CHECK_EQ(read_i16(sink.bytes, active + 6), -5);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[active + 8]),
+             static_cast<std::uint8_t>(nw::NeuronKind::Output));
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[active + 9]),
+             static_cast<std::uint8_t>(nw::Activation::Identity));
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[active + 10]), 0U);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[active + 11]), 0U);
+
+    const std::size_t inactive = neuron_slot_offset(cell_count, 0, 63);
+    CHECK_EQ(read_u16(sink.bytes, inactive), nw::kInvalidNetworkSlot);
+    CHECK_EQ(read_u16(sink.bytes, inactive + 2), 9U);
+    CHECK_EQ(read_i16(sink.bytes, inactive + 4), 0);
+    CHECK_EQ(read_i16(sink.bytes, inactive + 6), 0);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[inactive + 8]),
+             static_cast<std::uint8_t>(nw::NeuronKind::Hidden));
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[inactive + 9]),
+             static_cast<std::uint8_t>(nw::Activation::Identity));
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[inactive + 10]), 0U);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[inactive + 11]), 0U);
+}
+
+TEST(snapshot_write_synapse_slots_exact) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(session.tick().ok());
+
+    NeuralController& controller =
+        nw::SimulationSessionTestAccess::controller(session);
+    Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
+    const nw::NeuronId from{0, 1};
+    const nw::NeuronId to{40, 1};
+    nw::SynapseId synapse_id{};
+    CHECK(network.add_synapse(from, to, -257, synapse_id).ok());
+    CHECK_EQ(synapse_id.slot, 0U);
+    nw::NetworkTestAccess::synapse(network, 1).id.generation = 7;
+
+    CaptureSink sink;
+    CHECK(snapshot_ok(session, sink));
+
+    const std::size_t cell_count = session.simulation().world().cell_count();
+    const std::size_t active =
+        synapse_slot_offset(cell_count, 0, synapse_id.slot);
+    CHECK_EQ(read_u16(sink.bytes, active), synapse_id.slot);
+    CHECK_EQ(read_u16(sink.bytes, active + 2), synapse_id.generation);
+    CHECK_EQ(read_u16(sink.bytes, active + 4), from.slot);
+    CHECK_EQ(read_u16(sink.bytes, active + 6), from.generation);
+    CHECK_EQ(read_u16(sink.bytes, active + 8), to.slot);
+    CHECK_EQ(read_u16(sink.bytes, active + 10), to.generation);
+    CHECK_EQ(read_i16(sink.bytes, active + 12), -257);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[active + 14]),
+             nw::kSynapseFlagEnabled);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[active + 15]), 0U);
+    CHECK_EQ(read_u16(sink.bytes, controller_slot_offset(cell_count, 0) + 11),
+             1U);
+
+    const std::size_t inactive = synapse_slot_offset(cell_count, 0, 1);
+    CHECK_EQ(read_u16(sink.bytes, inactive), nw::kInvalidNetworkSlot);
+    CHECK_EQ(read_u16(sink.bytes, inactive + 2), 7U);
+    CHECK_EQ(read_u16(sink.bytes, inactive + 4), nw::kInvalidNetworkSlot);
+    CHECK_EQ(read_u16(sink.bytes, inactive + 6), 0U);
+    CHECK_EQ(read_u16(sink.bytes, inactive + 8), nw::kInvalidNetworkSlot);
+    CHECK_EQ(read_u16(sink.bytes, inactive + 10), 0U);
+    CHECK_EQ(read_i16(sink.bytes, inactive + 12), 0);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[inactive + 14]), 0U);
+    CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[inactive + 15]), 0U);
+}
+
+TEST(snapshot_write_rejects_bad_session_before_sink) {
+    SimulationSession uninitialized;
+    CaptureSink uninitialized_sink;
+    nw::SnapshotSink uninitialized_out{};
+    uninitialized_out.context = &uninitialized_sink;
+    uninitialized_out.write = &CaptureSink::write;
+    CHECK(nw::snapshot_write(uninitialized, uninitialized_out) ==
+          SnapshotError::InvalidSession);
+    CHECK_EQ(uninitialized_sink.calls, 0U);
+    CHECK(uninitialized_sink.bytes.empty());
+
+    SimulationSession tuning_mismatch;
+    CHECK(SimulationSession::create(make_session_config(), tuning_mismatch)
+              .ok());
+    nw::SimulationSessionTestAccess::tuning(tuning_mismatch)
+        .move_cost_per_tick += 1;
+    CaptureSink tuning_sink;
+    nw::SnapshotSink tuning_out{};
+    tuning_out.context = &tuning_sink;
+    tuning_out.write = &CaptureSink::write;
+    CHECK(nw::snapshot_write(tuning_mismatch, tuning_out) ==
+          SnapshotError::InvalidSession);
+    CHECK_EQ(tuning_sink.calls, 0U);
+    CHECK(tuning_sink.bytes.empty());
+
+    SimulationSession custom_factory_session;
+    CHECK(SimulationSession::create(make_session_config(),
+                                    custom_factory_session)
+              .ok());
+    nw::NeuralControllerTestAccess::set_factory(
+        nw::SimulationSessionTestAccess::controller(custom_factory_session),
+        NetworkFactory{&custom_factory, 0});
+    CaptureSink custom_sink;
+    nw::SnapshotSink custom_out{};
+    custom_out.context = &custom_sink;
+    custom_out.write = &CaptureSink::write;
+    CHECK(nw::snapshot_write(custom_factory_session, custom_out) ==
+          SnapshotError::UnsupportedFactory);
+    CHECK_EQ(custom_sink.calls, 0U);
+    CHECK(custom_sink.bytes.empty());
+
+    std::uint64_t untouched = 17;
+    CHECK(nw::snapshot_measure(tuning_mismatch, untouched) ==
+          SnapshotError::InvalidSession);
+    CHECK_EQ(untouched, 17ULL);
+    CHECK(nw::snapshot_measure(custom_factory_session, untouched) ==
+          SnapshotError::UnsupportedFactory);
+    CHECK_EQ(untouched, 17ULL);
+}
+
 TEST(snapshot_write_reflects_world_and_controller_changes) {
     SimulationSession session;
     CHECK(SimulationSession::create(make_session_config(), session).ok());
@@ -359,7 +679,7 @@ TEST(snapshot_write_reflects_world_and_controller_changes) {
     NeuralController& controller =
         nw::SimulationSessionTestAccess::controller(session);
     Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
-    nw::NetworkTestAccess::synapse(network, 191).weight_q8_8 = 123;
+    nw::NetworkTestAccess::synapse(network, 191).id.generation = 9;
     nw::NetworkTestAccess::neuron(network, 63).id.generation = 9;
 
     CaptureSink after;
