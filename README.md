@@ -71,6 +71,25 @@ cmake --build build
 Коды возврата smoke-программы: `0` — успех, `2` — ошибка аргументов,
 конфигурации или ввода-вывода.
 
+Desktop World Viewer (Stage 04.3-W) — опциональная сборка с SDL3 и Dear ImGui:
+
+```sh
+cmake --preset linux-native-desktop-deps
+cmake --build --preset linux-native-desktop-deps
+./build/linux-native-desktop-deps/desktop/neuralworld_desktop
+```
+
+Windows x64: кросс-сборка MinGW и упаковка в `dist/windows-x64/NeuralWorld.exe`:
+
+```sh
+cmake --preset windows-x64-mingw-desktop-deps
+cmake --build --preset windows-x64-mingw-desktop-deps
+cmake --build build/windows-x64-mingw-desktop-deps --target package-windows
+```
+
+Подробности, управление и ограничения — в
+[`docs/architecture/DESKTOP_WORLD_VIEWER.md`](docs/architecture/DESKTOP_WORLD_VIEWER.md).
+
 Запуск всех тестов одной командой:
 
 ```sh
@@ -142,6 +161,8 @@ xtensa-esp32s3-elf-g++ -std=c++17 -Os -fno-exceptions -fno-rtti -mlongcalls \
 - [`docs/architecture/SIMULATION.md`](docs/architecture/SIMULATION.md) — Simulation, реестр, спавн, атомарность.
 - [`docs/architecture/SENSORS.md`](docs/architecture/SENSORS.md) — сенсорные пробы и семантика.
 - [`docs/architecture/CONTROLLER.md`](docs/architecture/CONTROLLER.md) — Controller, ActionCommand, intent semantics.
+- [`docs/architecture/SIMULATION_SESSION.md`](docs/architecture/SIMULATION_SESSION.md) — публичный API `SimulationSession`, включая `spawn_item`/`remove_item`.
+- [`docs/architecture/DESKTOP_WORLD_VIEWER.md`](docs/architecture/DESKTOP_WORLD_VIEWER.md) — Desktop World Viewer Stage 04.3-W.
 - [`docs/architecture/MOVEMENT.md`](docs/architecture/MOVEMENT.md) — private movement helper, конфликты, stabilization.
 - [`docs/reports/STAGE_00_REPORT.md`](docs/reports/STAGE_00_REPORT.md) — фактические результаты Stage 00.
 - [`docs/reports/STAGE_01_REPORT.md`](docs/reports/STAGE_01_REPORT.md) — фактические результаты Stage 01.

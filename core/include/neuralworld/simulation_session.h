@@ -5,6 +5,8 @@
 #include <cstdint>
 
 #include "neuralworld/config.h"
+#include "neuralworld/item.h"
+#include "neuralworld/item_id.h"
 #include "neuralworld/neural_controller.h"
 #include "neuralworld/neural_factory.h"
 #include "neuralworld/organism.h"
@@ -41,6 +43,13 @@ public:
                                OrganismId* out_ids,
                                std::size_t out_capacity);
     Status remove_organism(OrganismId id);
+
+    // Thin ground-item passthroughs to Simulation. No extra validation or
+    // item rules are added here; see Simulation for the authoritative
+    // contract. Available so hosts (for example the Desktop viewer) can build
+    // deterministic scenes through the canonical integration API.
+    Status spawn_item(const ItemValue& value, int x, int y, ItemId& out);
+    Status remove_item(ItemId id);
 
     const Simulation& simulation() const noexcept { return simulation_; }
 

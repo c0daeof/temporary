@@ -311,6 +311,128 @@ void test_spawn_exception_stops_and_reset_recovers() {
           "runner did not tick after reset following spawn exception");
 }
 
+void test_step_executes_exactly_one_tick_when_paused() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    std::string error;
+    check(runner.step(error), "step while paused failed");
+    check(runner.simulation().tick_count() == 1,
+          "step must execute exactly one tick");
+    check(runner.executed_ticks_last_update() == 1,
+          "step did not report one executed tick");
+    check(runner.last_tick_count() == 1, "step did not update last tick");
+
+    check(runner.step(error), "second step failed");
+    check(runner.simulation().tick_count() == 2,
+          "second step must execute exactly one more tick");
+
+    runner.start();
+    const std::uint64_t before = runner.simulation().tick_count();
+    check(!runner.step(error), "step while running must be rejected");
+    check(runner.simulation().tick_count() == before,
+          "rejected step changed the tick count");
+
+    runner.pause();
+    check(runner.step(error), "step after pause failed");
+    check(runner.simulation().tick_count() == before + 1,
+          "step after pause did not execute one tick");
+}
+
+void test_demo_scene_has_real_items_and_stats() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    check(runner.simulation().organism_count() == 8,
+          "demo population must be 8");
+    check(runner.alive_organism_count() == 8,
+          "all demo organisms must start alive");
+    check(runner.ground_food_count() > 0,
+          "demo scene must contain ground food");
+    check(runner.ground_item_count() >= runner.ground_food_count(),
+          "ground item count cannot be less than ground food count");
+    check(runner.ground_food_total_quantity() ==
+              static_cast<std::uint64_t>(runner.ground_food_count()) * 5ULL,
+          "demo food quantity must match five units per item");
+}
+
+void test_reset_restores_identical_demo_scene() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const std::uint64_t initial_hash = runner.simulation().state_hash();
+    const std::size_t initial_food = runner.ground_food_count();
+    const std::uint64_t initial_units = runner.ground_food_total_quantity();
+
+    runner.start();
+    runner.update(0.25);
+    runner.pause();
+    check(runner.simulation().tick_count() == 7,
+          "pre-reset simulation did not advance");
+
+    std::string error;
+    check(runner.reset(error), "reset failed");
+    check(runner.simulation().tick_count() == 0, "reset did not clear tick");
+    check(runner.simulation().state_hash() == initial_hash,
+          "reset did not restore the deterministic initial scene");
+    check(runner.ground_food_count() == initial_food,
+          "reset did not restore the ground food count");
+    check(runner.ground_food_total_quantity() == initial_units,
+          "reset did not restore the ground food quantity");
+}
+
+void test_speed_changes_ticks_per_frame_not_timestep() {
+    nw::desktop::SimulationRunner slow;
+    nw::desktop::SimulationRunner fast;
+    nw::desktop::SimulationRunner manual;
+    init_runner(slow);
+    init_runner(fast);
+    init_runner(manual);
+
+    slow.set_speed(1.0);
+    fast.set_speed(2.0);
+    slow.start();
+    fast.start();
+    slow.update(0.25);
+    fast.update(0.25);
+
+    check(slow.simulation().tick_count() == 7,
+          "1x must execute seven fixed ticks for 0.25s");
+    check(fast.simulation().tick_count() == 15,
+          "2x must execute fifteen fixed ticks for 0.25s");
+    check(fast.simulation().tick_count() > slow.simulation().tick_count(),
+          "higher speed must execute more ticks per frame");
+
+    std::string error;
+    for (std::uint64_t i = 0; i < fast.simulation().tick_count(); ++i) {
+        check(manual.step(error), "manual step failed");
+    }
+    check(fast.simulation().tick_count() == manual.simulation().tick_count(),
+          "speed changed the per-tick work, not just the tick count");
+    check(fast.simulation().state_hash() == manual.simulation().state_hash(),
+          "accelerated ticks must match the same number of fixed ticks");
+}
+
+void test_max_ticks_per_frame_caps_execution() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    runner.set_max_ticks_per_frame(3);
+    check(runner.max_ticks_per_frame() == 3,
+          "max ticks per frame was not stored");
+    runner.start();
+    runner.update(1.0);
+    check(runner.simulation().tick_count() == 3,
+          "frame tick cap was not applied");
+    check(runner.executed_ticks_last_update() == 3,
+          "executed tick counter ignored the frame cap");
+
+    runner.set_max_ticks_per_frame(0);
+    check(runner.max_ticks_per_frame() == 1,
+          "zero frame cap must clamp to one tick");
+    runner.set_max_ticks_per_frame(
+        nw::desktop::SimulationRunner::kMaxTicksPerFrame + 10);
+    check(runner.max_ticks_per_frame() ==
+              nw::desktop::SimulationRunner::kMaxTicksPerFrame,
+          "oversized frame cap must clamp to the hard maximum");
+}
+
 } // namespace
 
 int main() {
@@ -324,6 +446,11 @@ int main() {
     test_create_exception_is_reported_and_recoverable();
     test_reset_exception_is_reported_and_recoverable();
     test_spawn_exception_stops_and_reset_recovers();
+    test_step_executes_exactly_one_tick_when_paused();
+    test_demo_scene_has_real_items_and_stats();
+    test_reset_restores_identical_demo_scene();
+    test_speed_changes_ticks_per_frame_not_timestep();
+    test_max_ticks_per_frame_caps_execution();
     if (failures != 0) {
         std::fprintf(stderr, "%d desktop runner check(s) failed\n", failures);
         return 1;

@@ -14,8 +14,23 @@ namespace {
 constexpr std::array<std::uint8_t, 4> kEmptyColor{17, 20, 24, 255};
 constexpr std::array<std::uint8_t, 4> kSoilColor{76, 65, 52, 255};
 
+constexpr ImU32 kOrganismFill = IM_COL32(231, 146, 62, 255);
+constexpr ImU32 kOrganismBorder = IM_COL32(255, 214, 140, 255);
+
+constexpr ImU32 kFoodFill = IM_COL32(86, 190, 92, 255);
+constexpr ImU32 kFoodBorder = IM_COL32(176, 235, 152, 255);
+
+constexpr ImU32 kMaterialFill = IM_COL32(120, 150, 205, 255);
+constexpr ImU32 kMaterialBorder = IM_COL32(186, 208, 244, 255);
+
+constexpr ImU32 kCaveBorder = IM_COL32(96, 120, 140, 200);
+
 std::array<std::uint8_t, 4> cell_color(CellType cell) {
     return cell == CellType::Soil ? kSoilColor : kEmptyColor;
+}
+
+ImVec2 add(const ImVec2& a, const ImVec2& b) {
+    return ImVec2(a.x + b.x, a.y + b.y);
 }
 
 } // namespace
@@ -77,67 +92,200 @@ bool WorldView::update(const Simulation& simulation, std::string& error) {
     return true;
 }
 
+void WorldView::reset_camera() {
+    camera_initialized_ = false;
+}
+
+void WorldView::reset_camera_to(const Simulation& simulation, float fit_scale,
+                                const ImVec2& available) {
+    const World& world = simulation.world();
+    zoom_ = static_cast<double>(fit_scale);
+    center_x_ = static_cast<double>(world.width()) * 0.5;
+    center_y_ = static_cast<double>(world.height()) * 0.5;
+    camera_world_width_ = static_cast<int>(world.width());
+    camera_world_height_ = static_cast<int>(world.height());
+    camera_initialized_ = true;
+    last_available_ = available;
+}
+
+void WorldView::clamp_camera(float fit_scale, const ImVec2& available) {
+    if (!(zoom_ > 0.0) || !std::isfinite(zoom_)) {
+        zoom_ = static_cast<double>(fit_scale);
+    }
+    if (zoom_ < static_cast<double>(fit_scale)) {
+        zoom_ = static_cast<double>(fit_scale);
+    }
+    if (zoom_ > kMaxZoomPixelsPerCell) {
+        zoom_ = kMaxZoomPixelsPerCell;
+    }
+    const double world_width = static_cast<double>(texture_width_);
+    const double world_height = static_cast<double>(texture_height_);
+    const double half_width = static_cast<double>(available.x) * 0.5 / zoom_;
+    const double half_height = static_cast<double>(available.y) * 0.5 / zoom_;
+
+    if (world_width <= half_width * 2.0) {
+        center_x_ = world_width * 0.5;
+    } else {
+        center_x_ = std::clamp(center_x_, half_width, world_width - half_width);
+    }
+    if (world_height <= half_height * 2.0) {
+        center_y_ = world_height * 0.5;
+    } else {
+        center_y_ =
+            std::clamp(center_y_, half_height, world_height - half_height);
+    }
+}
+
 void WorldView::draw(const Simulation& simulation,
-                     const std::vector<OrganismId>& organism_ids) const {
+                     const std::vector<OrganismId>& organism_ids) {
     if (texture_ == nullptr || texture_width_ <= 0 || texture_height_ <= 0) {
         ImGui::TextDisabled("World texture is not available.");
         return;
     }
 
     const ImVec2 available = ImGui::GetContentRegionAvail();
-    if (available.x <= 0.0F || available.y <= 0.0F) {
+    if (available.x <= 1.0F || available.y <= 1.0F) {
         return;
     }
+    const ImVec2 region_min = ImGui::GetCursorScreenPos();
+    const ImVec2 region_max = add(region_min, available);
+
+    ImGui::InvisibleButton("##world_canvas", available,
+                           ImGuiButtonFlags_MouseButtonLeft |
+                               ImGuiButtonFlags_MouseButtonRight |
+                               ImGuiButtonFlags_MouseButtonMiddle);
+    const bool hovered = ImGui::IsItemHovered();
+
     const float width = static_cast<float>(texture_width_);
     const float height = static_cast<float>(texture_height_);
-    const float scale = std::min(available.x / width, available.y / height);
-    if (!(scale > 0.0F) || !std::isfinite(scale)) {
+    const float fit_scale = std::min(available.x / width, available.y / height);
+    if (!(fit_scale > 0.0F) || !std::isfinite(fit_scale)) {
         return;
     }
-    const ImVec2 draw_size(width * scale, height * scale);
-    ImVec2 cursor = ImGui::GetCursorScreenPos();
-    cursor.x += (available.x - draw_size.x) * 0.5F;
-    cursor.y += (available.y - draw_size.y) * 0.5F;
-    ImGui::SetCursorScreenPos(cursor);
+
+    if (!camera_initialized_ ||
+        camera_world_width_ != texture_width_ ||
+        camera_world_height_ != texture_height_) {
+        reset_camera_to(simulation, fit_scale, available);
+    } else if (last_available_.x != available.x ||
+               last_available_.y != available.y) {
+        last_available_ = available;
+    }
+
+    ImGuiIO& io = ImGui::GetIO();
+    if (hovered && io.MouseWheel != 0.0F) {
+        const double factor = std::pow(1.2, static_cast<double>(io.MouseWheel));
+        const double new_zoom = std::clamp(
+            zoom_ * factor, static_cast<double>(fit_scale),
+            kMaxZoomPixelsPerCell);
+        const ImVec2 local(io.MousePos.x - (region_min.x + available.x * 0.5F),
+                           io.MousePos.y - (region_min.y + available.y * 0.5F));
+        const double anchor_x = center_x_ + static_cast<double>(local.x) / zoom_;
+        const double anchor_y = center_y_ + static_cast<double>(local.y) / zoom_;
+        zoom_ = new_zoom;
+        center_x_ = anchor_x - static_cast<double>(local.x) / zoom_;
+        center_y_ = anchor_y - static_cast<double>(local.y) / zoom_;
+    }
+
+    const bool dragging =
+        ImGui::IsItemActive() &&
+        (ImGui::IsMouseDragging(ImGuiMouseButton_Left) ||
+         ImGui::IsMouseDragging(ImGuiMouseButton_Middle) ||
+         ImGui::IsMouseDragging(ImGuiMouseButton_Right));
+    if (dragging && zoom_ > 0.0) {
+        center_x_ -= static_cast<double>(io.MouseDelta.x) / zoom_;
+        center_y_ -= static_cast<double>(io.MouseDelta.y) / zoom_;
+    }
+
+    clamp_camera(fit_scale, available);
+
+    const ImVec2 origin(
+        region_min.x + available.x * 0.5F -
+            static_cast<float>(center_x_) * static_cast<float>(zoom_),
+        region_min.y + available.y * 0.5F -
+            static_cast<float>(center_y_) * static_cast<float>(zoom_));
+    const ImVec2 image_max(
+        origin.x + static_cast<float>(texture_width_) * static_cast<float>(zoom_),
+        origin.y + static_cast<float>(texture_height_) * static_cast<float>(zoom_));
+
+    ImDrawList* draw_list = ImGui::GetWindowDrawList();
+    draw_list->PushClipRect(region_min, region_max, true);
 
     const ImTextureID texture_id =
         static_cast<ImTextureID>(reinterpret_cast<std::intptr_t>(texture_));
-    ImDrawList* draw_list = ImGui::GetWindowDrawList();
     ImGuiPlatformIO& platform_io = ImGui::GetPlatformIO();
     if (platform_io.DrawCallback_SetSamplerNearest != nullptr) {
         draw_list->AddCallback(platform_io.DrawCallback_SetSamplerNearest,
                                nullptr);
     }
-    ImGui::Image(ImTextureRef(texture_id), draw_size);
+    draw_list->AddImage(ImTextureRef(texture_id), origin, image_max);
     if (platform_io.DrawCallback_SetSamplerFromTex != nullptr) {
         draw_list->AddCallback(platform_io.DrawCallback_SetSamplerFromTex,
                                nullptr);
     }
 
-    const ImVec2 min = ImGui::GetItemRectMin();
-    const ImVec2 max = ImGui::GetItemRectMax();
-    draw_list->AddRect(min, max, IM_COL32(105, 116, 128, 255));
+    const auto to_screen = [&](double world_x, double world_y) {
+        return ImVec2(
+            origin.x + static_cast<float>(world_x) * static_cast<float>(zoom_),
+            origin.y + static_cast<float>(world_y) * static_cast<float>(zoom_));
+    };
 
-    const float cell_width = draw_size.x / width;
-    const float cell_height = draw_size.y / height;
+    const World::CellRect cave = simulation.world().start_cave();
+    if (cave.width > 0 && cave.height > 0) {
+        draw_list->AddRect(to_screen(cave.x, cave.y),
+                           to_screen(cave.x + cave.width, cave.y + cave.height),
+                           kCaveBorder);
+    }
+
+    const World& world = simulation.world();
+    const float inset =
+        std::max(0.0F, static_cast<float>(zoom_) * 0.12F);
+    for (std::uint32_t slot = 0; slot < world.item_capacity(); ++slot) {
+        ItemId id{};
+        if (!world.item_id_at_slot(slot, id) || world.item_is_carried(id)) {
+            continue;
+        }
+        const Item* item = world.item(id);
+        if (item == nullptr) {
+            continue;
+        }
+        ImVec2 item_min = to_screen(item->x, item->y);
+        ImVec2 item_max = to_screen(item->x + 1, item->y + 1);
+        item_min.x += inset;
+        item_min.y += inset;
+        item_max.x -= inset;
+        item_max.y -= inset;
+        if (item_max.x - item_min.x < 1.0F) {
+            item_max.x = item_min.x + 1.0F;
+        }
+        if (item_max.y - item_min.y < 1.0F) {
+            item_max.y = item_min.y + 1.0F;
+        }
+        const bool food = item->value.category == ItemCategory::Food;
+        draw_list->AddRectFilled(item_min, item_max,
+                                 food ? kFoodFill : kMaterialFill);
+        draw_list->AddRect(item_min, item_max,
+                           food ? kFoodBorder : kMaterialBorder);
+    }
+
     for (const OrganismId id : organism_ids) {
         const Organism* organism = simulation.organism(id);
         if (organism == nullptr || !organism->phys.alive) {
             continue;
         }
-        const Body* body = simulation.world().body(organism->body);
+        const Body* body = world.body(organism->body);
         if (body == nullptr) {
             continue;
         }
-        const ImVec2 body_min(
-            min.x + static_cast<float>(body->x) * cell_width,
-            min.y + static_cast<float>(body->y) * cell_height);
-        const ImVec2 body_max(
-            min.x + static_cast<float>(body->x + body->width) * cell_width,
-            min.y + static_cast<float>(body->y + body->height) * cell_height);
-        draw_list->AddRectFilled(body_min, body_max, IM_COL32(231, 146, 62, 255));
-        draw_list->AddRect(body_min, body_max, IM_COL32(255, 214, 140, 255));
+        const ImVec2 body_min = to_screen(body->x, body->y);
+        const ImVec2 body_max =
+            to_screen(body->x + body->width, body->y + body->height);
+        draw_list->AddRectFilled(body_min, body_max, kOrganismFill);
+        draw_list->AddRect(body_min, body_max, kOrganismBorder);
     }
+
+    draw_list->PopClipRect();
+    draw_list->AddRect(region_min, region_max, IM_COL32(105, 116, 128, 255));
 }
 
 } // namespace nw::desktop

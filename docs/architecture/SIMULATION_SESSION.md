@@ -1,0 +1,90 @@
+# SimulationSession: публичный API и интеграция
+
+`SimulationSession` (`core/include/neuralworld/simulation_session.h`) — каноническая
+точка интеграции `Simulation` и `NeuralController` для host-приложений (Desktop,
+инструменты, тесты). Она не содержит биологических правил: вся биология остаётся
+в `Simulation`, `World`, `Organism` и `NeuralController`.
+
+## Владение и жизненный цикл
+
+`SimulationSession` хранит:
+
+- `Config config_`;
+- `PhysiologyTuning tuning_`;
+- `Simulation simulation_`;
+- `NeuralController controller_`;
+- флаг `initialized_`.
+
+Объект non-copyable и non-movable. Создание и пересоздание выполняются только
+через `create()` и `reset()`; `reset()` возвращает симуляцию к пустому состоянию
+с теми же `config_`/`tuning_`, но не спавнит организмы и предметы. Начальную сцену
+строит вызывающая сторона.
+
+```cpp
+static Status create(const SimulationSessionConfig& config,
+                     SimulationSession& out);
+Status reset();
+Status tick();
+```
+
+`create()` принимает только штатную фабрику сетей (`NetworkFactory` с
+`build_default_network`); пользовательская фабрика в v1 отклоняется. `tick()`
+выполняет ровно один биологический tick, передавая внутренний `NeuralController`
+в `Simulation::tick`.
+
+## Спавн и удаление
+
+```cpp
+Status spawn_in_cave(const Physiology& initial, OrganismId& out);
+Status spawn_initial_group(const Physiology& initial, std::uint32_t count,
+                           OrganismId* out_ids, std::size_t out_capacity);
+Status remove_organism(OrganismId id);
+```
+
+Это тонкие passthrough-вызовы соответствующих методов `Simulation`. Правила
+размещения, атомарность группового спавна, generation и проверки физиологии
+полностью определены в `Simulation`.
+
+## Предметы (Stage 04.3-W)
+
+```cpp
+Status spawn_item(const ItemValue& value, int x, int y, ItemId& out);
+Status remove_item(ItemId id);
+```
+
+Оба метода — тонкие passthrough-вызовы `Simulation::spawn_item` и
+`Simulation::remove_item`. Они не добавляют собственную валидацию, не дублируют
+правила предметов и не обходят физический слой:
+
+- `spawn_item` проверяет значение через `item_value_is_valid`, границы мира,
+  пустоту клетки, отсутствие тела и другого предмета; при ошибке `out`
+  сбрасывается в невалидный `ItemId`.
+- `remove_item` удаляет активный предмет по стабильному `ItemId`; для невалидного
+  или устаревшего идентификатора возвращается ошибка.
+- На неинициализированной сессии оба метода возвращают ошибку
+  `InvalidArgument` (как и остальные операции).
+- Успешный `spawn_item` меняет `World`, поэтому отражается в
+  `simulation_hash()` и `state_hash()`; отдельного кэша или фиктивных счётчиков
+  нет.
+
+Методы нужны host-приложениям (например, Desktop World Viewer), чтобы строить
+детерминированные сцены через тот же API, что и биологические операции, не
+работая напрямую с `Simulation` и `NeuralController`.
+
+## Хэши
+
+```cpp
+std::uint64_t simulation_hash() const noexcept; // Simulation::state_hash()
+std::uint64_t controller_hash() const noexcept; // NeuralController::state_hash()
+std::uint64_t state_hash() const noexcept;      // SIMU + NEUR + схема/seed
+```
+
+`state_hash()` объединяет схему, флаг инициализации, seed, домен `SIMU`,
+`simulation_hash()`, домен `NEUR` и `controller_hash()`. Это диагностический
+показатель, а не формат сохранения.
+
+## Ограничения
+
+- Публичного доступа к `NeuralController` или к изменяемому `Simulation` нет.
+- Нет Snapshot v2 и Save/Load: сессия не сериализуется.
+- Обходных путей изменения биологии через `SimulationSession` нет.

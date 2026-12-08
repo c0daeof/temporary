@@ -6,11 +6,16 @@
 #include <cstddef>
 #include <stdexcept>
 #include <utility>
+#include <vector>
+
+#include "neuralworld/world.h"
 
 namespace nw::desktop {
 namespace {
 
 constexpr std::uint32_t kDemoOrganismCount = 8;
+constexpr std::size_t kDemoFoodCount = 12;
+constexpr std::size_t kDemoMaterialCount = 6;
 
 Physiology demo_physiology(const PhysiologyTuning& tuning) {
     Physiology physiology{};
@@ -21,6 +26,35 @@ Physiology demo_physiology(const PhysiologyTuning& tuning) {
     physiology.age_ticks = 0;
     physiology.alive = true;
     return physiology;
+}
+
+ItemValue demo_food() {
+    ItemValue value{};
+    value.category = ItemCategory::Food;
+    value.kind = ItemKind::TestFood;
+    value.quantity = 5;
+    value.unit_mass = 120;
+    value.unit_nutrition = 4000;
+    value.freshness = 900;
+    value.decay_per_tick = 0;
+    return value;
+}
+
+ItemValue demo_material() {
+    ItemValue value{};
+    value.category = ItemCategory::Material;
+    value.kind = ItemKind::TestMaterial;
+    value.quantity = 1;
+    value.unit_mass = 300;
+    value.unit_nutrition = 0;
+    value.freshness = kMilliPerUnit;
+    value.decay_per_tick = 0;
+    return value;
+}
+
+bool is_free_for_item(const World& world, int x, int y) {
+    return world.cell(x, y) == CellType::Empty &&
+           !world.body_at(x, y, nullptr) && !world.item_at(x, y, nullptr);
 }
 
 } // namespace
@@ -128,6 +162,19 @@ bool SimulationRunner::create_world(std::string& error) {
         error = error_;
         return false;
     }
+    try {
+        if (!spawn_demo_items(error)) {
+            initialized_ = false;
+            return false;
+        }
+    } catch (...) {
+        initialized_ = false;
+        running_ = false;
+        accumulator_ticks_ = 0.0;
+        set_error("failed to spawn demo items: exception");
+        error = error_;
+        return false;
+    }
     last_tick_count_ = session_.simulation().tick_count();
     return true;
 }
@@ -150,6 +197,76 @@ bool SimulationRunner::spawn_demo_organisms(std::string& error) {
     return true;
 }
 
+bool SimulationRunner::spawn_demo_items(std::string& error) {
+    const World& world = session_.simulation().world();
+    if (world.width() == 0 || world.height() == 0) {
+        error_ = "failed to spawn demo items: world is not initialized";
+        error = error_;
+        return false;
+    }
+
+    const int world_width = static_cast<int>(world.width());
+    const int world_height = static_cast<int>(world.height());
+    const World::CellRect cave = world.start_cave();
+
+    std::vector<std::pair<int, int>> free_cells;
+    free_cells.reserve(static_cast<std::size_t>(world_width) *
+                       static_cast<std::size_t>(world_height) / 4U);
+
+    auto collect = [&](int x, int y) {
+        if (x >= 0 && y >= 0 && x < world_width && y < world_height &&
+            is_free_for_item(world, x, y)) {
+            free_cells.emplace_back(x, y);
+        }
+    };
+
+    // Prefer the starting cave so the scene is legible at the default zoom,
+    // then fill from the rest of the world deterministically.
+    for (int y = cave.y; y < cave.y + cave.height; ++y) {
+        for (int x = cave.x; x < cave.x + cave.width; ++x) {
+            collect(x, y);
+        }
+    }
+    for (int y = 0; y < world_height; ++y) {
+        for (int x = 0; x < world_width; ++x) {
+            if (x >= cave.x && x < cave.x + cave.width && y >= cave.y &&
+                y < cave.y + cave.height) {
+                continue;
+            }
+            collect(x, y);
+        }
+    }
+
+    const std::size_t food_count =
+        std::min(kDemoFoodCount, free_cells.size());
+    const std::size_t material_count = std::min(
+        kDemoMaterialCount, free_cells.size() - food_count);
+    const std::size_t total = food_count + material_count;
+    if (total == 0) {
+        error_ = "failed to spawn demo items: no free cells";
+        error = error_;
+        return false;
+    }
+
+    for (std::size_t index = 0; index < total; ++index) {
+        const std::size_t free_index =
+            total > 1
+                ? (index * (free_cells.size() - 1)) / (total - 1)
+                : 0;
+        const auto [x, y] = free_cells[free_index];
+        ItemId id{};
+        const ItemValue value =
+            index < food_count ? demo_food() : demo_material();
+        const Status status = session_.spawn_item(value, x, y, id);
+        if (!status.ok()) {
+            error_ = "failed to spawn demo item: " + status.message;
+            error = error_;
+            return false;
+        }
+    }
+    return true;
+}
+
 void SimulationRunner::start() {
     if (!initialized_ || has_error()) {
         return;
@@ -161,6 +278,35 @@ void SimulationRunner::start() {
 void SimulationRunner::pause() {
     running_ = false;
     accumulator_ticks_ = 0.0;
+}
+
+bool SimulationRunner::step(std::string& error) {
+    executed_ticks_last_update_ = 0;
+    if (!initialized_ || has_error()) {
+        error = error_;
+        return false;
+    }
+    if (running_) {
+        return false;
+    }
+    try {
+        const Status status = session_.tick();
+        if (!status.ok()) {
+            set_error("simulation step failed: " + status.message);
+            accumulator_ticks_ = 0.0;
+            error = error_;
+            return false;
+        }
+    } catch (...) {
+        set_error("simulation step failed: exception");
+        accumulator_ticks_ = 0.0;
+        error = error_;
+        return false;
+    }
+    executed_ticks_last_update_ = 1;
+    last_tick_count_ = session_.simulation().tick_count();
+    error.clear();
+    return true;
 }
 
 void SimulationRunner::update(double wall_dt_seconds) {
@@ -178,7 +324,7 @@ void SimulationRunner::update(double wall_dt_seconds) {
 
     const double budget = std::floor(accumulator_ticks_);
     const double limited =
-        std::min(budget, static_cast<double>(kMaxTicksPerFrame));
+        std::min(budget, static_cast<double>(max_ticks_per_frame_));
     const auto ticks = static_cast<std::uint32_t>(std::max(0.0, limited));
     accumulator_ticks_ -= static_cast<double>(ticks);
     accumulator_ticks_ =
@@ -213,6 +359,70 @@ void SimulationRunner::set_speed(double speed) {
         return;
     }
     speed_ = std::clamp(speed, kMinSpeed, kMaxSpeed);
+}
+
+void SimulationRunner::set_max_ticks_per_frame(std::uint32_t value) {
+    max_ticks_per_frame_ = std::clamp<std::uint32_t>(value, 1U, kMaxTicksPerFrame);
+}
+
+std::size_t SimulationRunner::alive_organism_count() const {
+    std::size_t count = 0;
+    for (const OrganismId id : organism_ids_) {
+        const Organism* organism = simulation().organism(id);
+        if (organism != nullptr && organism->phys.alive) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+std::size_t SimulationRunner::ground_item_count() const {
+    const World& world = simulation().world();
+    std::size_t count = 0;
+    for (std::uint32_t slot = 0; slot < world.item_capacity(); ++slot) {
+        ItemId id{};
+        if (!world.item_id_at_slot(slot, id)) {
+            continue;
+        }
+        if (!world.item_is_carried(id)) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+std::size_t SimulationRunner::ground_food_count() const {
+    const World& world = simulation().world();
+    std::size_t count = 0;
+    for (std::uint32_t slot = 0; slot < world.item_capacity(); ++slot) {
+        ItemId id{};
+        if (!world.item_id_at_slot(slot, id)) {
+            continue;
+        }
+        const Item* item = world.item(id);
+        if (item != nullptr && item->value.category == ItemCategory::Food &&
+            !world.item_is_carried(id)) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+std::uint64_t SimulationRunner::ground_food_total_quantity() const {
+    const World& world = simulation().world();
+    std::uint64_t total = 0;
+    for (std::uint32_t slot = 0; slot < world.item_capacity(); ++slot) {
+        ItemId id{};
+        if (!world.item_id_at_slot(slot, id)) {
+            continue;
+        }
+        const Item* item = world.item(id);
+        if (item != nullptr && item->value.category == ItemCategory::Food &&
+            !world.item_is_carried(id)) {
+            total += item->value.quantity;
+        }
+    }
+    return total;
 }
 
 void SimulationRunner::set_error(std::string error) {

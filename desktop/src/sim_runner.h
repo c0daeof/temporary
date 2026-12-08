@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "neuralworld/item.h"
 #include "neuralworld/simulation_session.h"
 
 namespace nw::desktop {
@@ -26,16 +27,30 @@ public:
     void start();
     void pause();
     void update(double wall_dt_seconds);
+    // Executes exactly one biological tick while paused. Returns false (and
+    // leaves the simulation untouched) when running, uninitialized or in an
+    // error state.
+    bool step(std::string& error);
     void set_speed(double speed);
 
     bool initialized() const { return initialized_; }
     bool running() const { return running_; }
     bool has_error() const { return !error_.empty(); }
     double speed() const { return speed_; }
+    std::uint64_t seed() const { return config_.seed; }
+    std::uint32_t max_ticks_per_frame() const { return max_ticks_per_frame_; }
+    void set_max_ticks_per_frame(std::uint32_t value);
     std::uint64_t last_tick_count() const { return last_tick_count_; }
     std::uint64_t executed_ticks_last_update() const {
         return executed_ticks_last_update_;
     }
+
+    // Read-only scene statistics derived from public Core accessors. They are
+    // computed on demand and never cached or fabricated.
+    std::size_t alive_organism_count() const;
+    std::size_t ground_item_count() const;
+    std::size_t ground_food_count() const;
+    std::uint64_t ground_food_total_quantity() const;
 
     const Simulation& simulation() const { return session_.simulation(); }
     const std::vector<OrganismId>& organism_ids() const { return organism_ids_; }
@@ -46,6 +61,7 @@ private:
 
     bool create_world(std::string& error);
     bool spawn_demo_organisms(std::string& error);
+    bool spawn_demo_items(std::string& error);
     void set_error(std::string error);
 
     SimulationSession session_{};
@@ -61,6 +77,7 @@ private:
     bool test_throw_on_spawn_ = false;
     double speed_ = 1.0;
     double accumulator_ticks_ = 0.0;
+    std::uint32_t max_ticks_per_frame_ = kMaxTicksPerFrame;
     std::uint64_t executed_ticks_last_update_ = 0;
     std::uint64_t last_tick_count_ = 0;
     std::string error_{};

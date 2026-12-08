@@ -145,4 +145,20 @@ Status SimulationSession::remove_organism(OrganismId id) {
     return simulation_.remove_organism(id);
 }
 
+Status SimulationSession::spawn_item(const ItemValue& value, int x, int y,
+                                     ItemId& out) {
+    if (!initialized_) {
+        out = ItemId{};
+        return invalid_session();
+    }
+    return simulation_.spawn_item(value, x, y, out);
+}
+
+Status SimulationSession::remove_item(ItemId id) {
+    if (!initialized_) {
+        return invalid_session();
+    }
+    return simulation_.remove_item(id);
+}
+
 } // namespace nw

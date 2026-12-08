@@ -431,3 +431,175 @@ TEST(simulation_session_hash_bound_recurrent_output_sensitivity) {
     CHECK_EQ(session.controller_hash(), controller_changed);
     CHECK_EQ(session.state_hash(), state_changed);
 }
+
+namespace {
+
+nw::ItemValue make_session_food(std::uint16_t quantity = 5) {
+    nw::ItemValue value{};
+    value.category = nw::ItemCategory::Food;
+    value.kind = nw::ItemKind::TestFood;
+    value.quantity = quantity;
+    value.unit_mass = 100;
+    value.unit_nutrition = 4000;
+    value.freshness = 900;
+    value.decay_per_tick = 0;
+    return value;
+}
+
+nw::ItemValue make_session_material() {
+    nw::ItemValue value{};
+    value.category = nw::ItemCategory::Material;
+    value.kind = nw::ItemKind::TestMaterial;
+    value.quantity = 1;
+    value.unit_mass = 250;
+    value.unit_nutrition = 0;
+    value.freshness = nw::kMilliPerUnit;
+    value.decay_per_tick = 0;
+    return value;
+}
+
+bool find_free_cell(const nw::Simulation& simulation, int& x, int& y) {
+    const nw::World& world = simulation.world();
+    for (int row = 0; row < static_cast<int>(world.height()); ++row) {
+        for (int column = 0; column < static_cast<int>(world.width());
+             ++column) {
+            if (world.cell(column, row) != nw::CellType::Empty) {
+                continue;
+            }
+            if (world.body_at(column, row, nullptr) ||
+                world.item_at(column, row, nullptr)) {
+                continue;
+            }
+            x = column;
+            y = row;
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST(simulation_session_spawn_and_remove_item_passthrough) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+
+    int food_x = 0;
+    int food_y = 0;
+    CHECK(find_free_cell(session.simulation(), food_x, food_y));
+    nw::ItemId food_id{};
+    CHECK(session.spawn_item(make_session_food(), food_x, food_y, food_id)
+              .ok());
+    CHECK(food_id.is_valid());
+    CHECK_EQ(session.simulation().world().item_count(), std::size_t{1});
+    const nw::Item* food = session.simulation().item(food_id);
+    CHECK(food != nullptr);
+    if (food != nullptr) {
+        CHECK(food->value.category == nw::ItemCategory::Food);
+        CHECK_EQ(food->value.quantity, std::uint16_t{5});
+        CHECK_EQ(food->x, food_x);
+        CHECK_EQ(food->y, food_y);
+    }
+    nw::ItemId at_cell{};
+    CHECK(session.simulation().item_at(food_x, food_y, &at_cell));
+    CHECK_EQ(at_cell.slot, food_id.slot);
+    CHECK_EQ(at_cell.generation, food_id.generation);
+
+    int material_x = 0;
+    int material_y = 0;
+    CHECK(find_free_cell(session.simulation(), material_x, material_y));
+    nw::ItemId material_id{};
+    CHECK(session.spawn_item(make_session_material(), material_x, material_y,
+                             material_id)
+              .ok());
+    CHECK(material_id.is_valid());
+    CHECK_EQ(session.simulation().world().item_count(), std::size_t{2});
+
+    CHECK(session.remove_item(food_id).ok());
+    CHECK(session.simulation().item(food_id) == nullptr);
+    CHECK_EQ(session.simulation().world().item_count(), std::size_t{1});
+    CHECK(session.simulation().item(material_id) != nullptr);
+}
+
+TEST(simulation_session_item_passthrough_matches_direct_simulation) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    int x = 0;
+    int y = 0;
+    CHECK(find_free_cell(session.simulation(), x, y));
+    nw::ItemId session_id{};
+    CHECK(session.spawn_item(make_session_food(), x, y, session_id).ok());
+
+    Simulation direct;
+    CHECK(Simulation::create(make_config(), direct).ok());
+    nw::ItemId direct_id{};
+    CHECK(direct.spawn_item(make_session_food(), x, y, direct_id).ok());
+
+    CHECK_EQ(session.simulation_hash(), direct.state_hash());
+    CHECK_EQ(session_id.slot, direct_id.slot);
+    CHECK_EQ(session_id.generation, direct_id.generation);
+}
+
+TEST(simulation_session_item_scene_is_deterministic) {
+    SimulationSession first;
+    SimulationSession second;
+    CHECK(SimulationSession::create(make_session_config(), first).ok());
+    CHECK(SimulationSession::create(make_session_config(), second).ok());
+
+    int first_x = 0;
+    int first_y = 0;
+    CHECK(find_free_cell(first.simulation(), first_x, first_y));
+    nw::ItemId first_id{};
+    CHECK(first.spawn_item(make_session_food(), first_x, first_y, first_id)
+              .ok());
+
+    int second_x = 0;
+    int second_y = 0;
+    CHECK(find_free_cell(second.simulation(), second_x, second_y));
+    nw::ItemId second_id{};
+    CHECK(second.spawn_item(make_session_food(), second_x, second_y, second_id)
+              .ok());
+
+    CHECK_EQ(first.simulation_hash(), second.simulation_hash());
+    CHECK_EQ(first.state_hash(), second.state_hash());
+    CHECK_EQ(first_id.slot, second_id.slot);
+    CHECK_EQ(first_id.generation, second_id.generation);
+}
+
+TEST(simulation_session_item_passthrough_rejects_invalid_arguments) {
+    SimulationSession uninitialized;
+    nw::ItemId out{};
+    CHECK(!uninitialized.spawn_item(make_session_food(), 0, 0, out).ok());
+    CHECK(!out.is_valid());
+    CHECK(!uninitialized.remove_item(nw::ItemId{0, 1}).ok());
+
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    int x = 0;
+    int y = 0;
+    CHECK(find_free_cell(session.simulation(), x, y));
+
+    nw::ItemValue invalid_quantity = make_session_food();
+    invalid_quantity.quantity = 0;
+    nw::ItemId rejected{};
+    CHECK(!session.spawn_item(invalid_quantity, x, y, rejected).ok());
+    CHECK(!rejected.is_valid());
+
+    CHECK(!session.spawn_item(make_session_food(), -1, 0, rejected).ok());
+    CHECK(!session.remove_item(nw::ItemId{}).ok());
+
+    OrganismId organism{};
+    CHECK(session.spawn_in_cave(make_physiology(), organism).ok());
+    const nw::Organism* spawned = session.simulation().organism(organism);
+    CHECK(spawned != nullptr);
+    if (spawned != nullptr) {
+        const nw::Body* body =
+            session.simulation().world().body(spawned->body);
+        CHECK(body != nullptr);
+        if (body != nullptr) {
+            CHECK(!session.spawn_item(make_session_food(), body->x, body->y,
+                                      rejected)
+                       .ok());
+        }
+    }
+}
