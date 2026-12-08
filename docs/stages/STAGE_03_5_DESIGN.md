@@ -13,6 +13,10 @@
 checksum, two-pass restore, factory compatibility, replay events и lifecycle.
 Исходный код, тесты, CMake и Desktop не изменялись. Stage 03.5 не реализован.
 
+> Historical status note: утверждение «Stage 03.5 не реализован» относится к
+> моменту создания этого design document. На текущий момент Stage 03.5a/03.5b
+> реализованы; актуальная архитектура описана в `STAGE_03_5B_DESIGN.md`.
+
 ## 1. Цель и границы Stage 03.5
 
 Stage 03.5 должен связать существующий `NeuralController` с Simulation и
@@ -839,6 +843,11 @@ Existing `Simulation::tick(Controller&)` остаётся пригодным д�
 > достаточно для caller-owned диагностики. Production `RunCheckpoint`
 > callback/fixed trace не добавлялся. First-divergence detection реализован
 > test-only в Stage 03.5b.5.
+
+Весь оставшийся текст этого раздела, включая `RunCheckpoint`, fixed-size
+buffer и callback, описывает первоначальное проектное предложение. Эти
+механизмы не реализованы и не являются требованиями актуальной архитектуры.
+Актуальная диагностика описана в `STAGE_03_5B_DESIGN.md`, §6.6.
 
 Checkpoint — caller-owned fixed data, без динамического контейнера в Core:
 
