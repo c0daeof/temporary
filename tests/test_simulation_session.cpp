@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "neural_controller_test_access.h"
+#include "scripted_controller.h"
 #include "simulation_test_access.h"
 #include "world_test_access.h"
 #include "simulation_session_test_access.h"
@@ -602,4 +603,149 @@ TEST(simulation_session_item_passthrough_rejects_invalid_arguments) {
                        .ok());
         }
     }
+}
+
+TEST(simulation_session_explicit_controller_moves_through_core) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    const nw::Body* before_body = session.simulation().world().body(
+        session.simulation().organism(id)->body);
+    CHECK(before_body != nullptr);
+    if (before_body == nullptr) {
+        return;
+    }
+    const int start_x = before_body->x;
+    const std::uint64_t controller_before = session.controller_hash();
+
+    const std::array<nw::MoveDir, 1> sequence{nw::MoveDir::E};
+    nw::test::ScriptedController<1> controller(sequence);
+    CHECK(session.tick(controller).ok());
+    CHECK_EQ(session.simulation().tick_count(), 1u);
+
+    const nw::Organism* organism = session.simulation().organism(id);
+    CHECK(organism != nullptr);
+    if (organism != nullptr) {
+        const nw::Body* moved = session.simulation().world().body(organism->body);
+        CHECK(moved != nullptr);
+        if (moved != nullptr) {
+            CHECK_EQ(moved->x, start_x + 1);
+            CHECK_EQ(organism->intent, nw::MoveDir::E);
+        }
+    }
+    // The explicit-controller path must not touch the internal NeuralController.
+    CHECK(nw::NeuralControllerTestAccess::is_empty(
+        nw::SimulationSessionTestAccess::controller(session), 0));
+    CHECK_EQ(session.controller_hash(), controller_before);
+}
+
+TEST(simulation_session_explicit_controller_is_deterministic) {
+    const std::array<nw::MoveDir, 8> sequence{
+        nw::MoveDir::E, nw::MoveDir::S, nw::MoveDir::E, nw::MoveDir::S,
+        nw::MoveDir::W, nw::MoveDir::S, nw::MoveDir::E, nw::MoveDir::S};
+
+    SimulationSession first;
+    SimulationSession second;
+    CHECK(SimulationSession::create(make_session_config(), first).ok());
+    CHECK(SimulationSession::create(make_session_config(), second).ok());
+    OrganismId first_id{};
+    OrganismId second_id{};
+    CHECK(first.spawn_in_cave(make_physiology(), first_id).ok());
+    CHECK(second.spawn_in_cave(make_physiology(), second_id).ok());
+
+    nw::test::ScriptedController<8> first_controller(sequence);
+    nw::test::ScriptedController<8> second_controller(sequence);
+    for (int i = 0; i < 40; ++i) {
+        CHECK(first.tick(first_controller).ok());
+        CHECK(second.tick(second_controller).ok());
+    }
+    CHECK_EQ(first.state_hash(), second.state_hash());
+    CHECK_EQ(first.simulation().state_hash(), second.simulation().state_hash());
+
+    const nw::Body* a = first.simulation().world().body(
+        first.simulation().organism(first_id)->body);
+    const nw::Body* b = second.simulation().world().body(
+        second.simulation().organism(second_id)->body);
+    CHECK(a != nullptr);
+    CHECK(b != nullptr);
+    if (a != nullptr && b != nullptr) {
+        CHECK_EQ(a->x, b->x);
+        CHECK_EQ(a->y, b->y);
+    }
+}
+
+TEST(simulation_session_explicit_controller_respects_world_bounds) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    const nw::World::CellRect cave = session.simulation().world().start_cave();
+
+    const std::array<nw::MoveDir, 1> sequence{nw::MoveDir::E};
+    nw::test::ScriptedController<1> controller(sequence);
+    for (int i = 0; i < 60; ++i) {
+        CHECK(session.tick(controller).ok());
+    }
+
+    const nw::Organism* organism = session.simulation().organism(id);
+    CHECK(organism != nullptr);
+    if (organism != nullptr) {
+        const nw::Body* body =
+            session.simulation().world().body(organism->body);
+        CHECK(body != nullptr);
+        if (body != nullptr) {
+            CHECK_EQ(body->x, cave.x + cave.width - 3);
+            CHECK_EQ(body->y, cave.y);
+        }
+    }
+    CHECK(session.simulation().world().body_count() == std::size_t{1});
+}
+
+TEST(simulation_session_normal_tick_still_uses_neural_controller) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+
+    const std::array<nw::MoveDir, 1> sequence{nw::MoveDir::E};
+    nw::test::ScriptedController<1> controller(sequence);
+    CHECK(session.tick(controller).ok());
+    CHECK(nw::NeuralControllerTestAccess::is_empty(
+        nw::SimulationSessionTestAccess::controller(session), 0));
+    const std::uint64_t controller_before = session.controller_hash();
+
+    const nw::Body* before_body = session.simulation().world().body(
+        session.simulation().organism(id)->body);
+    CHECK(before_body != nullptr);
+    if (before_body == nullptr) {
+        return;
+    }
+    const int before_x = before_body->x;
+    const int before_y = before_body->y;
+
+    CHECK(session.tick().ok());
+    CHECK(nw::NeuralControllerTestAccess::is_bound(
+        nw::SimulationSessionTestAccess::controller(session), 0));
+    CHECK_NE(session.controller_hash(), controller_before);
+
+    const nw::Organism* organism = session.simulation().organism(id);
+    CHECK(organism != nullptr);
+    if (organism != nullptr) {
+        const nw::Body* after_body =
+            session.simulation().world().body(organism->body);
+        CHECK(after_body != nullptr);
+        if (after_body != nullptr) {
+            // The default network has no synapses, so it emits no movement.
+            CHECK_EQ(after_body->x, before_x);
+            CHECK_EQ(after_body->y, before_y);
+        }
+    }
+}
+
+TEST(simulation_session_explicit_controller_requires_initialized_session) {
+    SimulationSession session;
+    const std::array<nw::MoveDir, 1> sequence{nw::MoveDir::E};
+    nw::test::ScriptedController<1> controller(sequence);
+    CHECK(!session.tick(controller).ok());
 }

@@ -37,6 +37,13 @@ public:
 
     Status reset();
     Status tick();
+    // Runs one biological tick with an explicitly supplied Controller instead
+    // of the session's internal NeuralController. The controller is neither
+    // stored nor copied and must outlive the call; this overload does not touch
+    // the internal NeuralController state or its hash. It exists so hosts can
+    // inject a temporary, clearly separated command source without bypassing
+    // the Simulation pipeline.
+    Status tick(Controller& controller);
 
     Status spawn_in_cave(const Physiology& initial, OrganismId& out);
     Status spawn_initial_group(const Physiology& initial, std::uint32_t count,

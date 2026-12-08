@@ -290,7 +290,7 @@ bool SimulationRunner::step(std::string& error) {
         return false;
     }
     try {
-        const Status status = session_.tick();
+        const Status status = next_tick();
         if (!status.ok()) {
             set_error("simulation step failed: " + status.message);
             accumulator_ticks_ = 0.0;
@@ -336,7 +336,7 @@ void SimulationRunner::update(double wall_dt_seconds) {
                 test_throw_on_tick_ = false;
                 throw std::runtime_error("injected tick exception");
             }
-            const Status status = session_.tick();
+            const Status status = next_tick();
             if (!status.ok()) {
                 set_error("simulation tick failed: " + status.message);
                 running_ = false;
@@ -352,6 +352,13 @@ void SimulationRunner::update(double wall_dt_seconds) {
         ++executed_ticks_last_update_;
     }
     last_tick_count_ = session_.simulation().tick_count();
+}
+
+Status SimulationRunner::next_tick() {
+    if (demo_movement_enabled_) {
+        return session_.tick(wander_controller_);
+    }
+    return session_.tick();
 }
 
 void SimulationRunner::set_speed(double speed) {
@@ -423,6 +430,37 @@ std::uint64_t SimulationRunner::ground_food_total_quantity() const {
         }
     }
     return total;
+}
+
+std::size_t SimulationRunner::inventory_item_count() const {
+    std::size_t count = 0;
+    for (const OrganismId id : organism_ids_) {
+        const Organism* organism = simulation().organism(id);
+        if (organism != nullptr) {
+            count += organism->inventory.size();
+        }
+    }
+    return count;
+}
+
+bool SimulationRunner::organism_at_cell(int x, int y, OrganismId& out) const {
+    out = OrganismId{};
+    for (const OrganismId id : organism_ids_) {
+        const Organism* organism = simulation().organism(id);
+        if (organism == nullptr || !organism->phys.alive) {
+            continue;
+        }
+        const Body* body = simulation().world().body(organism->body);
+        if (body == nullptr) {
+            continue;
+        }
+        if (x >= body->x && x < body->x + body->width && y >= body->y &&
+            y < body->y + body->height) {
+            out = id;
+            return true;
+        }
+    }
+    return false;
 }
 
 void SimulationRunner::set_error(std::string error) {

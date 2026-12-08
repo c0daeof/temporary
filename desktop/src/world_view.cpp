@@ -94,6 +94,15 @@ bool WorldView::update(const Simulation& simulation, std::string& error) {
 
 void WorldView::reset_camera() {
     camera_initialized_ = false;
+    focus_pending_ = false;
+}
+
+void WorldView::focus_on_cell(int cell_x, int cell_y,
+                              double zoom_pixels_per_cell) {
+    focus_pending_ = true;
+    focus_cell_x_ = cell_x;
+    focus_cell_y_ = cell_y;
+    focus_zoom_ = zoom_pixels_per_cell;
 }
 
 void WorldView::reset_camera_to(const Simulation& simulation, float fit_scale,
@@ -136,16 +145,17 @@ void WorldView::clamp_camera(float fit_scale, const ImVec2& available) {
     }
 }
 
-void WorldView::draw(const Simulation& simulation,
-                     const std::vector<OrganismId>& organism_ids) {
+WorldViewPick WorldView::draw(const Simulation& simulation,
+                              const std::vector<OrganismId>& organism_ids,
+                              const OrganismId* selected) {
     if (texture_ == nullptr || texture_width_ <= 0 || texture_height_ <= 0) {
         ImGui::TextDisabled("World texture is not available.");
-        return;
+        return WorldViewPick{};
     }
 
     const ImVec2 available = ImGui::GetContentRegionAvail();
     if (available.x <= 1.0F || available.y <= 1.0F) {
-        return;
+        return WorldViewPick{};
     }
     const ImVec2 region_min = ImGui::GetCursorScreenPos();
     const ImVec2 region_max = add(region_min, available);
@@ -160,7 +170,19 @@ void WorldView::draw(const Simulation& simulation,
     const float height = static_cast<float>(texture_height_);
     const float fit_scale = std::min(available.x / width, available.y / height);
     if (!(fit_scale > 0.0F) || !std::isfinite(fit_scale)) {
-        return;
+        return WorldViewPick{};
+    }
+
+    if (focus_pending_) {
+        focus_pending_ = false;
+        zoom_ = std::clamp(focus_zoom_, static_cast<double>(fit_scale),
+                           kMaxZoomPixelsPerCell);
+        center_x_ = static_cast<double>(focus_cell_x_) + 0.5;
+        center_y_ = static_cast<double>(focus_cell_y_) + 0.5;
+        camera_world_width_ = texture_width_;
+        camera_world_height_ = texture_height_;
+        camera_initialized_ = true;
+        last_available_ = available;
     }
 
     if (!camera_initialized_ ||
@@ -207,6 +229,19 @@ void WorldView::draw(const Simulation& simulation,
     const ImVec2 image_max(
         origin.x + static_cast<float>(texture_width_) * static_cast<float>(zoom_),
         origin.y + static_cast<float>(texture_height_) * static_cast<float>(zoom_));
+
+    WorldViewPick pick{};
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && zoom_ > 0.0) {
+        const double world_x =
+            (static_cast<double>(io.MousePos.x) - static_cast<double>(origin.x)) /
+            zoom_;
+        const double world_y =
+            (static_cast<double>(io.MousePos.y) - static_cast<double>(origin.y)) /
+            zoom_;
+        pick.clicked = true;
+        pick.cell_x = static_cast<int>(std::floor(world_x));
+        pick.cell_y = static_cast<int>(std::floor(world_y));
+    }
 
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
     draw_list->PushClipRect(region_min, region_max, true);
@@ -282,10 +317,20 @@ void WorldView::draw(const Simulation& simulation,
             to_screen(body->x + body->width, body->y + body->height);
         draw_list->AddRectFilled(body_min, body_max, kOrganismFill);
         draw_list->AddRect(body_min, body_max, kOrganismBorder);
+        if (selected != nullptr && selected->slot == id.slot &&
+            selected->generation == id.generation) {
+            draw_list->AddRect(body_min, body_max,
+                               IM_COL32(245, 248, 255, 255), 0.0F, 0, 2.5F);
+            const ImVec2 center((body_min.x + body_max.x) * 0.5F,
+                                (body_min.y + body_max.y) * 0.5F);
+            draw_list->AddCircleFilled(center, 3.0F,
+                                       IM_COL32(245, 248, 255, 255));
+        }
     }
 
     draw_list->PopClipRect();
     draw_list->AddRect(region_min, region_max, IM_COL32(105, 116, 128, 255));
+    return pick;
 }
 
 } // namespace nw::desktop

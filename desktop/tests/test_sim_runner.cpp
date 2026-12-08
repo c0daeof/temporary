@@ -1,9 +1,12 @@
 #include "sim_runner.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace nw::desktop {
 
@@ -56,6 +59,35 @@ void init_runner(nw::desktop::SimulationRunner& runner) {
     if (!error.empty()) {
         std::fprintf(stderr, "runner error: %s\n", error.c_str());
     }
+}
+
+using BodyPosition = std::pair<int, int>;
+
+std::vector<BodyPosition> body_positions(
+    const nw::desktop::SimulationRunner& runner) {
+    std::vector<BodyPosition> positions;
+    for (const nw::OrganismId id : runner.organism_ids()) {
+        const nw::Organism* organism = runner.simulation().organism(id);
+        const nw::Body* body =
+            organism == nullptr
+                ? nullptr
+                : runner.simulation().world().body(organism->body);
+        positions.emplace_back(body == nullptr ? std::pair<int, int>{0, 0}
+                                               : BodyPosition{body->x, body->y});
+    }
+    return positions;
+}
+
+int changed_positions(const std::vector<BodyPosition>& before,
+                      const std::vector<BodyPosition>& after) {
+    int changed = 0;
+    const std::size_t count = std::min(before.size(), after.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        if (before[i] != after[i]) {
+            ++changed;
+        }
+    }
+    return changed;
 }
 
 void test_paused_start_pause_reset() {
@@ -433,6 +465,110 @@ void test_max_ticks_per_frame_caps_execution() {
           "oversized frame cap must clamp to the hard maximum");
 }
 
+void test_demo_movement_moves_organisms() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    check(runner.demo_movement_enabled(),
+          "temporary movement source must be enabled by default");
+    const std::vector<BodyPosition> before = body_positions(runner);
+
+    std::string error;
+    for (int i = 0; i < 200; ++i) {
+        if (!runner.step(error)) {
+            break;
+        }
+    }
+    check(runner.simulation().tick_count() == 200,
+          "demo movement run did not execute 200 ticks");
+
+    const std::vector<BodyPosition> after = body_positions(runner);
+    const int moved = changed_positions(before, after);
+    check(moved > 0, "no organism moved while demo movement was enabled");
+    // A stuck organism is legitimate: the temporary source never bypasses
+    // collision/space validation. Require a clear majority to move.
+    check(moved >= static_cast<int>(before.size()) / 2,
+          "too few demo organisms moved over 200 deterministic ticks");
+}
+
+void test_demo_movement_is_deterministic() {
+    nw::desktop::SimulationRunner first;
+    nw::desktop::SimulationRunner second;
+    init_runner(first);
+    init_runner(second);
+
+    std::string error;
+    for (int i = 0; i < 120; ++i) {
+        check(first.step(error), "first deterministic step failed");
+        check(second.step(error), "second deterministic step failed");
+    }
+    check(first.simulation().state_hash() == second.simulation().state_hash(),
+          "same seed and ticks produced different state hashes");
+    check(body_positions(first) == body_positions(second),
+          "same seed and ticks produced different organism positions");
+}
+
+void test_disabling_demo_movement_stops_body_motion() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    std::string error;
+    for (int i = 0; i < 60; ++i) {
+        check(runner.step(error), "pre-toggle step failed");
+    }
+    const std::vector<BodyPosition> before = body_positions(runner);
+
+    runner.set_demo_movement_enabled(false);
+    check(!runner.demo_movement_enabled(),
+          "demo movement toggle did not turn off");
+    for (int i = 0; i < 60; ++i) {
+        check(runner.step(error), "post-toggle step failed");
+    }
+    const std::vector<BodyPosition> after = body_positions(runner);
+    check(runner.simulation().tick_count() == 120,
+          "ticks did not continue after disabling the movement source");
+    check(changed_positions(before, after) == 0,
+          "organisms kept moving through the NeuralController path");
+}
+
+void test_selection_and_stats_are_read_only() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    check(runner.organism_ids().empty() == false,
+          "demo runner has no organisms");
+
+    const nw::OrganismId id = runner.organism_ids().front();
+    const nw::Organism* organism = runner.simulation().organism(id);
+    check(organism != nullptr, "selected organism is missing");
+    if (organism == nullptr) {
+        return;
+    }
+    const nw::Body* body = runner.simulation().world().body(organism->body);
+    check(body != nullptr, "selected organism body is missing");
+    if (body == nullptr) {
+        return;
+    }
+
+    const std::uint64_t hash_before = runner.simulation().state_hash();
+    nw::OrganismId resolved{};
+    const bool found = runner.organism_at_cell(body->x + 1, body->y + 1,
+                                               resolved);
+    check(found, "cell inside an organism body did not resolve");
+    check(resolved.slot == id.slot && resolved.generation == id.generation,
+          "resolved organism id mismatch");
+    check(runner.organism_at_cell(body->x - 1, body->y - 1, resolved) == false ||
+              (resolved.slot != id.slot),
+          "cell outside the body resolved to the same organism");
+
+    (void)runner.alive_organism_count();
+    (void)runner.ground_item_count();
+    (void)runner.ground_food_count();
+    (void)runner.ground_food_total_quantity();
+    (void)runner.inventory_item_count();
+    (void)runner.simulation().organism(id);
+    (void)runner.simulation().inventory_mass(id);
+    check(runner.simulation().state_hash() == hash_before,
+          "read-only viewer queries changed the simulation state hash");
+}
+
 } // namespace
 
 int main() {
@@ -451,6 +587,10 @@ int main() {
     test_reset_restores_identical_demo_scene();
     test_speed_changes_ticks_per_frame_not_timestep();
     test_max_ticks_per_frame_caps_execution();
+    test_demo_movement_moves_organisms();
+    test_demo_movement_is_deterministic();
+    test_disabling_demo_movement_stops_body_motion();
+    test_selection_and_stats_are_read_only();
     if (failures != 0) {
         std::fprintf(stderr, "%d desktop runner check(s) failed\n", failures);
         return 1;

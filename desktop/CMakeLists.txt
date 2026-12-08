@@ -7,6 +7,7 @@ target_link_libraries(neuralworld_smoke PRIVATE nw_core)
 if(NEURALWORLD_BUILD_DESKTOP_DEPS)
     add_library(nw_desktop_runner STATIC
         src/sim_runner.cpp
+        src/wander_controller.cpp
     )
     target_include_directories(nw_desktop_runner PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src

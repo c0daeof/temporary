@@ -7,6 +7,7 @@
 
 #include "neuralworld/item.h"
 #include "neuralworld/simulation_session.h"
+#include "wander_controller.h"
 
 namespace nw::desktop {
 
@@ -33,6 +34,14 @@ public:
     bool step(std::string& error);
     void set_speed(double speed);
 
+    // Temporary Desktop-only movement source control. When enabled, ticks are
+    // driven by WanderController; when disabled the normal NeuralController
+    // path is used and its state is not modified by this toggle.
+    bool demo_movement_enabled() const { return demo_movement_enabled_; }
+    void set_demo_movement_enabled(bool enabled) {
+        demo_movement_enabled_ = enabled;
+    }
+
     bool initialized() const { return initialized_; }
     bool running() const { return running_; }
     bool has_error() const { return !error_.empty(); }
@@ -51,6 +60,10 @@ public:
     std::size_t ground_item_count() const;
     std::size_t ground_food_count() const;
     std::uint64_t ground_food_total_quantity() const;
+    std::size_t inventory_item_count() const;
+    // Resolves a world cell to the organism whose 3x3 body covers it. Read-only
+    // and deterministic; returns false when the cell is empty.
+    bool organism_at_cell(int x, int y, OrganismId& out) const;
 
     const Simulation& simulation() const { return session_.simulation(); }
     const std::vector<OrganismId>& organism_ids() const { return organism_ids_; }
@@ -62,15 +75,18 @@ private:
     bool create_world(std::string& error);
     bool spawn_demo_organisms(std::string& error);
     bool spawn_demo_items(std::string& error);
+    Status next_tick();
     void set_error(std::string error);
 
     SimulationSession session_{};
     Config config_{};
     PhysiologyTuning tuning_{};
+    WanderController wander_controller_{};
     std::vector<OrganismId> organism_ids_{};
     bool initialized_ = false;
     bool session_created_ = false;
     bool running_ = false;
+    bool demo_movement_enabled_ = true;
     bool test_throw_on_create_ = false;
     bool test_throw_on_reset_ = false;
     bool test_throw_on_tick_ = false;

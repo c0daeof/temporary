@@ -3,7 +3,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <algorithm>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <SDL3/SDL.h>
 
@@ -69,16 +72,49 @@ void draw_swatch(const char* id, const ImVec4& color, const char* label) {
     ImGui::TextUnformatted(label);
 }
 
+const char* move_dir_name(nw::MoveDir direction) {
+    switch (direction) {
+    case nw::MoveDir::None: return "None";
+    case nw::MoveDir::N: return "N";
+    case nw::MoveDir::NE: return "NE";
+    case nw::MoveDir::E: return "E";
+    case nw::MoveDir::SE: return "SE";
+    case nw::MoveDir::S: return "S";
+    case nw::MoveDir::SW: return "SW";
+    case nw::MoveDir::W: return "W";
+    case nw::MoveDir::NW: return "NW";
+    }
+    return "?";
+}
+
+const char* item_category_name(nw::ItemCategory category) {
+    switch (category) {
+    case nw::ItemCategory::Food: return "Food";
+    case nw::ItemCategory::Material: return "Material";
+    }
+    return "?";
+}
+
+const char* item_kind_name(nw::ItemKind kind) {
+    switch (kind) {
+    case nw::ItemKind::TestFood: return "TestFood";
+    case nw::ItemKind::TestMaterial: return "TestMaterial";
+    }
+    return "?";
+}
+
 void draw_control_panel(nw::desktop::SimulationRunner& runner,
                         nw::desktop::WorldView& world_view,
                         bool& world_ready,
+                        nw::OrganismId& selected,
+                        bool& has_selection,
                         std::string& action_error,
                         std::string& render_error) {
     const nw::Simulation& simulation = runner.simulation();
     ImGui::TextColored(ImVec4(0.86F, 0.90F, 0.96F, 1.0F), "NeuralWorld");
     ImGui::SameLine();
-    ImGui::TextDisabled("Stage 04.3-W");
-    ImGui::TextDisabled("Desktop World Viewer");
+    ImGui::TextDisabled("Stage 04.3-W.1");
+    ImGui::TextDisabled("Live Simulation Visualization");
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -94,12 +130,79 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
     draw_status_row("Ground food", std::to_string(runner.ground_food_count()));
     draw_status_row("Ground food units",
                     std::to_string(runner.ground_food_total_quantity()));
+    draw_status_row("Inventory items",
+                    std::to_string(runner.inventory_item_count()));
     draw_status_row("Ticks/frame",
                     std::to_string(runner.executed_ticks_last_update()));
     char hash_text[32];
     std::snprintf(hash_text, sizeof(hash_text), "%016" PRIX64,
                   simulation.state_hash());
     draw_status_row("State hash", hash_text);
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    ImGui::TextDisabled("SELECTED ORGANISM");
+    if (!has_selection) {
+        ImGui::TextDisabled("Click an organism in the world.");
+    } else {
+        const nw::Organism* organism = simulation.organism(selected);
+        if (organism == nullptr || !organism->phys.alive) {
+            ImGui::TextDisabled("Selected organism is no longer alive.");
+            has_selection = false;
+        } else {
+            const nw::Body* body = simulation.world().body(organism->body);
+            if (body == nullptr) {
+                ImGui::TextDisabled("Selected organism body is missing.");
+                has_selection = false;
+            } else {
+                ImGui::Text("ID: %u / %u", selected.slot, selected.generation);
+                ImGui::Text("Position: %d, %d", body->x, body->y);
+                ImGui::Text("Energy: %d / %d", organism->phys.energy,
+                            organism->phys.max_energy);
+                ImGui::Text("Health: %d / %d", organism->phys.health,
+                            organism->phys.max_health);
+                ImGui::Text("Fatigue: %d / %d", organism->phys.fatigue,
+                            organism->phys.max_fatigue);
+                ImGui::Text("Age: %llu ticks",
+                            static_cast<unsigned long long>(
+                                organism->phys.age_ticks));
+                ImGui::Text("Last intent: %s",
+                            move_dir_name(organism->intent));
+                ImGui::Text("Inventory: %zu / %d",
+                            organism->inventory.size(),
+                            static_cast<int>(nw::kInventoryCapacity));
+                ImGui::Text("Carried mass: %lld",
+                            static_cast<long long>(
+                                simulation.inventory_mass(selected)));
+                for (std::size_t i = 0; i < organism->inventory.capacity();
+                     ++i) {
+                    const nw::ItemId item_id = organism->inventory.at(i);
+                    if (!item_id.is_valid()) {
+                        continue;
+                    }
+                    const nw::Item* item = simulation.item(item_id);
+                    if (item == nullptr) {
+                        ImGui::BulletText("%zu: missing item", i);
+                        continue;
+                    }
+                    ImGui::BulletText("%zu: %s/%s qty=%u mass=%d", i,
+                                      item_category_name(item->value.category),
+                                      item_kind_name(item->value.kind),
+                                      item->value.quantity,
+                                      item->value.unit_mass);
+                }
+                if (ImGui::Button("Focus Selection", ImVec2(136.0F, 0.0F))) {
+                    world_view.focus_on_cell(body->x + 1, body->y + 1, 16.0);
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Clear", ImVec2(136.0F, 0.0F))) {
+                    has_selection = false;
+                }
+            }
+        }
+    }
 
     ImGui::Spacing();
     ImGui::Separator();
@@ -140,6 +243,25 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
             world_ready = false;
         }
     }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    ImGui::TextDisabled("MOVEMENT SOURCE");
+    bool demo_movement = runner.demo_movement_enabled();
+    if (ImGui::Checkbox("Temporary deterministic Move source",
+                        &demo_movement)) {
+        runner.set_demo_movement_enabled(demo_movement);
+    }
+    ImGui::TextWrapped(
+        "Desktop-only deterministic Move commands, validated by the real Core. "
+        "Not a biological behavior. Turn it off to use NeuralController "
+        "again.");
+    ImGui::TextWrapped(
+        "The standard network still has no synapses, so without the temporary "
+        "source organisms emit no actions. Eating exists in Core but is not "
+        "triggered by this Move-only source.");
 
     ImGui::Spacing();
     ImGui::Separator();
@@ -192,12 +314,6 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
     draw_swatch("##food", ImVec4(0.337F, 0.745F, 0.361F, 1.0F), "Food");
     ImGui::SameLine();
     draw_swatch("##material", ImVec4(0.471F, 0.588F, 0.804F, 1.0F), "Material");
-
-    ImGui::Spacing();
-    ImGui::TextWrapped(
-        "Static demo: the standard neural network currently has no synapses, "
-        "so organisms do not yet move or eat. Food and organism state come "
-        "from the real Core; nothing is scripted.");
 
     if (runner.has_error()) {
         ImGui::Spacing();
@@ -336,7 +452,7 @@ int main(int argc, char** argv) {
         shutdown();
         return 1;
     }
-    window = SDL_CreateWindow("NeuralWorld - Stage 04.3-W", kWindowWidth,
+    window = SDL_CreateWindow("NeuralWorld - Stage 04.3-W.1", kWindowWidth,
                               kWindowHeight, SDL_WINDOW_RESIZABLE);
     if (window == nullptr) {
         std::fprintf(stderr, "Window creation failed: %s\n", SDL_GetError());
@@ -392,6 +508,18 @@ int main(int argc, char** argv) {
         std::string action_error;
         bool world_ready = false;
         std::uint64_t rendered_tick = ~static_cast<std::uint64_t>(0);
+        nw::OrganismId selected{};
+        bool has_selection = false;
+
+        auto select_at_cell = [&](int cell_x, int cell_y) {
+            nw::OrganismId found{};
+            if (runner.organism_at_cell(cell_x, cell_y, found)) {
+                selected = found;
+                has_selection = true;
+            } else {
+                has_selection = false;
+            }
+        };
 
         auto render_frame = [&]() {
             if (!world_ready || runner.last_tick_count() != rendered_tick) {
@@ -416,8 +544,8 @@ int main(int argc, char** argv) {
             ImGui::Begin("##NeuralWorldRoot", nullptr, root_flags);
             ImGui::BeginChild("##controls", ImVec2(kControlPanelWidth, 0.0F),
                               ImGuiChildFlags_Borders);
-            draw_control_panel(runner, world_view, world_ready, action_error,
-                               render_error);
+            draw_control_panel(runner, world_view, world_ready, selected,
+                               has_selection, action_error, render_error);
             ImGui::EndChild();
             ImGui::SameLine();
             ImGui::BeginChild("##world", ImVec2(0.0F, 0.0F),
@@ -430,7 +558,12 @@ int main(int argc, char** argv) {
                 ImGui::TextColored(ImVec4(0.95F, 0.42F, 0.36F, 1.0F), "%s",
                                    render_error.c_str());
             }
-            world_view.draw(runner.simulation(), runner.organism_ids());
+            const nw::desktop::WorldViewPick pick = world_view.draw(
+                runner.simulation(), runner.organism_ids(),
+                has_selection ? &selected : nullptr);
+            if (pick.clicked) {
+                select_at_cell(pick.cell_x, pick.cell_y);
+            }
             ImGui::EndChild();
             ImGui::End();
 
@@ -444,12 +577,50 @@ int main(int argc, char** argv) {
 
         auto log_scene = [&](const char* label) {
             std::printf("%s tick=%" PRIu64 " hash=%016" PRIX64
-                        " alive=%zu food=%zu units=%" PRIu64 "\n",
+                        " alive=%zu food=%zu units=%" PRIu64
+                        " inv=%zu demo_move=%d\n",
                         label, runner.simulation().tick_count(),
                         runner.simulation().state_hash(),
                         runner.alive_organism_count(),
                         runner.ground_food_count(),
-                        runner.ground_food_total_quantity());
+                        runner.ground_food_total_quantity(),
+                        runner.inventory_item_count(),
+                        runner.demo_movement_enabled() ? 1 : 0);
+        };
+
+        auto select_first_alive = [&]() -> bool {
+            for (const nw::OrganismId id : runner.organism_ids()) {
+                const nw::Organism* organism =
+                    runner.simulation().organism(id);
+                if (organism == nullptr || !organism->phys.alive) {
+                    continue;
+                }
+                const nw::Body* body =
+                    runner.simulation().world().body(organism->body);
+                if (body == nullptr) {
+                    continue;
+                }
+                select_at_cell(body->x + 1, body->y + 1);
+                world_view.focus_on_cell(body->x + 1, body->y + 1, 16.0);
+                return true;
+            }
+            return false;
+        };
+
+        auto body_snapshot = [&]() {
+            std::vector<std::pair<int, int>> positions;
+            for (const nw::OrganismId id : runner.organism_ids()) {
+                const nw::Organism* organism =
+                    runner.simulation().organism(id);
+                const nw::Body* body =
+                    organism == nullptr
+                        ? nullptr
+                        : runner.simulation().world().body(organism->body);
+                positions.emplace_back(
+                    body == nullptr ? std::pair<int, int>{-1, -1}
+                                    : std::pair<int, int>{body->x, body->y});
+            }
+            return positions;
         };
 
         if (command_line.capture.enabled) {
@@ -462,6 +633,8 @@ int main(int argc, char** argv) {
                 return 1;
             }
             const std::string prefix = command_line.capture.directory + "/";
+            const std::uint64_t initial_hash =
+                runner.simulation().state_hash();
 
             render_frame();
             render_frame();
@@ -472,44 +645,103 @@ int main(int argc, char** argv) {
                 return 1;
             }
 
+            const nw::World::CellRect cave =
+                runner.simulation().world().start_cave();
+            world_view.focus_on_cell(cave.x + cave.width / 2,
+                                     cave.y + cave.height / 2, 16.0);
             runner.start();
-            runner.update(0.25);
+            for (int i = 0; i < 3; ++i) {
+                runner.update(0.25);
+            }
             render_frame();
-            log_scene("running");
-            if (!save_screenshot(renderer, prefix + "02_running.bmp",
+            render_frame();
+            log_scene("moving");
+            if (!save_screenshot(renderer, prefix + "02_organisms_moving.bmp",
                                  render_error)) {
                 std::fprintf(stderr, "%s\n", render_error.c_str());
                 return 1;
             }
 
+            if (!select_first_alive()) {
+                std::fprintf(stderr, "no living organism to select\n");
+                return 1;
+            }
+            render_frame();
+            render_frame();
+            log_scene("selected");
+            if (!save_screenshot(renderer,
+                                 prefix + "03_selected_organism.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            for (int i = 0; i < 3; ++i) {
+                runner.update(0.25);
+            }
             runner.pause();
-            for (int i = 0; i < 5; ++i) {
-                std::string step_error;
-                if (!runner.step(step_error)) {
-                    render_error = step_error;
-                    break;
+            render_frame();
+            log_scene("changed");
+            if (!save_screenshot(renderer, prefix + "04_world_changed.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            runner.set_demo_movement_enabled(false);
+            const std::vector<std::pair<int, int>> before_off =
+                body_snapshot();
+            runner.start();
+            for (int i = 0; i < 3; ++i) {
+                runner.update(0.25);
+            }
+            runner.pause();
+            const std::vector<std::pair<int, int>> after_off =
+                body_snapshot();
+            std::size_t changed_off = 0;
+            const std::size_t off_count =
+                std::min(before_off.size(), after_off.size());
+            for (std::size_t i = 0; i < off_count; ++i) {
+                if (before_off[i] != after_off[i]) {
+                    ++changed_off;
                 }
             }
+            std::printf("movement_off changed_bodies=%zu tick=%" PRIu64 "\n",
+                        changed_off, runner.simulation().tick_count());
+            if (changed_off != 0) {
+                std::fprintf(stderr,
+                             "bodies moved after disabling the demo source\n");
+                return 1;
+            }
+            has_selection = false;
             render_frame();
-            log_scene("after_steps");
-            if (!save_screenshot(renderer, prefix + "03_after_steps.bmp",
+            log_scene("movement_off");
+            if (!save_screenshot(renderer, prefix + "05_movement_off.bmp",
                                  render_error)) {
                 std::fprintf(stderr, "%s\n", render_error.c_str());
                 return 1;
             }
 
+            runner.set_demo_movement_enabled(true);
             std::string reset_error;
             if (!runner.reset(reset_error)) {
                 std::fprintf(stderr, "reset failed: %s\n",
                              reset_error.c_str());
                 return 1;
             }
+            if (runner.simulation().state_hash() != initial_hash) {
+                std::fprintf(stderr,
+                             "reset did not restore the initial state hash\n");
+                return 1;
+            }
             world_view.reset_camera();
             world_ready = false;
             rendered_tick = ~static_cast<std::uint64_t>(0);
+            has_selection = false;
+            render_frame();
             render_frame();
             log_scene("reset");
-            if (!save_screenshot(renderer, prefix + "04_reset_same_seed.bmp",
+            if (!save_screenshot(renderer, prefix + "06_reset_same_seed.bmp",
                                  render_error)) {
                 std::fprintf(stderr, "%s\n", render_error.c_str());
                 return 1;

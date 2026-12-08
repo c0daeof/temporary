@@ -98,6 +98,13 @@ Status SimulationSession::tick() {
     return simulation_.tick(controller_);
 }
 
+Status SimulationSession::tick(Controller& controller) {
+    if (!initialized_) {
+        return invalid_session();
+    }
+    return simulation_.tick(controller);
+}
+
 std::uint64_t SimulationSession::simulation_hash() const noexcept {
     return simulation_.state_hash();
 }

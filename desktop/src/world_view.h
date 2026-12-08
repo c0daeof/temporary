@@ -12,6 +12,14 @@
 
 namespace nw::desktop {
 
+// Result of a world-view interaction. When clicked is true, cell_x/cell_y are
+// the world cell under the pointer; the caller resolves it to an entity.
+struct WorldViewPick {
+    bool clicked = false;
+    int cell_x = 0;
+    int cell_y = 0;
+};
+
 // Renders the deterministic world (terrain texture plus live overlays) with a
 // pannable, zoomable camera. The camera never mutates simulation state.
 class WorldView {
@@ -31,8 +39,13 @@ public:
     // Re-fits the camera to the current viewport on the next draw.
     void reset_camera();
 
-    void draw(const Simulation& simulation,
-              const std::vector<OrganismId>& organism_ids);
+    // Requests that the next draw centers on a world cell at the given zoom.
+    // This is a camera-only operation; it never touches simulation state.
+    void focus_on_cell(int cell_x, int cell_y, double zoom_pixels_per_cell);
+
+    WorldViewPick draw(const Simulation& simulation,
+                       const std::vector<OrganismId>& organism_ids,
+                       const OrganismId* selected);
 
     double zoom_pixels_per_cell() const { return zoom_; }
 
@@ -54,6 +67,11 @@ private:
     double center_x_ = 0.0;
     double center_y_ = 0.0;
     ImVec2 last_available_{0.0F, 0.0F};
+
+    bool focus_pending_ = false;
+    int focus_cell_x_ = 0;
+    int focus_cell_y_ = 0;
+    double focus_zoom_ = 16.0;
 };
 
 } // namespace nw::desktop
