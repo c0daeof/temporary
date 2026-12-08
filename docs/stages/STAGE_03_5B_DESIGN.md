@@ -1,13 +1,14 @@
 # NeuralWorld — Stage 03.5b: Neural State Hash, Session Hash, Snapshot and Restore
 
-Версия: 1.5 (design + Stage 03.5b.1/03.5b.2/03.5b.3/03.5b.4/03.5b.5
-implementation sync).
-Базовая контрольная точка: `29ef12a0adcab68704f4263edf7f7ba41a1c3a8e`.
+Версия: 1.6 (design + Stage 03.5b.1–03.5b.5 implementation sync + Stage
+03.5c documentation closure).
+Базовая контрольная точка: `81b50e3db22ba35978f5f9775ab805b267f204fd`.
 Ветка: `main`.
 
-Статус: Stage 03.5b.1–03.5b.5 реализованы и проверены. Stage 03.5b.5
-добавляет только deterministic snapshot/replay regression tests: полноценный
-event log и replay-команды по-прежнему не реализованы.
+Статус: Stage 03.5b.1–03.5b.5 реализованы и проверены. Stage 03.5c
+документально закрыт на основе этих тестов. Полноценный event log,
+production checkpoint callbacks/fixed trace и отдельный replay API
+по-прежнему не реализованы и не требуются.
 
 ## 1. Цель и границы
 
@@ -779,7 +780,7 @@ restore. Он не даёт внешнему коду mutable-доступ, не
 Проверки Stage 03.5b.3: full Core suite **365 passed** (351 baseline + 14 new),
 Native CTest 2/2, Desktop CTest 3/3, Windows x64 MinGW Core/Desktop builds
 successful. Snapshot writer/measure готовы; reader/validator/restore
-реализованы в Stage 03.5b.4, replay остаётся следующим подэтапом.
+реализованы в Stage 03.5b.4, replay regression — в Stage 03.5b.5.
 
 ### 6.5 Stage 03.5b.4 implementation status
 
@@ -799,6 +800,50 @@ successful. Snapshot writer/measure готовы; reader/validator/restore
 Clang и Sanitizer tests successful, Desktop CTest 3/3, Windows x64 MinGW
 Core/Desktop builds successful. Snapshot reader/validator/restore не
 аллоцируют память и не содержат FP/OS/filesystem dependencies.
+
+### 6.6 Stage 03.5c replay diagnostics closure
+
+Stage 03.5c считается документально закрытым Stage 03.5b.5. Отдельная
+production-реализация не требуется.
+
+Закрытые требования:
+
+- hash после каждого tick снимается вызывающим кодом через существующий
+  `SimulationSession::state_hash()`;
+- snapshot на tick 0 и tick N;
+- продолжение независимых сессий после restore;
+- сравнение hash после каждого tick;
+- replay одинаковых spawn/remove событий после restore;
+- выявление расхождения при изменении порядка событий;
+- выявление расхождения при изменении tick boundaries;
+- диагностика первого divergent hash index.
+
+Пять существующих тестов `tests/test_snapshot_replay.cpp`:
+
+- `snapshot_replay_continue_after_tick_n`;
+- `snapshot_replay_tick_zero`;
+- `snapshot_replay_same_events_after_restore`;
+- `snapshot_replay_event_order_diverges_with_diagnostic`;
+- `snapshot_replay_event_boundary_diverges_with_diagnostic`.
+
+Production checkpoint callbacks, fixed trace в Core, event log и отдельный
+replay API не добавляются: публичного per-tick `state_hash()` достаточно для
+caller-owned диагностики, а test-only сравнение уже покрывает first
+divergence.
+
+Reset semantics зафиксирована отдельно:
+
+- `SimulationSession::reset()` пересоздаёт Simulation с исходными
+  config/tuning;
+- `NeuralController::reset()` очищает controller slots;
+- `Network::clear()` сохраняет generation history;
+- generation history является частью состояния и участвует в hash;
+- поэтому полный `SimulationSession::state_hash()` после reset не обязан
+  совпадать с hash совершенно новой сессии с теми же config/seed;
+- это ожидаемое поведение, а не нарушение детерминизма;
+- сравнение reset-сессии с fresh-сессией не является обязательным критерием
+  replay; если reset replay понадобится, reference должен иметь идентичную
+  предысторию generation history. В текущий этап такой тест не входит.
 
 ## 7. Restore semantics
 
@@ -1335,6 +1380,10 @@ To reduce risk:
    - post-restore tick comparisons; event-order and event-boundary tests;
    - first-divergent-tick diagnostics; 415 Core tests passed;
    - no event-log format/UI.
+6. **03.5c — Replay diagnostics (documented/closed by 03.5b.5)**
+   - per-tick hash через caller-owned `state_hash()`;
+   - first-divergence diagnostics уже покрыты тестами b.5;
+   - no production callbacks/fixed trace/event log/replay API.
 
 No extra public API beyond necessary hash/snapshot functions; `SnapshotAccess`
 and hash access helpers remain internal.

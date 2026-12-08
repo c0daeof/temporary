@@ -1,5 +1,10 @@
 # NeuralWorld — Stage 03.5: Simulation Integration and Snapshot/Replay Design
 
+> Historical/superseded note: актуальная реализация и уточнения описаны в
+> более поздних документах Stage 03.5a/03.5b (`STAGE_03_5B_DESIGN.md`).
+> Пункты этого design, помеченные ниже как superseded, сохранены для истории
+> и не отражают текущее состояние репозитория.
+
 Версия: 1.1 (design-only, review corrections).
 Базовая контрольная точка: `21216e169adeb4e80499517c17c2a70e403bb9b5`.
 Ветка: `main`.
@@ -137,7 +142,10 @@ Snapshot не может сохранять только активную топ
 `NeuronId`/`SynapseId` необходимо сохранять и generation history неактивных
 слотов.
 
-### 2.6 Desktop SimulationRunner
+### 2.6 Desktop SimulationRunner (historical/superseded)
+
+> Superseded: текущий Desktop `SimulationRunner` использует
+> `SimulationSession`; описание ниже сохранено как исторический аудит.
 
 `SimulationRunner` сейчас владеет `Simulation` и `IdleController`:
 
@@ -150,7 +158,9 @@ Snapshot не может сохранять только активную топ
 После интеграции NeuralController `reset` обязан очищать и сеть, иначе
 `OrganismId` generation может совпасть с прежним run.
 
-### 2.7 Что отсутствует
+### 2.7 Что отсутствует (historical/superseded)
+
+> Superseded: перечисленные ниже API и механизмы реализованы в Stage 03.5a/03.5b.
 
 - Нет Core-класса, который одновременно владеет Simulation и NeuralController.
 - Нет snapshot/restore ни для World, ни для Simulation, ни для Controller.
@@ -823,7 +833,12 @@ Existing `Simulation::tick(Controller&)` остаётся пригодным д�
 через этот интерфейс. В Stage 03.5 такие команды не входят в snapshot format;
 это отдельное диагностическое расширение.
 
-### 6.4 Обнаружение расхождения
+### 6.4 Обнаружение расхождения (historical design; superseded in part)
+
+> Current implementation: `SimulationSession::state_hash()` после каждого tick
+> достаточно для caller-owned диагностики. Production `RunCheckpoint`
+> callback/fixed trace не добавлялся. First-divergence detection реализован
+> test-only в Stage 03.5b.5.
 
 Checkpoint — caller-owned fixed data, без динамического контейнера в Core:
 
@@ -1057,7 +1072,11 @@ staging strategy.
 3. Restore hash before/after: snapshot hash equals recomputed hash.
 4. Replay from snapshot at tick N matches reference tick N+1...; first
    mismatch reports exact tick.
-5. Replay after session reset from initial config matches reference.
+5. Replay after session reset from initial config matches reference. Historical
+   clarification: `reset()` preserves controller generation history via
+   `Network::clear()`, so full `state_hash()` need not match a fresh session;
+   a reset replay reference must have identical prior generation history.
+   Comparing reset to fresh is not an acceptance requirement.
 6. Replay with exact external events (initial group, later spawn, remove,
    exact order/tick boundaries) matches; same seed/ticks with different spawn
    or removal order diverges and is reported at first divergent tick.
@@ -1092,10 +1111,11 @@ staging strategy.
    - portable v1 writer/validator/restore;
    - roundtrip/invalid/atomicity tests.
 
-3. **03.5c — Replay/diagnostics**
-   - per-tick checkpoint callbacks/fixed trace;
-   - first-divergence detection;
-   - snapshot resume tests;
+3. **03.5c — Replay/diagnostics (superseded/closed by Stage 03.5b.5)**
+   - per-tick hash via caller-owned `SimulationSession::state_hash()`;
+   - first-divergence detection and snapshot resume tests already implemented;
+   - production checkpoint callbacks/fixed trace, event log and replay API are
+     not required;
    - no new file/UI format.
 
 4. **03.5d — Desktop integration polish**
