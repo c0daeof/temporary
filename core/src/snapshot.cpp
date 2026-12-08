@@ -723,14 +723,19 @@ public:
         }
         const SnapshotReadResult result =
             source_.read(source_.context, data, size);
-        if (result == SnapshotReadResult::EndOfStream) {
+        switch (result) {
+        case SnapshotReadResult::Ok:
+            offset_ += size;
+            return SnapshotError::None;
+        case SnapshotReadResult::EndOfStream:
             return SnapshotError::Truncated;
-        }
-        if (result == SnapshotReadResult::IoError) {
+        case SnapshotReadResult::IoError:
+            return SnapshotError::IoError;
+        default:
+            // Unknown callback results are treated as an I/O failure rather
+            // than as successful reads.
             return SnapshotError::IoError;
         }
-        offset_ += size;
-        return SnapshotError::None;
     }
 
     SnapshotError read_bytes(void* data, std::size_t size) noexcept {
@@ -772,7 +777,11 @@ public:
         std::uint16_t raw = 0;
         const SnapshotError error = read_u16(raw);
         if (error == SnapshotError::None) {
-            value = static_cast<std::int16_t>(raw);
+            const std::int32_t signed_value =
+                raw <= 0x7FFFU
+                    ? static_cast<std::int32_t>(raw)
+                    : static_cast<std::int32_t>(raw) - 0x10000;
+            value = static_cast<std::int16_t>(signed_value);
         }
         return error;
     }
@@ -780,7 +789,11 @@ public:
         std::uint32_t raw = 0;
         const SnapshotError error = read_u32(raw);
         if (error == SnapshotError::None) {
-            value = static_cast<std::int32_t>(raw);
+            const std::int64_t signed_value =
+                raw <= 0x7FFFFFFFU
+                    ? static_cast<std::int64_t>(raw)
+                    : static_cast<std::int64_t>(raw) - 0x100000000LL;
+            value = static_cast<std::int32_t>(signed_value);
         }
         return error;
     }
@@ -1545,14 +1558,48 @@ bool target_is_ready(const SimulationSession& session,
         return false;
     }
     for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
-        if (SnapshotAccess::organism_state(simulation, slot) != kOrganismFree) {
+        const std::uint8_t state =
+            SnapshotAccess::organism_state(simulation, slot);
+        if (state == kOrganismActive) {
+            error = SnapshotError::TargetMismatch;
+            return false;
+        }
+        if (state == kOrganismRetired) {
+            const std::uint32_t max_generation =
+                std::numeric_limits<std::uint32_t>::max();
+            if (SnapshotAccess::organism_generation(simulation, slot) !=
+                    max_generation ||
+                !organism_is_canonical(
+                    SnapshotAccess::organism(simulation, slot))) {
+                error = SnapshotError::TargetMismatch;
+                return false;
+            }
+            continue;
+        }
+        if (state != kOrganismFree) {
             error = SnapshotError::TargetMismatch;
             return false;
         }
     }
     for (std::size_t slot = 0; slot < kWorldBodySlotCount; ++slot) {
-        if (SnapshotAccess::body_state(SnapshotAccess::world(simulation), slot) !=
-            kWorldFree) {
+        const World& world = SnapshotAccess::world(simulation);
+        const std::uint8_t state = SnapshotAccess::body_state(world, slot);
+        if (state == kWorldActive) {
+            error = SnapshotError::TargetMismatch;
+            return false;
+        }
+        if (state == kWorldRetired) {
+            const std::uint32_t max_generation =
+                std::numeric_limits<std::uint32_t>::max();
+            if (SnapshotAccess::body_generation(world, slot) !=
+                    max_generation ||
+                !body_is_canonical(SnapshotAccess::body(world, slot))) {
+                error = SnapshotError::TargetMismatch;
+                return false;
+            }
+            continue;
+        }
+        if (state != kWorldFree) {
             error = SnapshotError::TargetMismatch;
             return false;
         }

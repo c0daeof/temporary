@@ -84,10 +84,14 @@ struct VectorSource {
     bool io_error = false;
     std::size_t io_error_at = std::numeric_limits<std::size_t>::max();
     std::size_t io_error_rewind = 0;
+    bool unknown_read_result = false;
 
     static SnapshotReadResult read(void* context, void* data,
                                    std::size_t size) noexcept {
         auto* source = static_cast<VectorSource*>(context);
+        if (source->unknown_read_result) {
+            return static_cast<SnapshotReadResult>(3);
+        }
         if (source->io_error && source->pos >= source->io_error_at &&
             (source->io_error_rewind == 0 ||
              source->rewind_count >= source->io_error_rewind)) {
@@ -788,6 +792,35 @@ TEST(snapshot_validate_dead_active_organism_rejected) {
     CHECK(nw::snapshot_validate(input, info) == SnapshotError::InvalidOrganism);
 }
 
+TEST(snapshot_validate_negative_scalar_values) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    const auto base = snapshot_bytes(session);
+    const std::size_t cells = 32768;
+    SnapshotInfo info{};
+
+    auto check = [&](std::vector<std::uint8_t> bytes, SnapshotError expected) {
+        fix_footer_crc(bytes);
+        VectorSource source = make_source(std::move(bytes));
+        SnapshotSource input = source_of(source);
+        CHECK(nw::snapshot_validate(input, info) == expected);
+    };
+
+    auto bytes = base;
+    put32(bytes, simulation_start(cells) + 8, 0xFFFFFFFFU);
+    check(bytes, SnapshotError::InvalidOrganism);
+
+    bytes = base;
+    put32(bytes, organism_offset(cells, id.slot) + 21, 0xFFFFFFFFU);
+    check(bytes, SnapshotError::InvalidOrganism);
+
+    bytes = base;
+    put32(bytes, body_offset(cells, 0) + 5, 0xFFFFFFFFU);
+    check(bytes, SnapshotError::InvalidWorld);
+}
+
 TEST(snapshot_validate_recurrent_output_ranges) {
     SimulationSession session;
     CHECK(SimulationSession::create(make_session_config(), session).ok());
@@ -1104,6 +1137,110 @@ TEST(snapshot_restore_repeated_fresh_targets) {
     CHECK_EQ(first.session->state_hash(), second.session->state_hash());
     CHECK(snapshot_bytes(*first.session) == bytes);
     CHECK(snapshot_bytes(*second.session) == bytes);
+}
+
+TEST(snapshot_unknown_read_result_rejected) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    const auto bytes = snapshot_bytes(session);
+    SnapshotInfo info{};
+
+    VectorSource source = make_source(bytes);
+    source.unknown_read_result = true;
+    SnapshotSource input = source_of(source);
+    CHECK(nw::snapshot_validate(input, info) == SnapshotError::IoError);
+    CHECK_EQ(info.world_width, 0U);
+
+    FreshTarget target = make_target();
+    CHECK(target.ok);
+    const auto before = snapshot_bytes(*target.session);
+    VectorSource restore_source = make_source(bytes);
+    restore_source.unknown_read_result = true;
+    SnapshotSource restore_input = source_of(restore_source);
+    CHECK(nw::snapshot_restore(restore_input, *target.session) ==
+          SnapshotError::IoError);
+    CHECK(snapshot_bytes(*target.session) == before);
+}
+
+TEST(snapshot_restore_signed_weight_bias_output_round_trip) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(session.tick().ok());
+    NeuralController& controller =
+        nw::SimulationSessionTestAccess::controller(session);
+    Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
+    nw::Neuron& output = nw::NetworkTestAccess::neuron(network, 40);
+    output.bias_q8_8 = -17;
+    output.output_q8_8 = -5;
+    nw::SynapseId synapse{};
+    CHECK(network.add_synapse(nw::NeuronId{0, 1}, nw::NeuronId{40, 1}, -257,
+                              synapse)
+              .ok());
+    const auto bytes = snapshot_bytes(session);
+
+    FreshTarget target = make_target();
+    CHECK(target.ok);
+    VectorSource source = make_source(bytes);
+    SnapshotSource input = source_of(source);
+    CHECK(nw::snapshot_restore(input, *target.session) == SnapshotError::None);
+    CHECK(snapshot_bytes(*target.session) == bytes);
+
+    NeuralController& target_controller =
+        nw::SimulationSessionTestAccess::controller(*target.session);
+    Network& target_network =
+        nw::NeuralControllerTestAccess::network(target_controller, 0);
+    const nw::Neuron& target_output =
+        nw::NetworkTestAccess::neuron(target_network, 40);
+    CHECK_EQ(target_output.bias_q8_8, -17);
+    CHECK_EQ(target_output.output_q8_8, -5);
+    const nw::Synapse* target_synapse = target_network.synapse(synapse);
+    CHECK(target_synapse != nullptr);
+    CHECK_EQ(target_synapse->weight_q8_8, -257);
+}
+
+TEST(snapshot_restore_target_retired_generation_history_allowed) {
+    SimulationSession source_session;
+    CHECK(SimulationSession::create(make_session_config(), source_session).ok());
+    const auto bytes = snapshot_bytes(source_session);
+
+    FreshTarget target = make_target();
+    CHECK(target.ok);
+    Simulation& simulation =
+        nw::SimulationSessionTestAccess::simulation(*target.session);
+    World& world = nw::SimulationTestAccess::world_mut(simulation);
+    OrganismId first{};
+    CHECK(target.session->spawn_in_cave(make_physiology(), first).ok());
+    CHECK_EQ(first.slot, 0U);
+    CHECK(target.session->remove_organism(first).ok());
+    nw::WorldTestAccess::set_generation(
+        world, first.slot, std::numeric_limits<std::uint32_t>::max());
+    nw::SimulationTestAccess::set_generation(
+        simulation, first.slot, std::numeric_limits<std::uint32_t>::max());
+    OrganismId second{};
+    CHECK(target.session->spawn_in_cave(make_physiology(), second).ok());
+    CHECK_EQ(second.slot, 1U);
+    CHECK(target.session->remove_organism(second).ok());
+    CHECK_EQ(simulation.organism_count(), 0U);
+    CHECK_EQ(world.body_count(), 0U);
+    const std::size_t cells = 32768;
+    const auto target_before = snapshot_bytes(*target.session);
+    CHECK_EQ(static_cast<std::uint8_t>(target_before[body_offset(cells, 0)]),
+             2U);
+    CHECK_EQ(u32(target_before, body_offset(cells, 0) + 1),
+             std::numeric_limits<std::uint32_t>::max());
+    CHECK_EQ(static_cast<std::uint8_t>(
+                 target_before[organism_offset(cells, 0)]),
+             2U);
+    CHECK_EQ(u32(target_before, organism_offset(cells, 0) + 1),
+             std::numeric_limits<std::uint32_t>::max());
+
+    VectorSource source = make_source(bytes);
+    SnapshotSource input = source_of(source);
+    CHECK(nw::snapshot_restore(input, *target.session) == SnapshotError::None);
+    CHECK_EQ(target.session->state_hash(), source_session.state_hash());
+    CHECK(snapshot_bytes(*target.session) == bytes);
 }
 
 TEST(snapshot_validate_hash_mismatch) {

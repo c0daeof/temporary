@@ -721,6 +721,9 @@ missing/null callback → `InvalidSource`.
   full count, EOF, or I/O error;
 - `EndOfStream` means fewer bytes than requested are available;
 - `IoError` means source failure, not EOF;
+- unknown enum values are treated as `IoError`, not as successful reads;
+- signed i16/i32 fields are decoded explicitly as two's-complement LE values,
+  without implementation-defined unsigned-to-signed `static_cast`;
 - read does not guarantee source position on error except for normal
   sequential consumption.
 
@@ -794,7 +797,7 @@ successful. Snapshot writer/measure готовы; reader/validator/restore
   mutation, apply failure и проверки фактической неизменности target/old
   session.
 
-Проверки Stage 03.5b.4: full Core suite **406 passed**, Native CTest 2/2,
+Проверки Stage 03.5b.4: full Core suite **410 passed**, Native CTest 2/2,
 Clang и Sanitizer tests successful, Desktop CTest 3/3, Windows x64 MinGW
 Core/Desktop builds successful. Snapshot reader/validator/restore не
 аллоцируют память и не содержат FP/OS/filesystem dependencies.
@@ -807,12 +810,14 @@ Target — отдельный `SimulationSession`, non-copyable/non-movable. О�
 быть:
 
 - initialized (создан `SimulationSession::create`);
-- без организмов и без выполненных ticks;
+- без активных организмов и без выполненных ticks;
 - с controller slots во всех Empty;
 - с world dimensions и `config_.world_width/height`, совпадающими с header;
 - с default factory kind;
-- в свободных body/organism слотах допускается ненулевая generation history;
-  Retired slots в target не допускаются;
+- Free body/organism slots допускаются с любой generation history;
+- Retired body/organism slots допускаются только при
+  `generation == UINT32_MAX` и каноническом payload;
+- Active body/organism slots и неизвестные состояния запрещены;
 - без активной Network topology и без активных organisms/bodies.
 
 Target factory seed **не обязан** совпадать с snapshot: target создаётся с
@@ -1025,6 +1030,7 @@ world/simulation/controller/session hashes и сравнивает их с пе�
 | Source size mismatch / trailing bytes | `SourceSizeMismatch` |
 | EOF / short read | `Truncated` |
 | Read callback I/O failure | `IoError` |
+| Unknown `SnapshotReadResult` value | `IoError` |
 | Bad magic | `InvalidMagic` |
 | Bad format/header size/flags | `UnsupportedVersion` |
 | Bad reserved/schema/section sizes/total formula | `SchemaMismatch` |
@@ -1134,10 +1140,22 @@ Portable snapshot:
 
 `World` cells remain `std::vector`; target World must be preallocated by
 `SimulationSession::create`. Snapshot module itself does not allocate.
-Restore into a separate target requires one target session and World cells;
-Desktop may hold two sessions, MCU v1 must not assume that. A full max snapshot
-does not fit typical MCU RAM; streaming sink/source with external storage is
-required. No claim of MCU runtime until measured in Stage 11.
+Restore into a separate target requires one target session and World cells.
+
+Окончательное архитектурное решение для MCU:
+
+- snapshot/restore — PC-механизм для сохранения и продолжения
+  исследовательских экспериментов;
+- MCU не обязан реализовывать или использовать snapshot/restore;
+- после потери питания MCU запускает симуляцию заново с сохранённым либо
+  новым seed;
+- внешнее хранилище полного snapshot на MCU не требуется;
+- держать две полные `SimulationSession` на MCU для restore не требуется;
+- это не меняет общие требования к детерминизму Core.
+
+Snapshot API остаётся в Core и не зависит от платформы. Full max snapshot
+(1,175,408 B) не является целевым MCU-сценарием; MCU runtime measurements
+остаются Stage 11.
 
 CRC cost is O(snapshot bytes); FNV cost is O(controller fields + hashes).
 Validate/apply each read the snapshot twice (two passes) from a seekable source.
@@ -1212,7 +1230,7 @@ reader/validator не делают heap allocation и не используют 
 
 ### 10.5 Snapshot restore
 
-Реализовано в `tests/test_snapshot_restore.cpp` (Stage 03.5b.4, 406 Core
+Реализовано в `tests/test_snapshot_restore.cpp` (Stage 03.5b.4, 410 Core
 tests total).
 
 - Round-trip at tick 0: simulation/controller/combined hashes equal.
@@ -1242,6 +1260,9 @@ tests total).
 - Target factory seed differs from snapshot but all controller slots Empty →
   restore succeeds and sets snapshot seed.
 - Target with any Bound/Failed controller slot → `TargetMismatch`.
+- Target with valid Retired body/organism slots (max generation, canonical
+  payload) is accepted; Active or malformed Retired target slots →
+  `TargetMismatch`.
 - Target with different world dimensions → `TargetMismatch`.
 - Restore failure after apply starts → target `initialized_=false`, unusable;
   a new `SimulationSession::create` recovers, while old active session is
@@ -1296,7 +1317,7 @@ To reduce risk:
 4. **03.5b.4 — Snapshot validator/restore (implemented/verified)**
    - two-pass validation/apply into fresh target;
    - failure injection, source-mutation and old-session preservation tests;
-   - 406 Core tests passed.
+   - 410 Core tests passed.
 5. **03.5b.5 — Deterministic snapshot/replay regression**
    - post-restore tick comparisons; event-boundary replay tests;
    - no event-log format/UI.
@@ -1311,7 +1332,8 @@ and hash access helpers remain internal.
    a future `snapshot_prepare_target`/header-info helper be added, or is
    caller-created target sufficient?
 2. **Snapshot storage.** File/stream location remains Desktop/Stage 10 work;
-   MCU external storage and seekable source support need later validation.
+   MCU snapshot storage and seekable source support are explicitly out of
+   scope.
 3. **Cross-platform behavior.** Format portability is specified, but
    bit-identical behavior on Windows/Linux/ARM requires future authoritative
    tests.
@@ -1319,8 +1341,8 @@ and hash access helpers remain internal.
    require stable multi-factory descriptor and snapshot v2.
 5. **Event log.** Full replay command/event log format is deferred; only
    snapshot + deterministic ticks are in scope.
-6. **MCU memory.** Full-session/World cell budget and snapshot streaming need
-   Stage 11 measurements; two full sessions on MCU are not assumed.
+6. **MCU memory.** Full-session/World cell budget needs Stage 11 measurements;
+   snapshot streaming and two full sessions on MCU are not required.
 
 ## 13. Non-goals
 
@@ -1329,4 +1351,8 @@ and hash access helpers remain internal.
 - No learning, mutation, crossover or genetics.
 - No sensor/action/biology changes.
 - No replacement of `Simulation::state_hash` or raw memory snapshot.
+- No MCU snapshot/restore implementation or external full-snapshot storage.
+- No requirement to keep two full SimulationSession instances on MCU.
+- MCU restart after power loss uses a saved or new seed; snapshot restore is a
+  PC workflow.
 - No MCU runtime claim without hardware measurement.
