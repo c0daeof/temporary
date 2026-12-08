@@ -976,7 +976,8 @@ Stage 04.2 transitional behavior:
   прежний v1 при условии, что parser использует default new fields;
 - старые v1 snapshots до Stage 04.2 не гарантируются и могут получить
   hash mismatch;
-- v2 остаётся Stage 04.6.
+- v2 остаётся Stage 04.6; после перехода v1 reader/writer не сохраняются,
+  даже в диагностическом режиме.
 
 ### 6.3 Final snapshot version policy (Stage 04.6)
 
@@ -1011,12 +1012,14 @@ Stage 04.2 transitional behavior:
 
 Совместимость:
 
-- writer Stage 04 emits v2 only;
-- v1 reader можно оставить только для диагностического чтения старых
-  snapshots; restore v1 в v2 session отклоняется (`UnsupportedVersion`/
-  `SchemaMismatch`), потому что отсутствуют items/fatigue/schema2;
+- Stage 04.6 writer emits v2 only;
+- Stage 04.6 reader accepts v2 only;
+- v1 snapshots отклоняются (`UnsupportedVersion`) без диагностического
+  чтения и без частичного восстановления;
+- v1 reader/writer и v1→v2 converter не реализуются;
 - автоматическая миграция v1→v2 не выполняется;
-- v1 тесты обновляются на v2 там, где проверяется текущий writer;
+- v1 тесты исторической временной реализации Stage 04.2 не означают
+  поддержку v1 после Stage 04.6;
 - старые v1 snapshots не считаются валидными для Stage 04 restore.
 
 Точные offsets/размеры v2 будут зафиксированы в implementation design перед
@@ -1029,7 +1032,7 @@ Stage 04.2 transitional behavior:
 - v2 roundtrip empty world с items;
 - v2 roundtrip с inventory/fatigue/decay;
 - v2 header/CRC/section validation;
-- v1 rejection/legacy behavior;
+- v1 rejection; no legacy reader/writer and no migration;
 - restore на tick N и продолжение;
 - hash after restore;
 - corrupted item/inventory/freshness;
@@ -1263,7 +1266,7 @@ world access.
 Тесты:
 
 - v2 roundtrip empty/full;
-- v1 rejection/legacy policy;
+- v1 rejection; no legacy reader/writer;
 - corruption/truncation/CRC/hash;
 - restore target rules;
 - per-tick replay after snapshot with food/carry/decay;
@@ -1317,7 +1320,7 @@ snapshot v2 stable; no v1 silent migration.
   schema/capacity/hash/format.
 - Existing movement/physiology/tick behavior unchanged when no items/actions.
 - No new heap/FP/RNG/OS/filesystem in Core hot paths.
-- Snapshot v1 historical behavior documented; v2 writer/reader tests.
+- Snapshot v1 historical note retained only for Stage 04.2; v2 writer/reader tests; v1 rejected after Stage 04.6.
 - Windows/Desktop builds continue.
 
 ### 10.4 Test-only fixtures
@@ -1345,8 +1348,9 @@ snapshot v2 stable; no v1 silent migration.
    strength requires experiments.
 7. **Network capacity:** 64→96 neurons and schema 2 changes default network,
    controller hash and snapshot; synapse capacity 192 may need review.
-8. **Snapshot v1 compatibility:** v2 required; decide whether old v1 snapshots
-   are read-only or rejected. No automatic migration.
+8. **Snapshot v1 compatibility:** v2 required; after Stage 04.6 v1 snapshots
+   are rejected outright, with no read-only/diagnostic support and no automatic
+   migration.
 9. **Item capacity:** `kMaxItems=128`, `kMaxCarriedItems=4` provisional; must
    be validated against memory/gameplay.
 10. **Food decay zero:** whether freshness=0 items remain as waste or are
