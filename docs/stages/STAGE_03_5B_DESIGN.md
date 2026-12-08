@@ -1,14 +1,15 @@
 # NeuralWorld — Stage 03.5b: Neural State Hash, Session Hash, Snapshot and Restore
 
-Версия: 1.3 (design + Stage 03.5b.1/03.5b.2/03.5b.3 implementation sync).
-Базовая контрольная точка: `b9f7bc572b10ddf99c27dc780a171677c16bc8d1`.
+Версия: 1.4 (design + Stage 03.5b.1/03.5b.2/03.5b.3/03.5b.4 implementation
+sync).
+Базовая контрольная точка: `cdace8f9eb9dc16fcd88052ec65a66fcebf6d1a4`.
 Ветка: `main`.
 
 Статус: Stage 03.5b.1 (`Fnv1a64` и `NeuralController::state_hash()`),
-Stage 03.5b.2 (combined SimulationSession hash и `noexcept`-контракт) и
-Stage 03.5b.3 (snapshot measure/writer) реализованы и проверены. Snapshot
-reader, validation/restore и replay пока не реализованы и остаются
-design-only.
+Stage 03.5b.2 (combined SimulationSession hash и `noexcept`-контракт),
+Stage 03.5b.3 (snapshot measure/writer) и Stage 03.5b.4 (snapshot source,
+validation и restore) реализованы и проверены. Replay regression остаётся
+следующим подэтапом.
 
 ## 1. Цель и границы
 
@@ -277,8 +278,9 @@ generation history и recurrent `output_q8_8` входят в hash.
 Проверки Stage 03.5b.1: full Core suite **342 passed**, Native CTest 2/2,
 Desktop CTest 3/3, Windows x64 MinGW Core/Desktop builds successful.
 
-Snapshot reader, validation/restore и replay остаются в следующих подэтапах.
-Snapshot writer/measure и combined SimulationSession hash реализованы.
+На момент Stage 03.5b.1 snapshot reader, validation/restore и replay ещё
+оставались следующими подэтапами; writer/measure и combined hash были
+реализованы в 03.5b.2/03.5b.3.
 
 ## 4. Combined SimulationSession state hash
 
@@ -365,7 +367,9 @@ Compile-time `noexcept` assertions добавлены в Core tests.
 Native CTest 2/2, Desktop CTest 3/3, Windows x64 MinGW Core/Desktop builds
 successful.
 
-Snapshot reader, validation/restore и replay остаются следующими подэтапами.
+На момент Stage 03.5b.2 snapshot reader, validation/restore и replay ещё
+оставались следующими подэтапами; reader/validator/restore реализованы в
+Stage 03.5b.4.
 
 ## 5. Snapshot format v1
 
@@ -561,8 +565,10 @@ The section order is deliberately hash-compatible:
   slot state, OrganismId, Network counters/revision/schema, 64 neurons,
   192 synapses.
 
-Validation keeps a 64-bit FNV accumulator, fixed scalar temporaries and one
-at-a-time field values. It does not store a full Simulation or Network copy.
+Validation keeps a 64-bit FNV accumulator, fixed-size bounded arrays (active
+Body list and one Network validation scratch area) and one-at-a-time field
+values. It does not store a full Simulation, a full 32-slot NetworkSlot array
+or a full snapshot buffer.
 The algorithm is:
 
 1. Initialize `world_hash` with FNV-1a 64.
@@ -686,7 +692,7 @@ SnapshotError snapshot_restore(SnapshotSource& source,
 - Все функции `noexcept` при non-throwing callbacks и preallocated target.
 - Snapshot module не аллоцирует и не использует dynamic containers.
 
-### 6.2.1 Stage 03.5b.3 implemented subset
+### 6.2.1 Stage 03.5b.3 writer subset
 
 Implemented in Stage 03.5b.3:
 
@@ -698,12 +704,12 @@ SnapshotError snapshot_write(const SimulationSession& session,
 ```
 
 `SnapshotSource`, `SnapshotInfo`, `snapshot_validate` и `snapshot_restore`
-пока не реализованы. Writer uses a fixed 256-byte buffer, explicit LE field
-encoding, header CRC over first 104 bytes and footer CRC over every preceding
-byte. Snapshot module is read-only relative to session and has no heap/OS/FP/RNG
-dependencies.
+реализованы в Stage 03.5b.4. Writer uses a fixed 256-byte buffer, explicit LE
+field encoding, header CRC over first 104 bytes and footer CRC over every
+preceding byte. Snapshot module is read-only relative to session and has no
+heap/OS/FP/RNG dependencies.
 
-### 6.2.1 Exact callback semantics
+### 6.2.2 Exact callback semantics
 
 `SnapshotSource` has three mandatory callbacks (`read`, `size`, `rewind`);
 missing/null callback → `InvalidSource`.
@@ -771,8 +777,27 @@ restore. Он не даёт внешнему коду mutable-доступ, не
 
 Проверки Stage 03.5b.3: full Core suite **365 passed** (351 baseline + 14 new),
 Native CTest 2/2, Desktop CTest 3/3, Windows x64 MinGW Core/Desktop builds
-successful. Snapshot writer/measure готовы; reader, validation, restore и
-replay остаются следующими подэтапами.
+successful. Snapshot writer/measure готовы; reader/validator/restore
+реализованы в Stage 03.5b.4, replay остаётся следующим подэтапом.
+
+### 6.5 Stage 03.5b.4 implementation status
+
+Реализовано и проверено:
+
+- `SnapshotReadResult`, `SnapshotSource`, `SnapshotInfo`;
+- `snapshot_validate` — потоковая проверка header/World/Simulation/Controller
+  секций, обеих CRC, всех структурных инвариантов и всех hash;
+- `snapshot_restore` — двухпроходный restore в fresh target через
+  `SnapshotAccess`, без вызова factory, `Network::clear()` или reset;
+- `tests/test_snapshot_restore.cpp` — round-trip, source API, CRC/header,
+  World/Simulation/Controller corruption, target compatibility, source
+  mutation, apply failure и проверки фактической неизменности target/old
+  session.
+
+Проверки Stage 03.5b.4: full Core suite **406 passed**, Native CTest 2/2,
+Clang и Sanitizer tests successful, Desktop CTest 3/3, Windows x64 MinGW
+Core/Desktop builds successful. Snapshot reader/validator/restore не
+аллоцируют память и не содержат FP/OS/filesystem dependencies.
 
 ## 7. Restore semantics
 
@@ -784,8 +809,11 @@ Target — отдельный `SimulationSession`, non-copyable/non-movable. О�
 - initialized (создан `SimulationSession::create`);
 - без организмов и без выполненных ticks;
 - с controller slots во всех Empty;
-- с world dimensions, совпадающими с header;
-- с default factory kind.
+- с world dimensions и `config_.world_width/height`, совпадающими с header;
+- с default factory kind;
+- в свободных body/organism слотах допускается ненулевая generation history;
+  Retired slots в target не допускаются;
+- без активной Network topology и без активных organisms/bodies.
 
 Target factory seed **не обязан** совпадать с snapshot: target создаётся с
 default factory, а restore записывает точный `factory_seed` из header через
@@ -799,7 +827,8 @@ snapshot записывается в оба места (`session.tuning_` и
 
 `SnapshotAccess` проверяет private `initialized_`, config/tuning,
 World dimensions, organism/tick state и controller slots. Старая рабочая
-session никогда не передаётся в restore как target.
+session никогда не передаётся в restore как target. Ошибка проверки target
+возвращает `TargetMismatch`; target при этом не изменяется.
 
 ### 7.2 Validation pass
 
@@ -927,14 +956,18 @@ generation with `Organism{}`.
 Snapshot validation therefore requires:
 
 - Free/Retired World body: canonical `Body{0,0,1,1}`; state Free/Retired;
-  generation preserved exactly; `active_bodies` equals active body count;
+  generation preserved exactly; Retired generation = `UINT32_MAX`;
+  `active_bodies` equals active body count;
 - Active World body: `width > 0`, `height > 0`, in-bounds, no cell/body
-  overlap; generation nonzero; state Active;
+  overlap, cells under the body are Empty; generation nonzero; state Active;
 - Free/Retired organism: canonical `Organism{}` (default id, invalid BodyId,
-  zero physiology, intent None); generation preserved;
+  zero physiology, intent None); generation preserved; Retired generation =
+  `UINT32_MAX`;
 - Active organism: `id.slot == slot index`, `id.generation == slot
-  generation != 0`, valid BodyId, 3×3 body, `physiology_is_valid`, and body
-  ownership consistent with World;
+  generation != 0`, valid BodyId, 3×3 body, `physiology_is_valid`,
+  `alive == true`, and body ownership consistent with World;
+- Active organisms and Active bodies are strictly one-to-one: no missing,
+  duplicate or orphan ownership;
 - `active_organisms` equals active organism count;
 - `CellType` only Empty/Soil;
 - slot states only Free/Active/Retired (World/Simulation) or
@@ -972,30 +1005,45 @@ canonical check separately.
    target считается непригодным; caller не должен его использовать.
    Старая active session не изменяется.
 
-Внешний source обязан быть неизменным на протяжении validation/apply.
-Core не может гарантировать неизменность произвольного storage; нарушение
-контракта приводит к `SourceChanged`/`BadChecksum`/`HashMismatch`, а не к
-частично валидному target.
+Restore не предполагает неизменность источника: второй проход повторно
+читает и проверяет header, source size, CRC и структуру, пересчитывает
+world/simulation/controller/session hashes и сравнивает их с первым проходом
+и header. Header сравнивается побайтно. Изменение, обнаруженное до первой
+записи в target, оставляет target неизменным; изменение, обнаруженное после
+первой записи, инвалидирует target. CRC/FNV не являются криптографической
+гарантией; для строгой неизменности caller обязан синхронизировать storage.
 
 ### 7.4 Error behavior
 
-- Header/source errors → `InvalidMagic`, `UnsupportedVersion`,
-  `UnsupportedFactory`, `Truncated`, `BadChecksum`, `SchemaMismatch`,
-  `InvalidSource`, `SourceSizeMismatch`.
-- Structural errors → `InvalidWorld`, `InvalidOrganism`, `InvalidNetwork`,
-  `InvalidBinding`.
-- Target mismatch → `TargetMismatch`.
-- Source changed between passes → `SourceChanged` (или конкретная ошибка
-  целостности).
-- Final hashes mismatch → `HashMismatch`.
-- Errors **before apply begins** (header/section/CRC/schema/target
-  compatibility/source-size/structural validation): target is unchanged,
-  remains fresh/initialized, and may be used for another restore attempt.
-- Errors **after apply begins** (first target write): target
-  `initialized_ = false`, is unusable, and requires full
-  `SimulationSession::create(...)` before reuse.
-- In both cases the old active session remains untouched.
-- No automatic rollback/repair of a partially applied target.
+Фактическое отображение ошибок:
+
+| Ситуация | SnapshotError |
+|---|---|
+| Missing read/size callback | `InvalidSource` |
+| Missing rewind / rewind failure | `SourceNotSeekable` |
+| `size` callback failure | `InvalidSource` |
+| Source size mismatch / trailing bytes | `SourceSizeMismatch` |
+| EOF / short read | `Truncated` |
+| Read callback I/O failure | `IoError` |
+| Bad magic | `InvalidMagic` |
+| Bad format/header size/flags | `UnsupportedVersion` |
+| Bad reserved/schema/section sizes/total formula | `SchemaMismatch` |
+| Non-default factory kind | `UnsupportedFactory` |
+| Bad header/footer CRC | `BadChecksum` |
+| Invalid World/body/cells | `InvalidWorld` |
+| Invalid organism/physiology | `InvalidOrganism` |
+| Invalid Network | `InvalidNetwork` |
+| Invalid controller slot/binding | `InvalidBinding` |
+| Incompatible target | `TargetMismatch` |
+| Header/payload changed between passes | `SourceChanged` |
+| Recomputed hash mismatch | `HashMismatch` |
+
+- Ошибки до первой записи в target оставляют target неизменным и пригодным
+  для повторной попытки restore.
+- Ошибки после первой записи выставляют target `initialized_ = false`;
+  частично восстановленный target непригоден.
+- В обоих случаях старая активная session не изменяется.
+- Rollback/repair частично записанного target не выполняется.
 
 ### 7.5 Invalid target after apply failure
 
@@ -1094,6 +1142,14 @@ required. No claim of MCU runtime until measured in Stage 11.
 CRC cost is O(snapshot bytes); FNV cost is O(controller fields + hashes).
 Validate/apply each read the snapshot twice (two passes) from a seekable source.
 
+Stage 03.5b.4 reader добавляет только fixed buffers: 108-byte header,
+маленькие field buffers (1–8 bytes), массив активных Body (≤64), компактные
+массивы validation для одной Network и `SnapshotInfo`. Полный snapshot в
+памяти не строится;
+reader/validator не делают heap allocation и не используют FP/OS/filesystem.
+Проверка cells под телами выполняется bounded auxiliary re-read, без bitmap
+на 128 KiB.
+
 ## 10. Test plan
 
 ### 10.1 Hash primitives
@@ -1156,6 +1212,9 @@ Validate/apply each read the snapshot twice (two passes) from a seekable source.
 
 ### 10.5 Snapshot restore
 
+Реализовано в `tests/test_snapshot_restore.cpp` (Stage 03.5b.4, 406 Core
+tests total).
+
 - Round-trip at tick 0: simulation/controller/combined hashes equal.
 - Round-trip mid-run with recurrent state; next N ticks/actions/hashes equal
   original continuation.
@@ -1170,7 +1229,8 @@ Validate/apply each read the snapshot twice (two passes) from a seekable source.
   not affect source.
 - Header corruption, payload corruption, footer corruption → `BadChecksum`.
 - Wrong magic/version/schema → matching error.
-- Wrong section sizes/trailing bytes → `Truncated`/`InvalidArgument`.
+- Wrong section sizes/total formula → `SchemaMismatch`; trailing bytes →
+  `SourceSizeMismatch`.
 - Too-small/different target dimensions → `TargetMismatch`.
 - Source without rewind → `SourceNotSeekable`; missing size/read callbacks →
   `InvalidSource`.
@@ -1233,9 +1293,10 @@ To reduce risk:
 3. **03.5b.3 — Snapshot writer/measure (implemented/verified)**
    - header/sections/CRC, sink APIs;
    - deterministic size/write tests; 365 Core tests passed.
-4. **03.5b.4 — Snapshot validator/restore**
+4. **03.5b.4 — Snapshot validator/restore (implemented/verified)**
    - two-pass validation/apply into fresh target;
-   - failure injection and old-session preservation tests.
+   - failure injection, source-mutation and old-session preservation tests;
+   - 406 Core tests passed.
 5. **03.5b.5 — Deterministic snapshot/replay regression**
    - post-restore tick comparisons; event-boundary replay tests;
    - no event-log format/UI.

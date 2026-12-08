@@ -57,6 +57,15 @@ struct NeuralControllerTestAccess {
                             NetworkFactory factory) {
         controller.factory_ = factory;
     }
+    static void set_state(NeuralController& controller, std::uint32_t slot,
+                          std::uint8_t state) {
+        controller.slots_[slot].state =
+            static_cast<NeuralController::SlotState>(state);
+    }
+    static void set_organism(NeuralController& controller, std::uint32_t slot,
+                             OrganismId organism) {
+        controller.slots_[slot].organism = organism;
+    }
     static std::size_t network_slot_size() {
         return sizeof(NeuralController::NetworkSlot);
     }
