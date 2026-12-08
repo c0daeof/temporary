@@ -18,6 +18,13 @@ struct WorldTestAccess {
         }
     }
 
+    static void set_item_generation(World& world, std::uint32_t slot,
+                                    std::uint32_t generation) {
+        if (slot < nw::kMaxItems) {
+            world.item_slots_[slot].generation = generation;
+        }
+    }
+
     static bool set_cell(World& world, int x, int y, CellType type) {
         if (!world.in_bounds(x, y)) {
             return false;

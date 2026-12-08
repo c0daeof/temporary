@@ -1546,6 +1546,10 @@ bool target_is_ready(const SimulationSession& session,
         return false;
     }
     const Simulation& simulation = SnapshotAccess::simulation(session);
+    if (!SnapshotAccess::world(simulation).item_registry_is_pristine()) {
+        error = SnapshotError::TargetMismatch;
+        return false;
+    }
     if (simulation.tick_count() != 0 ||
         simulation.organism_count() != 0 ||
         SnapshotAccess::world(simulation).body_count() != 0) {
@@ -1902,6 +1906,10 @@ SnapshotError snapshot_measure(const SimulationSession& session,
     if (!preconditions(session, error)) {
         return error;
     }
+    if (!SnapshotAccess::world(
+             SnapshotAccess::simulation(session)).item_registry_is_pristine()) {
+        return SnapshotError::UnsupportedVersion;
+    }
     std::uint64_t size = 0;
     if (!snapshot_size(session, size)) {
         return SnapshotError::InvalidWorld;
@@ -1915,6 +1923,10 @@ SnapshotError snapshot_write(const SimulationSession& session,
     SnapshotError error = SnapshotError::None;
     if (!preconditions(session, error)) {
         return error;
+    }
+    if (!SnapshotAccess::world(
+             SnapshotAccess::simulation(session)).item_registry_is_pristine()) {
+        return SnapshotError::UnsupportedVersion;
     }
     if (sink.write == nullptr) {
         return SnapshotError::InvalidArgument;

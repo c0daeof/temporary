@@ -187,6 +187,63 @@ bool snapshot_ok(const SimulationSession& session, CaptureSink& sink) {
     return nw::snapshot_write(session, out) == SnapshotError::None;
 }
 
+nw::ItemValue make_test_food() {
+    nw::ItemValue value{};
+    value.category = nw::ItemCategory::Food;
+    value.kind = nw::ItemKind::TestFood;
+    value.quantity = 1;
+    value.unit_mass = 100;
+    value.unit_nutrition = 50;
+    value.freshness = 1000;
+    value.decay_per_tick = 1;
+    return value;
+}
+
+bool find_empty_cell(const World& world, int& x, int& y) {
+    for (int yy = 0; yy < static_cast<int>(world.height()); ++yy) {
+        for (int xx = 0; xx < static_cast<int>(world.width()); ++xx) {
+            if (world.cell(xx, yy) == CellType::Empty &&
+                !world.item_at(xx, yy, nullptr)) {
+                x = xx;
+                y = yy;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+struct BytesSource {
+    std::vector<std::uint8_t> bytes;
+    std::size_t pos = 0;
+
+    static nw::SnapshotReadResult read(void* context, void* data,
+                                       std::size_t size) noexcept {
+        auto* source = static_cast<BytesSource*>(context);
+        if (size > source->bytes.size() - source->pos) {
+            return nw::SnapshotReadResult::EndOfStream;
+        }
+        const auto* from = source->bytes.data() + source->pos;
+        auto* to = static_cast<std::uint8_t*>(data);
+        for (std::size_t i = 0; i < size; ++i) {
+            to[i] = from[i];
+        }
+        source->pos += size;
+        return nw::SnapshotReadResult::Ok;
+    }
+
+    static bool rewind(void* context) noexcept {
+        static_cast<BytesSource*>(context)->pos = 0;
+        return true;
+    }
+
+    static bool size(void* context, std::uint64_t& out_size) noexcept {
+        out_size = static_cast<std::uint64_t>(
+            static_cast<BytesSource*>(context)->bytes.size());
+        return true;
+    }
+};
+
 } // namespace
 
 TEST(snapshot_crc32_known_vector_and_incremental) {
@@ -685,6 +742,90 @@ TEST(snapshot_write_reflects_world_and_controller_changes) {
     CaptureSink after;
     CHECK(snapshot_ok(session, after));
     CHECK(before.bytes != after.bytes);
+}
+
+TEST(snapshot_v1_rejects_item_state) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    Simulation& simulation =
+        nw::SimulationSessionTestAccess::simulation(session);
+    int x = 0;
+    int y = 0;
+    CHECK(find_empty_cell(simulation.world(), x, y));
+    nw::ItemId id{};
+    CHECK(simulation.spawn_item(make_test_food(), x, y, id).ok());
+
+    std::uint64_t size = 12345;
+    CHECK(nw::snapshot_measure(session, size) ==
+          SnapshotError::UnsupportedVersion);
+    CHECK_EQ(size, 12345ULL);
+
+    CaptureSink sink;
+    nw::SnapshotSink out{};
+    out.context = &sink;
+    out.write = &CaptureSink::write;
+    CHECK(nw::snapshot_write(session, out) ==
+          SnapshotError::UnsupportedVersion);
+    CHECK_EQ(sink.calls, 0U);
+    CHECK(sink.bytes.empty());
+
+    CHECK(simulation.remove_item(id).ok());
+    CHECK_EQ(simulation.world().item_count(), 0U);
+    size = 54321;
+    CHECK(nw::snapshot_measure(session, size) ==
+          SnapshotError::UnsupportedVersion);
+    CHECK_EQ(size, 54321ULL);
+
+    CaptureSink after_removal;
+    nw::SnapshotSink out2{};
+    out2.context = &after_removal;
+    out2.write = &CaptureSink::write;
+    CHECK(nw::snapshot_write(session, out2) ==
+          SnapshotError::UnsupportedVersion);
+    CHECK_EQ(after_removal.calls, 0U);
+    CHECK(after_removal.bytes.empty());
+}
+
+TEST(snapshot_v1_restore_requires_pristine_item_registry) {
+    SimulationSession source_session;
+    CHECK(SimulationSession::create(make_session_config(), source_session).ok());
+    CaptureSink captured;
+    CHECK(snapshot_ok(source_session, captured));
+
+    SimulationSession target_with_item;
+    CHECK(SimulationSession::create(make_session_config(), target_with_item)
+              .ok());
+    Simulation& target_simulation =
+        nw::SimulationSessionTestAccess::simulation(target_with_item);
+    int x = 0;
+    int y = 0;
+    CHECK(find_empty_cell(target_simulation.world(), x, y));
+    nw::ItemId item{};
+    CHECK(target_simulation.spawn_item(make_test_food(), x, y, item).ok());
+
+    BytesSource source;
+    source.bytes = captured.bytes;
+    nw::SnapshotSource input{};
+    input.context = &source;
+    input.read = &BytesSource::read;
+    input.rewind = &BytesSource::rewind;
+    input.size = &BytesSource::size;
+    CHECK(nw::snapshot_restore(input, target_with_item) ==
+          SnapshotError::TargetMismatch);
+
+    SimulationSession pristine_target;
+    CHECK(SimulationSession::create(make_session_config(), pristine_target)
+              .ok());
+    BytesSource source2;
+    source2.bytes = captured.bytes;
+    nw::SnapshotSource input2{};
+    input2.context = &source2;
+    input2.read = &BytesSource::read;
+    input2.rewind = &BytesSource::rewind;
+    input2.size = &BytesSource::size;
+    CHECK(nw::snapshot_restore(input2, pristine_target) ==
+          SnapshotError::None);
+    CHECK_EQ(pristine_target.state_hash(), source_session.state_hash());
 }
 
 TEST(snapshot_noexcept_contract) {

@@ -48,6 +48,13 @@ public:
     // Removes the associated physical body first, then frees the organism slot.
     Status remove_organism(OrganismId id);
 
+    // Ground-item access. Items are stored in World; Simulation is the only
+    // bridge used by biological code.
+    Status spawn_item(const ItemValue& value, int x, int y, ItemId& out);
+    Status remove_item(ItemId id);
+    const Item* item(ItemId id) const;
+    bool item_at(int x, int y, ItemId* out = nullptr) const;
+
     // Full deterministic biological tick. Controller is injected per call and
     // never stored. See docs/architecture/SIMULATION.md for the phase order and
     // failure contract.

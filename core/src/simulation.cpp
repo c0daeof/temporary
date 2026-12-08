@@ -277,6 +277,32 @@ Status Simulation::remove_organism(OrganismId id) {
     return Status::success();
 }
 
+Status Simulation::spawn_item(const ItemValue& value, int x, int y,
+                               ItemId& out) {
+    if (world_.width() == 0) {
+        out = ItemId{};
+        return Status::error(ErrorCode::InvalidArgument,
+                             "simulation is not initialized");
+    }
+    return world_.add_item(value, x, y, out);
+}
+
+Status Simulation::remove_item(ItemId id) {
+    if (world_.width() == 0) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "simulation is not initialized");
+    }
+    return world_.remove_item(id);
+}
+
+const Item* Simulation::item(ItemId id) const {
+    return world_.item(id);
+}
+
+bool Simulation::item_at(int x, int y, ItemId* out) const {
+    return world_.item_at(x, y, out);
+}
+
 Status Simulation::move_phase(
     const std::array<ActionCommand, nw::kMaxOrganisms>& commands,
     const std::array<std::uint8_t, nw::kMaxOrganisms>& present,

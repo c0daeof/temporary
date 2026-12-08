@@ -1,5 +1,6 @@
 add_library(nw_core STATIC
     src/config.cpp
+    src/item.cpp
     src/log.cpp
     src/neural_network.cpp
     src/neural_io.cpp

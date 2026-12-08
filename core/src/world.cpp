@@ -124,6 +124,10 @@ Status World::move_soil(int from_x, int from_y, int to_x, int to_y) {
         return Status::error(ErrorCode::InvalidArgument,
                              "move_soil target is occupied by a body");
     }
+    if (item_at(to_x, to_y, nullptr)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "move_soil target is occupied by an item");
+    }
     cells_[from_idx] = CellType::Empty;
     cells_[to_idx] = CellType::Soil;
     return stabilize();
@@ -243,6 +247,142 @@ bool World::body_at(int x, int y, BodyId* out) const {
     return body_at_internal(x, y, BodyId{}, out);
 }
 
+const World::ItemSlot* World::find_item_slot(ItemId id) const {
+    if (!id.is_valid() || id.slot >= nw::kMaxItems) {
+        return nullptr;
+    }
+    const ItemSlot& slot = item_slots_[id.slot];
+    if (slot.state != SlotState::Active || slot.generation != id.generation) {
+        return nullptr;
+    }
+    return &slot;
+}
+
+World::ItemSlot* World::find_item_slot(ItemId id) {
+    if (!id.is_valid() || id.slot >= nw::kMaxItems) {
+        return nullptr;
+    }
+    ItemSlot& slot = item_slots_[id.slot];
+    if (slot.state != SlotState::Active || slot.generation != id.generation) {
+        return nullptr;
+    }
+    return &slot;
+}
+
+bool World::item_registry_is_pristine() const {
+    for (const ItemSlot& slot : item_slots_) {
+        if (slot.state != SlotState::Free || slot.generation != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+const Item* World::item(ItemId id) const {
+    const ItemSlot* slot = find_item_slot(id);
+    return slot == nullptr ? nullptr : &slot->item;
+}
+
+bool World::item_at(int x, int y, ItemId* out) const {
+    if (out != nullptr) {
+        *out = ItemId{};
+    }
+    for (const ItemSlot& slot : item_slots_) {
+        if (slot.state != SlotState::Active) {
+            continue;
+        }
+        if (slot.item.x == x && slot.item.y == y) {
+            if (out != nullptr) {
+                *out = slot.item.id;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+Status World::add_item(const ItemValue& value, int x, int y, ItemId& out) {
+    out = ItemId{};
+    if (!item_value_is_valid(value)) {
+        return Status::error(ErrorCode::InvalidArgument, "invalid item value");
+    }
+    if (!in_bounds(x, y)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "item position out of bounds");
+    }
+    if (cells_[index_of(x, y)] != CellType::Empty) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "item position is not empty");
+    }
+    if (body_at(x, y, nullptr)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "item position is occupied by a body");
+    }
+    if (item_at(x, y, nullptr)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "item position is occupied by another item");
+    }
+
+    for (std::uint32_t i = 0; i < nw::kMaxItems; ++i) {
+        ItemSlot& slot = item_slots_[i];
+        if (slot.state != SlotState::Free) {
+            continue;
+        }
+        if (slot.generation == std::numeric_limits<std::uint32_t>::max()) {
+            slot.state = SlotState::Retired;
+            slot.item = Item{};
+            continue;
+        }
+        slot.generation += 1;
+        slot.state = SlotState::Active;
+        slot.item.id = ItemId{i, slot.generation};
+        slot.item.value = value;
+        slot.item.x = x;
+        slot.item.y = y;
+        ++active_items_;
+        out = slot.item.id;
+        return Status::success();
+    }
+    return Status::error(ErrorCode::CapacityExhausted,
+                         "item capacity exhausted");
+}
+
+Status World::remove_item_impl(ItemId id, bool stabilize_after) {
+    ItemSlot* slot = find_item_slot(id);
+    if (slot == nullptr) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid or stale item id");
+    }
+    slot->state = SlotState::Free;
+    slot->item = Item{};
+    --active_items_;
+    if (stabilize_after) {
+        return stabilize();
+    }
+    return Status::success();
+}
+
+Status World::remove_item(ItemId id) {
+    return remove_item_impl(id, true);
+}
+
+Status World::remove_item_deferred(ItemId id) {
+    return remove_item_impl(id, false);
+}
+
+Status World::update_item(ItemId id, const ItemValue& value) {
+    ItemSlot* slot = find_item_slot(id);
+    if (slot == nullptr) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid or stale item id");
+    }
+    if (!item_value_is_valid(value)) {
+        return Status::error(ErrorCode::InvalidArgument, "invalid item value");
+    }
+    slot->item.value = value;
+    return Status::success();
+}
+
 bool World::bodies_overlap(const Body& candidate, BodyId ignore) const {
     const std::int64_t cx0 = candidate.x;
     const std::int64_t cy0 = candidate.y;
@@ -276,6 +416,9 @@ bool World::blocks_soil(int x, int y) const {
     if (cells_[index_of(x, y)] != CellType::Empty) {
         return true;
     }
+    if (item_at(x, y, nullptr)) {
+        return true;
+    }
     return body_at_internal(x, y, BodyId{}, nullptr);
 }
 
@@ -299,8 +442,12 @@ bool World::can_place_body(const Body& b, BodyId ignore) const {
     }
     for (std::int64_t y = y0; y < y1; ++y) {
         for (std::int64_t x = x0; x < x1; ++x) {
-            if (cells_[index_of(static_cast<int>(x), static_cast<int>(y))] !=
-                CellType::Empty) {
+            const int ix = static_cast<int>(x);
+            const int iy = static_cast<int>(y);
+            if (cells_[index_of(ix, iy)] != CellType::Empty) {
+                return false;
+            }
+            if (item_at(ix, iy, nullptr)) {
                 return false;
             }
         }
@@ -401,6 +548,32 @@ std::uint64_t World::state_hash() const noexcept {
             mix_u32(static_cast<std::uint32_t>(slot.body.y));
             mix_u32(static_cast<std::uint32_t>(slot.body.width));
             mix_u32(static_cast<std::uint32_t>(slot.body.height));
+        }
+    }
+
+    // Preserve the old pristine-registry hash byte-for-byte. Once any item
+    // history exists, append an explicit domain marker and the item registry.
+    if (!item_registry_is_pristine()) {
+        constexpr std::uint8_t kItemHashDomain[] = {'I', 'T', 'E', 'M'};
+        for (std::uint8_t byte : kItemHashDomain) {
+            mix_byte(byte);
+        }
+        for (const ItemSlot& slot : item_slots_) {
+            mix_byte(static_cast<std::uint8_t>(slot.state));
+            mix_u32(slot.generation);
+            if (slot.state == SlotState::Active) {
+                mix_u32(static_cast<std::uint32_t>(slot.item.x));
+                mix_u32(static_cast<std::uint32_t>(slot.item.y));
+                mix_byte(static_cast<std::uint8_t>(slot.item.value.category));
+                mix_byte(static_cast<std::uint8_t>(slot.item.value.kind));
+                mix_u32(static_cast<std::uint32_t>(slot.item.value.quantity));
+                mix_u32(static_cast<std::uint32_t>(slot.item.value.unit_mass));
+                mix_u32(
+                    static_cast<std::uint32_t>(slot.item.value.unit_nutrition));
+                mix_u32(static_cast<std::uint32_t>(slot.item.value.freshness));
+                mix_u32(
+                    static_cast<std::uint32_t>(slot.item.value.decay_per_tick));
+            }
         }
     }
     return hash;
