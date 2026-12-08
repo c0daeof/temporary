@@ -31,6 +31,7 @@ NetworkResult build_default_network(
         }
     }
 
+    out.set_schema_versions(2, 2);
     const NetworkResult validation = out.validate();
     if (!validation.ok()) {
         out.clear();

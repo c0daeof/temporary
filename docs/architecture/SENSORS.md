@@ -1,6 +1,6 @@
-# NeuralWorld — Sensors (Stage 02.4a)
+# NeuralWorld — Sensors (Stage 02.4a + Stage 04.3 extension)
 
-Версия: 1.0 (реализовано).
+Версия: 1.1 (Stage 04.3 schema v2 extension).
 Документ описывает сенсорную подсистему: `Sensors`, `gather_sensors`,
 геометрию проб, семантику и ограничения. Controller и полный tick
 реализованы в последующих этапах; Sensors используется в Sense-фазе tick.
@@ -21,6 +21,31 @@ bool gather_sensors(const World& world, const Organism& self, Sensors& out);
 ```
 
 При ошибке `out = Sensors{}` и возвращается `false`.
+
+## 1.1 Stage 04.3 extension
+
+`Sensors` дополнен фиксированными item/fatigue/load полями:
+
+```cpp
+std::array<std::uint8_t, 8> item_present;
+std::array<std::uint8_t, 8> item_is_food;
+std::array<std::uint8_t, 8> item_freshness; // normalized 0..255
+Milli fatigue;
+Milli max_fatigue;
+Milli carried_mass;
+Milli max_carry_mass; // Stage 04.3: 0 until Stage 04.4 carry tuning
+std::uint8_t carried_items;
+```
+
+- item probes use the unchanged 8-direction geometry;
+- only ground items are visible; carried items are not in directional probes;
+- `item_is_food` uses `ItemCategory::Food`;
+- freshness normalization uses integer math;
+- carried mass is computed from `Organism.inventory` ItemId references and
+  World item values;
+- `gather_sensors` remains read-only, allocation-free and RNG/FP-free.
+
+Input channels v2 mapping is documented in `STAGE_04_DESIGN.md` §4.2.
 
 ## 2. Sensors
 

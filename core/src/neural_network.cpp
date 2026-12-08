@@ -579,7 +579,8 @@ NetworkResult Network::validate() const noexcept {
     if (computed_synapses != active_synapses_) {
         return make_error(NetworkError::CounterMismatch);
     }
-    if (input_schema_version_ != 1 || output_schema_version_ != 1) {
+    if ((input_schema_version_ != 1 && input_schema_version_ != 2) ||
+        (output_schema_version_ != 1 && output_schema_version_ != 2)) {
         return make_error(NetworkError::InvalidSchemaVersion);
     }
     return NetworkResult{};

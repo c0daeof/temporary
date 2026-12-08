@@ -9,12 +9,12 @@ namespace nw {
 
 class NeuralController;
 
-inline constexpr std::uint16_t kMaxNeuronsPerNetwork = 64;
+inline constexpr std::uint16_t kMaxNeuronsPerNetwork = 96;
 inline constexpr std::uint16_t kMaxSynapsesPerNetwork = 192;
 inline constexpr std::uint16_t kMaxGeneration = 0xFFFFu;
 inline constexpr std::uint16_t kInvalidNetworkSlot = 0xFFFFu;
-inline constexpr std::uint8_t kNeuralInputChannels = 40;
-inline constexpr std::uint8_t kNeuralOutputChannels = 9;
+inline constexpr std::uint8_t kNeuralInputChannels = 64;
+inline constexpr std::uint8_t kNeuralOutputChannels = 14;
 inline constexpr std::int16_t kMaxWeightQ8_8 = 1024;
 inline constexpr std::int16_t kMaxBiasQ8_8 = 1024;
 inline constexpr std::int16_t kActionThresholdQ8_8 = 64;
@@ -136,6 +136,19 @@ public:
 
     void clear() noexcept;
     NetworkResult validate() const noexcept;
+
+    // Stage 04.3 schema version transition. Empty legacy networks created by
+    // Network{} remain schema 1 until configured by the default factory.
+    void set_schema_versions(std::uint32_t input, std::uint32_t output) noexcept {
+        input_schema_version_ = input;
+        output_schema_version_ = output;
+    }
+    std::uint32_t input_schema_version() const noexcept {
+        return input_schema_version_;
+    }
+    std::uint32_t output_schema_version() const noexcept {
+        return output_schema_version_;
+    }
 
 private:
     friend struct NetworkTestAccess;

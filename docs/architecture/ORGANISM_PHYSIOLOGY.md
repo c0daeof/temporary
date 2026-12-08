@@ -1,6 +1,6 @@
-# NeuralWorld — Organism and Fixed-Point Physiology (Stage 02.2 + 02.6d)
+# NeuralWorld — Organism and Fixed-Point Physiology (Stage 02.2 + 02.6d + 04.2)
 
-Версия: 1.1 (реализовано).
+Версия: 1.2 (Stage 04.2 fatigue/load extension).
 Документ описывает биологическую сущность и физиологию; с Stage 02.6d они
 интегрированы в полный `Simulation::tick`. Simulation/реестр/спавн, Sensors,
 Controller и движение реализованы; RNG/шум/нейросети отсутствуют.
@@ -24,6 +24,10 @@ Controller и движение реализованы; RNG/шум/нейросе
 - `core/include/neuralworld/organism.h`
 - `core/src/organism.cpp`
 - `tests/test_organism.cpp`
+
+> Stage 04.2 extension: `Physiology` also contains `fatigue`/`max_fatigue`;
+> `Organism` contains a fixed 4-slot `Inventory` of `ItemId` references.
+> Stage 04.3 uses only Move/Eat; see `STAGE_04_DESIGN.md`.
 
 ## 2. Модель данных
 

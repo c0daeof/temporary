@@ -7,9 +7,19 @@ namespace nw {
 
 struct Sensors;
 
-// A decision produced by a Controller. Stage 02.4b contains only movement.
+enum class ActionKind : std::uint8_t {
+    Move = 0,
+    Eat = 1,
+    Pickup = 2,
+    Drop = 3,
+    Rest = 4,
+};
+
+// A decision produced by a Controller. Stage 04.3 uses Move and Eat; the
+// remaining action kinds are reserved for later interaction phases.
 struct ActionCommand {
     MoveDir move = MoveDir::None;
+    ActionKind action = ActionKind::Move;
 };
 
 // Abstract decision interface. Implementations receive read-only snapshots and

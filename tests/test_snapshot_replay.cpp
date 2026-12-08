@@ -12,6 +12,7 @@
 #include "neuralworld/neural_factory.h"
 #include "neuralworld/physiology_tuning.h"
 #include "neuralworld/snapshot.h"
+#include "legacy_snapshot_controller.h"
 #include "neuralworld/simulation_session.h"
 
 namespace {
@@ -126,7 +127,7 @@ bool restore_bytes(const std::vector<std::uint8_t>& bytes,
 bool run_ticks(SimulationSession& session, std::size_t count,
                std::vector<std::uint64_t>& hashes) {
     for (std::size_t i = 0; i < count; ++i) {
-        if (!session.tick().ok()) {
+        if (!nw::test::legacy_snapshot_tick(session).ok()) {
             return false;
         }
         hashes.push_back(session.state_hash());

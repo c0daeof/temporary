@@ -40,6 +40,7 @@ struct PhysiologyTuning {
     Milli fatigue_per_carried_mass = 10;     // fatigue per 1000 mass per move
     Milli fatigue_recovery_per_tick = 10;    // idle recovery
     Milli carry_cost_per_mass = 0;           // extra energy per 1000 mass
+    Milli eat_action_cost = 0;               // successful Eat energy cost
 };
 
 constexpr bool physiology_tuning_is_valid(const PhysiologyTuning& t) {
@@ -70,7 +71,9 @@ constexpr bool physiology_tuning_is_valid(const PhysiologyTuning& t) {
            t.fatigue_recovery_per_tick >= 0 &&
            t.fatigue_recovery_per_tick <= kMaxPhysiologyMilli &&
            t.carry_cost_per_mass >= 0 &&
-           t.carry_cost_per_mass <= kMaxPhysiologyMilli;
+           t.carry_cost_per_mass <= kMaxPhysiologyMilli &&
+           t.eat_action_cost >= 0 &&
+           t.eat_action_cost <= kMaxPhysiologyMilli;
 }
 
 // Provisional defaults, chosen only for internal consistency and testability.

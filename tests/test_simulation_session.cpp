@@ -183,7 +183,7 @@ TEST(simulation_session_spawn_and_neural_binding) {
     CHECK_EQ(bound.generation, id.generation);
     CHECK_EQ(nw::NeuralControllerTestAccess::network(nw::SimulationSessionTestAccess::controller(session), 0)
                  .active_neuron_count(),
-             49u);
+             78u);
 
     CHECK(session.tick().ok());
     CHECK(nw::NeuralControllerTestAccess::is_bound(nw::SimulationSessionTestAccess::controller(session), 0));

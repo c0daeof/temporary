@@ -291,7 +291,8 @@ bool same_tuning(const PhysiologyTuning& a, const PhysiologyTuning& b) {
            a.fatigue_per_move == b.fatigue_per_move &&
            a.fatigue_per_carried_mass == b.fatigue_per_carried_mass &&
            a.fatigue_recovery_per_tick == b.fatigue_recovery_per_tick &&
-           a.carry_cost_per_mass == b.carry_cost_per_mass;
+           a.carry_cost_per_mass == b.carry_cost_per_mass &&
+           a.eat_action_cost == b.eat_action_cost;
 }
 
 bool stage04_2_snapshot_compatible(const SimulationSession& session) {
@@ -305,8 +306,25 @@ bool stage04_2_snapshot_compatible(const SimulationSession& session) {
             defaults.fatigue_per_carried_mass ||
         tuning.fatigue_recovery_per_tick !=
             defaults.fatigue_recovery_per_tick ||
-        tuning.carry_cost_per_mass != defaults.carry_cost_per_mass) {
+        tuning.carry_cost_per_mass != defaults.carry_cost_per_mass ||
+        tuning.eat_action_cost != defaults.eat_action_cost) {
         return false;
+    }
+    const NeuralController& controller = SnapshotAccess::controller(session);
+    for (std::size_t slot = 0; slot < kControllerSlotCount; ++slot) {
+        const Network& network =
+            SnapshotAccess::controller_network(controller, slot);
+        if (SnapshotAccess::input_schema(network) != 1 ||
+            SnapshotAccess::output_schema(network) != 1) {
+            return false;
+        }
+        const auto& neurons = SnapshotAccess::neurons(network);
+        for (std::size_t neuron_slot = 64; neuron_slot < neurons.size();
+             ++neuron_slot) {
+            if (neurons[neuron_slot].id.slot != kInvalidNetworkSlot) {
+                return false;
+            }
+        }
     }
     const Simulation& simulation = SnapshotAccess::simulation(session);
     for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
@@ -583,7 +601,9 @@ bool write_controller(SnapshotWriter& writer,
             !writer.write_u32(SnapshotAccess::output_schema(network))) {
             return false;
         }
-        for (const Neuron& neuron : SnapshotAccess::neurons(network)) {
+        const auto& snapshot_neurons = SnapshotAccess::neurons(network);
+        for (std::size_t neuron_slot = 0; neuron_slot < 64; ++neuron_slot) {
+            const Neuron& neuron = snapshot_neurons[neuron_slot];
             if (!writer.write_u16(neuron.id.slot) ||
                 !writer.write_u16(neuron.id.generation) ||
                 !writer.write_i16(neuron.bias_q8_8) ||
@@ -1305,6 +1325,7 @@ SnapshotError parse_simulation(SourceReader& reader, const HeaderFields& h,
         static_cast<std::uint32_t>(parsed_tuning.fatigue_recovery_per_tick));
     hash.update_u32(
         static_cast<std::uint32_t>(parsed_tuning.carry_cost_per_mass));
+    hash.update_u32(static_cast<std::uint32_t>(parsed_tuning.eat_action_cost));
     for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
         hash.update_u8(states[slot]);
         hash.update_u32(generations[slot]);
@@ -1433,7 +1454,7 @@ SnapshotError parse_controller(SourceReader& reader, const HeaderFields& h,
                                bool& target_written) noexcept {
     Fnv1a64 hash;
     hash.update_bytes(reinterpret_cast<const std::uint8_t*>("NCTR"), 4);
-    hash.update_u16(1);
+    hash.update_u16(2);
     hash.update_u8(0);
     hash.update_u64(h.factory_seed);
 
@@ -1475,7 +1496,8 @@ SnapshotError parse_controller(SourceReader& reader, const HeaderFields& h,
         hash.update_u32(output_schema);
 
         std::array<Neuron, kMaxNeuronsPerNetwork> neurons{};
-        for (Neuron& neuron : neurons) {
+        for (std::size_t neuron_slot = 0; neuron_slot < 64; ++neuron_slot) {
+            Neuron& neuron = neurons[neuron_slot];
             std::uint16_t id_slot = 0;
             std::uint16_t id_generation = 0;
             error = reader.read_u16(id_slot);
@@ -1515,6 +1537,22 @@ SnapshotError parse_controller(SourceReader& reader, const HeaderFields& h,
             hash.update_u8(activation);
             hash.update_u8(channel);
             hash.update_u8(flags);
+        }
+        for (std::size_t neuron_slot = 64;
+             neuron_slot < kMaxNeuronsPerNetwork; ++neuron_slot) {
+            const Neuron default_neuron{};
+            hash.update_u16(default_neuron.id.slot);
+            hash.update_u16(default_neuron.id.generation);
+            hash.update_u16(
+                static_cast<std::uint16_t>(default_neuron.bias_q8_8));
+            hash.update_u16(
+                static_cast<std::uint16_t>(default_neuron.output_q8_8));
+            hash.update_u8(
+                static_cast<std::uint8_t>(default_neuron.kind));
+            hash.update_u8(
+                static_cast<std::uint8_t>(default_neuron.activation));
+            hash.update_u8(default_neuron.channel);
+            hash.update_u8(default_neuron.flags);
         }
 
         std::array<Synapse, kMaxSynapsesPerNetwork> synapses{};

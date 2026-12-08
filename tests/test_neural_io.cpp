@@ -10,6 +10,7 @@
 namespace {
 
 using nw::ActionCommand;
+using nw::ActionKind;
 using nw::Milli;
 using nw::MoveDir;
 using nw::NeuralInputs;
@@ -289,3 +290,69 @@ TEST(neural_io_action_repeatable_and_does_not_mutate) {
 }
 
 } // namespace
+
+
+TEST(neural_io_schema_v2_item_and_fatigue_channels) {
+  Sensors sensors{};
+  sensors.fatigue = 500;
+  sensors.max_fatigue = 1000;
+  sensors.carried_mass = 500;
+  sensors.max_carry_mass = 1000;
+  sensors.carried_items = 2;
+  sensors.item_present[0] = 1;
+  sensors.item_is_food[0] = 1;
+  sensors.item_freshness[0] = 255;
+  NeuralInputs inputs;
+  nw::encode_sensors(sensors, inputs);
+  CHECK_EQ(inputs.values[36], 128);
+  CHECK_EQ(inputs.values[37], 128);
+  CHECK_EQ(inputs.values[38], 128);
+  CHECK_EQ(inputs.values[39], 0);
+  CHECK_EQ(inputs.values[40], 256);
+  CHECK_EQ(inputs.values[48], 256);
+  CHECK_EQ(inputs.values[56], 256);
+}
+
+TEST(neural_io_freshness_and_zero_max_channels) {
+  Sensors sensors{};
+  sensors.max_fatigue = 0;
+  sensors.max_carry_mass = 0;
+  sensors.fatigue = 100;
+  sensors.carried_mass = 100;
+  NeuralInputs inputs;
+  nw::encode_sensors(sensors, inputs);
+  CHECK_EQ(inputs.values[36], 0);
+  CHECK_EQ(inputs.values[37], 0);
+
+  const std::array<std::uint8_t, 4> freshness{{0, 1, 128, 255}};
+  const std::array<NeuralValue, 4> expected{{0, 1, 129, 256}};
+  for (std::size_t i = 0; i < freshness.size(); ++i) {
+    sensors = Sensors{};
+    sensors.item_freshness[0] = freshness[i];
+    nw::encode_sensors(sensors, inputs);
+    CHECK_EQ(inputs.values[56], expected[i]);
+  }
+}
+
+TEST(neural_io_action_kinds_and_independent_move) {
+  for (std::uint8_t kind = 0; kind <= 4; ++kind) {
+    NeuralOutputs outputs{};
+    outputs.values[9 + kind] = 256;
+    outputs.values[2] = 256;
+    const ActionCommand command = nw::decode_action(outputs);
+    CHECK(command.move == MoveDir::E);
+    CHECK_EQ(static_cast<std::uint8_t>(command.action), kind);
+  }
+}
+
+TEST(neural_io_action_ties_and_zero_default_to_move) {
+  NeuralOutputs outputs{};
+  outputs.values[9] = 128;
+  outputs.values[10] = 128;
+  CHECK(nw::decode_action(outputs).action == ActionKind::Move);
+
+  outputs.values.fill(0);
+  outputs.values[10] = -1;
+  outputs.values[11] = -1;
+  CHECK(nw::decode_action(outputs).action == ActionKind::Move);
+}

@@ -94,6 +94,25 @@ void encode_sensors(const Sensors& sensors, NeuralInputs& out) noexcept {
 
   out.values[34] = ratio_q8_8(sensors.energy, sensors.max_energy);
   out.values[35] = ratio_q8_8(sensors.health, sensors.max_health);
+  out.values[36] = ratio_q8_8(sensors.fatigue, sensors.max_fatigue);
+  out.values[37] =
+      ratio_q8_8(sensors.carried_mass, sensors.max_carry_mass);
+  out.values[38] = ratio_q8_8(
+      static_cast<Milli>(sensors.carried_items),
+      static_cast<Milli>(kInventoryCapacity));
+  out.values[39] = 0;
+
+  for (std::size_t direction = 0; direction < kSensorDirections.size();
+       ++direction) {
+    out.values[40 + direction] =
+        sensors.item_present[direction] != 0 ? kQ8One : 0;
+    out.values[48 + direction] =
+        sensors.item_is_food[direction] != 0 ? kQ8One : 0;
+    const std::uint32_t freshness = sensors.item_freshness[direction];
+    const std::uint32_t normalized = (freshness * 256U + 127U) / 255U;
+    out.values[56 + direction] = static_cast<NeuralValue>(
+        normalized > kQ8One ? kQ8One : normalized);
+  }
 }
 
 ActionCommand decode_action(const NeuralOutputs& outputs) noexcept {
@@ -101,7 +120,7 @@ ActionCommand decode_action(const NeuralOutputs& outputs) noexcept {
   std::uint8_t best_channel = 0;
   std::uint8_t best_count = 1;
 
-  for (std::uint8_t channel = 1; channel < kNeuralOutputChannels; ++channel) {
+  for (std::uint8_t channel = 1; channel <= 8; ++channel) {
     if (outputs.values[channel] > best) {
       best = outputs.values[channel];
       best_channel = channel;
@@ -112,10 +131,26 @@ ActionCommand decode_action(const NeuralOutputs& outputs) noexcept {
   }
 
   ActionCommand command{};
-  if (best <= 0 || best_count != 1 || best_channel == 8) {
-    return command;
+  if (best > 0 && best_count == 1 && best_channel != 8) {
+    command.move = kActionChannels[best_channel];
   }
-  command.move = kActionChannels[best_channel];
+
+  NeuralValue best_action = outputs.values[9];
+  std::uint8_t best_action_channel = 9;
+  std::uint8_t best_action_count = 1;
+  for (std::uint8_t channel = 10; channel <= 13; ++channel) {
+    if (outputs.values[channel] > best_action) {
+      best_action = outputs.values[channel];
+      best_action_channel = channel;
+      best_action_count = 1;
+    } else if (outputs.values[channel] == best_action) {
+      ++best_action_count;
+    }
+  }
+  if (best_action > 0 && best_action_count == 1) {
+    command.action =
+        static_cast<ActionKind>(best_action_channel - 9);
+  }
   return command;
 }
 

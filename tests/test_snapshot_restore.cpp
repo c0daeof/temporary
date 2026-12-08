@@ -13,6 +13,7 @@
 #include "neural_network_test_access.h"
 #include "simulation_session_test_access.h"
 #include "simulation_test_access.h"
+#include "legacy_snapshot_controller.h"
 #include "world_test_access.h"
 #include "neuralworld/crc32.h"
 #include "neuralworld/neural_factory.h"
@@ -313,8 +314,8 @@ TEST(snapshot_restore_round_trip_empty_and_tick) {
     CHECK(SimulationSession::create(make_session_config(), session).ok());
     OrganismId id{};
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(session.tick().ok());
-    CHECK(session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
     const auto bytes = snapshot_bytes(session);
 
     FreshTarget target = make_target();
@@ -327,8 +328,8 @@ TEST(snapshot_restore_round_trip_empty_and_tick) {
     CHECK_EQ(target.session->state_hash(), session.state_hash());
     CHECK(snapshot_bytes(*target.session) == bytes);
 
-    CHECK(session.tick().ok());
-    CHECK(target.session->tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
+    CHECK(nw::test::legacy_snapshot_tick(*target.session).ok());
     CHECK_EQ(session.state_hash(), target.session->state_hash());
     CHECK_EQ(session.simulation().world().cell(0, 0),
              target.session->simulation().world().cell(0, 0));
@@ -567,7 +568,7 @@ TEST(snapshot_validate_structural_organism_and_network_errors) {
     check(bytes, SnapshotError::InvalidNetwork);
 
     bytes = base;
-    put32(bytes, controller_offset(cells, 0) + 21, 2);
+    put32(bytes, controller_offset(cells, 0) + 21, 3);
     check(bytes, SnapshotError::InvalidNetwork);
 }
 
@@ -577,7 +578,7 @@ TEST(snapshot_validate_bound_stale_and_empty_controller_states) {
     CHECK(SimulationSession::create(make_session_config(), bound_session).ok());
     OrganismId id{};
     CHECK(bound_session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(bound_session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(bound_session).ok());
     auto bytes = snapshot_bytes(bound_session);
     VectorSource bound_source = make_source(bytes);
     SnapshotSource bound_input = source_of(bound_source);
@@ -606,7 +607,7 @@ TEST(snapshot_validate_failed_controller_state) {
     CHECK(SimulationSession::create(make_session_config(), session).ok());
     OrganismId id{};
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
     NeuralController& controller =
         nw::SimulationSessionTestAccess::controller(session);
     Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
@@ -626,8 +627,8 @@ TEST(snapshot_validate_failed_controller_state) {
           SnapshotError::None);
     CHECK(snapshot_bytes(*target.session) == bytes);
 
-    CHECK(session.tick().ok());
-    CHECK(target.session->tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
+    CHECK(nw::test::legacy_snapshot_tick(*target.session).ok());
     CHECK_EQ(session.state_hash(), target.session->state_hash());
 }
 
@@ -826,7 +827,7 @@ TEST(snapshot_validate_recurrent_output_ranges) {
     CHECK(SimulationSession::create(make_session_config(), session).ok());
     OrganismId id{};
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
     const auto base = snapshot_bytes(session);
     const std::size_t cells = 32768;
     SnapshotInfo info{};
@@ -949,7 +950,7 @@ TEST(snapshot_restore_old_session_unchanged_on_failure) {
     CHECK(SimulationSession::create(make_session_config(), old_session).ok());
     OrganismId id{};
     CHECK(old_session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(old_session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(old_session).ok());
     const std::uint64_t old_hash = old_session.state_hash();
     const auto old_bytes = snapshot_bytes(old_session);
 
@@ -1026,14 +1027,14 @@ TEST(snapshot_validate_controller_slot_invariants) {
     check(bytes, SnapshotError::InvalidNetwork);
 
     bytes = base;
-    put32(bytes, controller_offset(cells, 0) + 21, 2);
+    put32(bytes, controller_offset(cells, 0) + 21, 3);
     check(bytes, SnapshotError::InvalidNetwork);
 
     SimulationSession bound_session;
     CHECK(SimulationSession::create(make_session_config(), bound_session).ok());
     OrganismId id{};
     CHECK(bound_session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(bound_session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(bound_session).ok());
     const auto bound = snapshot_bytes(bound_session);
     auto failed = bound;
     failed[controller_offset(cells, 0)] = 2;
@@ -1049,7 +1050,7 @@ TEST(snapshot_validate_network_synapse_errors) {
     CHECK(SimulationSession::create(make_session_config(), session).ok());
     OrganismId id{};
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
     NeuralController& controller =
         nw::SimulationSessionTestAccess::controller(session);
     Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
@@ -1119,7 +1120,7 @@ TEST(snapshot_restore_repeated_fresh_targets) {
     CHECK(SimulationSession::create(make_session_config(), session).ok());
     OrganismId id{};
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
     const auto bytes = snapshot_bytes(session);
 
     FreshTarget first = make_target();
@@ -1167,7 +1168,7 @@ TEST(snapshot_restore_signed_weight_bias_output_round_trip) {
     CHECK(SimulationSession::create(make_session_config(), session).ok());
     OrganismId id{};
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
     NeuralController& controller =
         nw::SimulationSessionTestAccess::controller(session);
     Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
@@ -1330,7 +1331,7 @@ TEST(snapshot_restore_target_mismatch_unchanged) {
     FreshTarget bound = make_target();
     CHECK(bound.ok);
     CHECK(bound.session->spawn_in_cave(make_physiology(), id).ok());
-    CHECK(bound.session->tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(*bound.session).ok());
     const auto bound_before = snapshot_bytes(*bound.session);
     VectorSource source4 = make_source(base);
     SnapshotSource input4 = source_of(source4);

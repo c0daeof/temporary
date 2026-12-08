@@ -91,12 +91,31 @@ bool sensors_equal(const Sensors& a, const Sensors& b) {
     for (std::size_t i = 0; i < 8; ++i) {
         if (a.terrain[i] != b.terrain[i]) return false;
         if (a.neighbour_body[i] != b.neighbour_body[i]) return false;
+        if (a.item_present[i] != b.item_present[i]) return false;
+        if (a.item_is_food[i] != b.item_is_food[i]) return false;
+        if (a.item_freshness[i] != b.item_freshness[i]) return false;
     }
     return a.body_x == b.body_x && a.body_y == b.body_y &&
            a.supported == b.supported && a.last_intent == b.last_intent &&
            a.energy == b.energy && a.max_energy == b.max_energy &&
            a.health == b.health && a.max_health == b.max_health &&
-           a.age_ticks == b.age_ticks && a.alive == b.alive;
+           a.fatigue == b.fatigue && a.max_fatigue == b.max_fatigue &&
+           a.carried_mass == b.carried_mass &&
+           a.max_carry_mass == b.max_carry_mass &&
+           a.carried_items == b.carried_items && a.age_ticks == b.age_ticks &&
+           a.alive == b.alive;
+}
+
+nw::ItemValue make_sensor_food(std::uint16_t freshness) {
+    nw::ItemValue value{};
+    value.category = nw::ItemCategory::Food;
+    value.kind = nw::ItemKind::TestFood;
+    value.quantity = 2;
+    value.unit_mass = 100;
+    value.unit_nutrition = 50;
+    value.freshness = freshness;
+    value.decay_per_tick = 1;
+    return value;
 }
 
 } // namespace
@@ -431,4 +450,90 @@ TEST(sensors_supported_out_of_bounds_below) {
     Sensors sensors;
     CHECK(nw::gather_sensors(world, organism, sensors));
     CHECK_EQ(sensors.supported, std::uint8_t{1});
+}
+
+
+TEST(sensors_ground_item_probes_food_material_and_freshness) {
+    nw::World world;
+    CHECK(nw::World::create(16, 16, 1, world).ok());
+    clear_region(world, 0, 0, 15, 15);
+    BodyId self{};
+    CHECK(place_body(world, 5, 5, 3, 3, self));
+    const Organism organism = make_default_organism(self);
+
+    const auto east = probe(5, 5, MoveDir::E);
+    const auto north = probe(5, 5, MoveDir::N);
+    nw::ItemId food{};
+    CHECK(world.add_item(make_sensor_food(1000), east.first, east.second,
+                         food).ok());
+    nw::ItemValue material{};
+    material.category = nw::ItemCategory::Material;
+    material.kind = nw::ItemKind::TestMaterial;
+    material.quantity = 1;
+    material.unit_mass = 100;
+    material.unit_nutrition = 0;
+    material.freshness = 1000;
+    material.decay_per_tick = 0;
+    nw::ItemId material_id{};
+    CHECK(world.add_item(material, north.first, north.second, material_id).ok());
+
+    Sensors sensors{};
+    CHECK(nw::gather_sensors(world, organism, sensors));
+    const std::size_t east_i = dir_index(MoveDir::E);
+    const std::size_t north_i = dir_index(MoveDir::N);
+    CHECK_EQ(sensors.item_present[east_i], 1U);
+    CHECK_EQ(sensors.item_is_food[east_i], 1U);
+    CHECK_EQ(sensors.item_freshness[east_i], 255U);
+    CHECK_EQ(sensors.item_present[north_i], 1U);
+    CHECK_EQ(sensors.item_is_food[north_i], 0U);
+    CHECK_EQ(sensors.item_freshness[north_i], 255U);
+}
+
+TEST(sensors_freshness_normalization_boundaries) {
+    nw::World world;
+    CHECK(nw::World::create(16, 16, 1, world).ok());
+    clear_region(world, 0, 0, 15, 15);
+    BodyId self{};
+    CHECK(place_body(world, 5, 5, 3, 3, self));
+    Organism organism = make_default_organism(self);
+    const auto east = probe(5, 5, MoveDir::E);
+    const std::size_t east_i = dir_index(MoveDir::E);
+    nw::ItemId id{};
+    CHECK(world.add_item(make_sensor_food(0), east.first, east.second, id).ok());
+    Sensors sensors{};
+    CHECK(nw::gather_sensors(world, organism, sensors));
+    CHECK_EQ(sensors.item_freshness[east_i], 0U);
+
+    CHECK(world.update_item(id, make_sensor_food(1)).ok());
+    CHECK(nw::gather_sensors(world, organism, sensors));
+    CHECK_EQ(sensors.item_freshness[east_i], 0U);
+    CHECK(world.update_item(id, make_sensor_food(500)).ok());
+    CHECK(nw::gather_sensors(world, organism, sensors));
+    CHECK_EQ(sensors.item_freshness[east_i], 128U);
+    CHECK(world.update_item(id, make_sensor_food(1000)).ok());
+    CHECK(nw::gather_sensors(world, organism, sensors));
+    CHECK_EQ(sensors.item_freshness[east_i], 255U);
+}
+
+TEST(sensors_carried_items_are_not_directional_probes) {
+    nw::World world;
+    CHECK(nw::World::create(16, 16, 1, world).ok());
+    clear_region(world, 0, 0, 15, 15);
+    BodyId self{};
+    CHECK(place_body(world, 5, 5, 3, 3, self));
+    Organism organism = make_default_organism(self);
+    const auto east = probe(5, 5, MoveDir::E);
+    nw::ItemId id{};
+    CHECK(world.add_item(make_sensor_food(1000), east.first, east.second,
+                         id).ok());
+    nw::WorldTestAccess::set_item_carried(world, id, true);
+    CHECK(organism.inventory.add(id));
+
+    Sensors sensors{};
+    CHECK(nw::gather_sensors(world, organism, sensors));
+    CHECK_EQ(sensors.item_present[dir_index(MoveDir::E)], 0U);
+    CHECK_EQ(sensors.carried_items, 1U);
+    CHECK_EQ(sensors.carried_mass, 200);
+    CHECK_EQ(sensors.max_carry_mass, 0);
+    CHECK(!world.item_at(east.first, east.second, nullptr));
 }

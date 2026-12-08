@@ -11,6 +11,7 @@
 #include "neural_network_test_access.h"
 #include "simulation_session_test_access.h"
 #include "simulation_test_access.h"
+#include "legacy_snapshot_controller.h"
 #include "world_test_access.h"
 #include "neuralworld/crc32.h"
 #include "neuralworld/neural_factory.h"
@@ -346,7 +347,7 @@ TEST(snapshot_write_deterministic_and_read_only) {
     CHECK(SimulationSession::create(make_session_config(), session).ok());
     OrganismId id{};
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
     const std::uint64_t simulation_hash = session.simulation_hash();
     const std::uint64_t controller_hash = session.controller_hash();
     const std::uint64_t state_hash = session.state_hash();
@@ -385,7 +386,7 @@ TEST(snapshot_write_sections_contain_state) {
     CHECK(SimulationSession::create(make_session_config(), session).ok());
     OrganismId id{};
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
     CaptureSink sink;
     CHECK(snapshot_ok(session, sink));
 
@@ -526,7 +527,7 @@ TEST(snapshot_write_controller_empty_slot_exact) {
     CHECK(SimulationSession::create(make_session_config(), session).ok());
     OrganismId id{};
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
 
     NeuralController& controller =
         nw::SimulationSessionTestAccess::controller(session);
@@ -578,7 +579,7 @@ TEST(snapshot_write_neuron_slots_exact) {
     CHECK(SimulationSession::create(make_session_config(), session).ok());
     OrganismId id{};
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
 
     NeuralController& controller =
         nw::SimulationSessionTestAccess::controller(session);
@@ -627,7 +628,7 @@ TEST(snapshot_write_synapse_slots_exact) {
     CHECK(SimulationSession::create(make_session_config(), session).ok());
     OrganismId id{};
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
-    CHECK(session.tick().ok());
+    CHECK(nw::test::legacy_snapshot_tick(session).ok());
 
     NeuralController& controller =
         nw::SimulationSessionTestAccess::controller(session);
@@ -901,6 +902,28 @@ TEST(snapshot_v1_restore_target_rejects_stage04_2_state) {
     input.size = &BytesSource::size;
     CHECK(nw::snapshot_restore(input, target) ==
           SnapshotError::TargetMismatch);
+}
+
+TEST(snapshot_v1_rejects_schema2_controller_state) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(session.tick().ok()); // default factory builds schema v2
+
+    std::uint64_t size = 444;
+    CHECK(nw::snapshot_measure(session, size) ==
+          SnapshotError::UnsupportedVersion);
+    CHECK_EQ(size, 444ULL);
+
+    CaptureSink sink;
+    nw::SnapshotSink out{};
+    out.context = &sink;
+    out.write = &CaptureSink::write;
+    CHECK(nw::snapshot_write(session, out) ==
+          SnapshotError::UnsupportedVersion);
+    CHECK_EQ(sink.calls, 0U);
+    CHECK(sink.bytes.empty());
 }
 
 TEST(snapshot_noexcept_contract) {

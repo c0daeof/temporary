@@ -1,13 +1,13 @@
 # NeuralWorld — Stage 04: Питание и физиология
 
-Версия: 1.0 (architecture audit and design; implementation not started).
+Версия: 1.1 (Stage 04.1/04.2 accepted; Stage 04.3 implemented awaiting review).
 
-Базовая контрольная точка: `6d623d8dd46d5986619fb943c6f131eb68a42949`.
+Базовая контрольная точка: `5d1358f38a339caa529f8712219cf434dcb381b0`.
 
 Ветка: `main`.
 
-Статус: **design proposal**. Исходный код, тесты, CMake и Desktop в рамках
-этого этапа не изменяются. Stage 04 не реализован.
+Статус: Stage 04.1 и 04.2 приняты, Stage 04.3 реализован и ожидает
+независимой проверки. Stage 04.4+ не начаты.
 
 ## 1. Исходное состояние и аудит
 
@@ -655,6 +655,8 @@ std::uint8_t carried_items;
 - Item under body невозможен: ground items solid и не пересекаются с телами.
 - Carried items не видны в probe arrays; организм получает только load/count.
 - `gather_sensors` остаётся read-only и получает item info из World.
+- `max_carry_mass` в Stage 04.3 равен 0: carry-capacity tuning появится в
+  Stage 04.4; input channel 37 временно равен 0 даже при ненулевой массе.
 
 ### 4.2 Neural inputs v2
 
@@ -718,7 +720,9 @@ Decode rules:
 - `Eat`/`Pickup`/`Drop` используют move как направление target-клетки;
 - `Rest` игнорирует move;
 - tie/invalid action output → Move;
-- invalid enum в `ActionCommand` → validation error после Decide, до мутаций.
+- invalid enum в `ActionCommand` → validation error после Decide, до мутаций;
+- Stage 04.3 выполняет эффекты только для Move и Eat; Pickup/Drop/Rest —
+  безопасные no-op.
 
 ### 4.4 Network capacity
 
@@ -844,7 +848,7 @@ MCU RAM в Stage 11. Не объявлять 18 hidden slots достаточн�
 - item decay не зависит от Desktop speed;
 - все живые организмы обновляются каждый tick.
 
-### 5.0 Stage 04.2 actual tick subset
+### 5.0 Stage 04.2 actual tick subset (historical)
 
 В реализованном Stage 04.2 полный tick сохраняет прежний порядок:
 
@@ -871,6 +875,27 @@ MCU RAM в Stage 11. Не объявлять 18 hidden slots достаточн�
 Interaction phase, Eat/Pickup/Drop/Rest, item decay и death inventory
 drop пока **не реализованы**; они остаются Stage 04.3–04.5. Поэтому Stage
 04.2 не меняет Sense/Decide/Move и не добавляет новые Sensors/actions.
+
+### 5.0.1 Stage 04.3 interaction subset
+
+Stage 04.3 extends the same tick with:
+
+1. preflight state validation;
+2. Sense with schema v2 item/fatigue/load data;
+3. Decide;
+4. validation of every ActionCommand (ActionKind and MoveDir) after Decide and
+   before any mutation;
+5. Move apply only for `ActionKind::Move`;
+6. Interaction apply for `ActionKind::Eat`, ascending organism slot;
+7. deferred item removal and one World stabilization after a ground item was
+   removed;
+8. existing physiology, death marking, removal and tick counter.
+
+Eat uses the direction probe for ground food, or the first carried food in
+inventory order. Nutrition uses current freshness before decay; Stage 04.3 has
+no decay phase. Pickup, Drop and Rest are decoded but safe no-ops. Eat action
+cost is applied in physiology after nutrition. No Controller sees a partially
+modified world from another organism in the same tick.
 
 ### 5.1 Death и carried items
 
@@ -932,7 +957,7 @@ Hash/snapshot последствия:
   unit_nutrition, freshness, decay_per_tick;
 - free/retired item payload canonical и в hash не входит.
 
-`Simulation::state_hash` (Stage 04.2 actual):
+`Simulation::state_hash` (Stage 04.2/04.3 actual):
 
 - World hash, включая ground/carried items;
 - tick_count;
@@ -946,16 +971,16 @@ Hash/snapshot последствия:
 
 `SimulationSession::state_hash`:
 
-- текущая schema version **не повышена** в Stage 04.2; hash меняется через
-  simulation hash;
-- controller schema остаётся 1; neural schema 2 не реализована;
+- schema version не повышалась; hash меняется через simulation/controller
+  hashes;
 - config seed и initialized byte сохраняются.
 
-`NeuralController::state_hash`:
+`NeuralController::state_hash` (Stage 04.3 actual):
 
-- schema version 1 в Stage 04.2;
-- input/output schema versions 1;
-- 64/96/192 capacity остаются будущим design Stage 04.3.
+- schema version 2;
+- input/output schema versions 2 for default network;
+- 64 input / 14 output channels;
+- 96 neuron / 192 synapse capacity.
 
 ### 6.2 Snapshot v1 недостаточен
 
@@ -971,7 +996,8 @@ Stage 04.2 transitional behavior:
 
 - v1 format/header/offsets/CRC не изменены;
 - snapshot v1 отклоняется (`UnsupportedVersion`) при non-pristine item
-  registry, непустом inventory, нестандартных fatigue/tuning новых полях;
+  registry, непустом inventory, нестандартных fatigue/tuning новых полях, а
+  также при schema2 controller state;
 - pristine/default session без items/inventory/fatigue всё ещё пишет
   прежний v1 при условии, что parser использует default new fields;
 - старые v1 snapshots до Stage 04.2 не гарантируются и могут получить
@@ -1166,7 +1192,7 @@ physics tests pass with item-aware extensions.
 
 Зависимость: 04.1 (items exist).
 
-### 04.3 Neural schema v2, action model and minimal eat vertical
+### 04.3 Neural schema v2, action model and minimal eat vertical (implemented; awaiting review)
 
 Результат:
 
@@ -1178,7 +1204,8 @@ physics tests pass with item-aware extensions.
 - test food eat changes energy, partial/exhaustion.
 
 Подсистемы: `neural_network.h`, `neural_factory.cpp`, `neural_io.h/cpp`,
-`controller.h`, `sensors.*`, `simulation.*`, snapshot v2, tests.
+`controller.h`, `sensors.*`, `simulation.*`, tests. Snapshot v2 **не входит**
+в 04.3 и относится только к Stage 04.6.
 
 Публичный API: ActionKind/ActionCommand; new sensor schema; no item ID in
 neural interface.

@@ -1,10 +1,28 @@
-# NeuralWorld — Controller Interface (Stage 02.4b)
+# NeuralWorld — Controller Interface (Stage 02.4b + Stage 04.3 extension)
 
-Версия: 1.0 (реализовано).
+Версия: 1.1 (Stage 04.3 ActionKind extension).
 Документ описывает `ActionCommand`, абстрактный `Controller` и
 test-only `ScriptedController`. Полный `Simulation::tick` реализован и
 вызывает Controller; физиология/death/removal интегрированы. RNG/шум/нейросети
 отсутствуют.
+
+## 0.1 Stage 04.3 extension
+
+```cpp
+enum class ActionKind : std::uint8_t {
+    Move = 0, Eat = 1, Pickup = 2, Drop = 3, Rest = 4,
+};
+
+struct ActionCommand {
+    MoveDir move = MoveDir::None;
+    ActionKind action = ActionKind::Move;
+};
+```
+
+Stage 04.3 executes only Move and Eat. Pickup/Drop/Rest are valid decoded
+commands but safe no-ops until later stages. All ActionKind/MoveDir values are
+validated after Decide and before the first mutation. See
+`STAGE_04_DESIGN.md` §4.3 and §5.0.1.
 
 ## 1. API
 
@@ -12,6 +30,7 @@ test-only `ScriptedController`. Полный `Simulation::tick` реализов
 // core/include/neuralworld/controller.h
 struct ActionCommand {
     MoveDir move = MoveDir::None;
+    ActionKind action = ActionKind::Move;
 };
 
 class Controller {

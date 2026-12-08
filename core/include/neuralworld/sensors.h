@@ -28,6 +28,9 @@ inline constexpr std::array<MoveDir, 8> kSensorDirections = {
 struct Sensors {
     std::array<std::int8_t, 8> terrain{};         // -1 OOB, 0 Empty, 1 Soil
     std::array<std::uint8_t, 8> neighbour_body{}; // 1 if another body at probe
+    std::array<std::uint8_t, 8> item_present{};   // ground item at probe
+    std::array<std::uint8_t, 8> item_is_food{};   // 1 if ground item is food
+    std::array<std::uint8_t, 8> item_freshness{}; // normalized 0..255
 
     std::int32_t body_x = 0;
     std::int32_t body_y = 0;
@@ -39,6 +42,11 @@ struct Sensors {
     Milli max_energy = 0;
     Milli health = 0;
     Milli max_health = 0;
+    Milli fatigue = 0;
+    Milli max_fatigue = 0;
+    Milli carried_mass = 0;
+    Milli max_carry_mass = 0;
+    std::uint8_t carried_items = 0;
 
     std::uint64_t age_ticks = 0;
     std::uint8_t alive = 0;

@@ -9,6 +9,8 @@
 #include "neuralworld/config.h"
 #include "neuralworld/controller.h"
 #include "neuralworld/item.h"
+#include "neuralworld/neural_controller.h"
+#include "neuralworld/neural_factory.h"
 #include "neuralworld/physiology_tuning.h"
 #include "neuralworld/simulation.h"
 #include "neuralworld/world.h"
@@ -62,6 +64,55 @@ public:
 
 private:
     nw::MoveDir direction_ = nw::MoveDir::None;
+};
+
+class DecisionController final : public nw::Controller {
+public:
+    explicit DecisionController(nw::ActionCommand command) : command_(command) {}
+    nw::ActionCommand decide(const nw::Sensors&, const nw::Organism&) const
+        noexcept override {
+        return command_;
+    }
+
+private:
+    nw::ActionCommand command_{};
+};
+
+nw::NetworkResult build_eat_east_network(
+    nw::Network& out, const nw::NetworkBuildContext& context) noexcept {
+    (void)context;
+    out.clear();
+    nw::NeuronId id{};
+    if (!out.add_neuron(nw::NeuronKind::Output, nw::Activation::Identity, 2,
+                        256, id).ok()) {
+        out.clear();
+        return nw::NetworkResult{nw::NetworkError::InvalidChannel};
+    }
+    if (!out.add_neuron(nw::NeuronKind::Output, nw::Activation::Identity, 10,
+                        256, id).ok()) {
+        out.clear();
+        return nw::NetworkResult{nw::NetworkError::InvalidChannel};
+    }
+    out.set_schema_versions(2, 2);
+    const nw::NetworkResult result = out.validate();
+    if (!result.ok()) {
+        out.clear();
+    }
+    return result;
+}
+
+class SlotDecisionController final : public nw::Controller {
+public:
+    SlotDecisionController(nw::ActionCommand first, nw::ActionCommand second)
+        : first_(first), second_(second) {}
+    nw::ActionCommand decide(const nw::Sensors&,
+                             const nw::Organism& self) const noexcept override {
+        return self.id.slot == 0 ? first_ : second_;
+    }
+
+private:
+    nw::ActionCommand first_{};
+    nw::ActionCommand second_{};
 };
 
 void clear_world(Simulation& simulation) {
@@ -787,4 +838,184 @@ TEST(simulation_inventory_ownership_accepts_valid_ground_and_carried) {
     StepController idle(nw::MoveDir::None);
     CHECK(simulation.tick(idle).ok());
     CHECK_EQ(organism->phys.age_ticks, 1U);
+}
+
+
+TEST(simulation_eat_ground_food_vertical) {
+    const nw::Config config = make_config(32, 32, 28);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    clear_world(simulation);
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    CHECK(nw::WorldTestAccess::set_cell(
+        nw::SimulationTestAccess::world_mut(simulation), 7, 5,
+        nw::CellType::Empty));
+    nw::ItemId food{};
+    CHECK(simulation.spawn_item(make_test_item(), 7, 5, food).ok());
+    CHECK(simulation.world().item_at(7, 5, nullptr));
+
+    DecisionController eat(nw::ActionCommand{
+        nw::MoveDir::E, nw::ActionKind::Eat});
+    const nw::Milli before = organism->phys.energy;
+    CHECK(simulation.tick(eat).ok());
+    CHECK(organism->phys.energy > before);
+    CHECK(simulation.item(food) == nullptr);
+    CHECK_EQ(simulation.world().item_count(), 0U);
+    CHECK_EQ(organism->phys.age_ticks, 1U);
+
+    DecisionController no_food(nw::ActionCommand{
+        nw::MoveDir::E, nw::ActionKind::Eat});
+    CHECK(simulation.tick(no_food).ok());
+    CHECK_EQ(simulation.world().item_count(), 0U);
+}
+
+TEST(simulation_eat_carried_food_and_remove_inventory) {
+    const nw::Config config = make_config(32, 32, 29);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    clear_world(simulation);
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    nw::ItemId food{};
+    CHECK(simulation.spawn_item(make_test_item(), 20, 20, food).ok());
+    nw::WorldTestAccess::set_item_carried(world, food, true);
+    CHECK(organism->inventory.add(food));
+    CHECK(simulation.inventory_ownership_is_consistent());
+
+    DecisionController eat(nw::ActionCommand{
+        nw::MoveDir::None, nw::ActionKind::Eat});
+    const nw::Milli before = organism->phys.energy;
+    CHECK(simulation.tick(eat).ok());
+    CHECK(organism->phys.energy > before);
+    CHECK_EQ(organism->inventory.size(), 0U);
+    CHECK(simulation.item(food) == nullptr);
+    CHECK(simulation.inventory_ownership_is_consistent());
+}
+
+TEST(simulation_eat_material_is_noop) {
+    const nw::Config config = make_config(32, 32, 30);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    clear_world(simulation);
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    nw::ItemId material{};
+    CHECK(simulation.spawn_item(nw::ItemValue{
+        nw::ItemCategory::Material, nw::ItemKind::TestMaterial, 1, 100, 0,
+        1000, 0}, 7, 5, material).ok());
+    DecisionController eat(nw::ActionCommand{
+        nw::MoveDir::E, nw::ActionKind::Eat});
+    const nw::Milli before = organism->phys.energy;
+    CHECK(simulation.tick(eat).ok());
+    CHECK_EQ(organism->phys.energy,
+             before - nw::kDefaultPhysiologyTuning.basal_cost_per_tick);
+    CHECK(simulation.item(material) != nullptr);
+}
+
+TEST(simulation_invalid_action_rejected_before_mutation) {
+    const nw::Config config = make_config(32, 32, 31);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    clear_world(simulation);
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    DecisionController invalid(nw::ActionCommand{
+        nw::MoveDir::None, static_cast<nw::ActionKind>(99)});
+    const std::uint64_t hash = simulation.state_hash();
+    const std::uint64_t ticks = simulation.tick_count();
+    CHECK(!simulation.tick(invalid).ok());
+    CHECK_EQ(simulation.state_hash(), hash);
+    CHECK_EQ(simulation.tick_count(), ticks);
+}
+
+
+TEST(simulation_eat_ground_conflict_ascending_slot) {
+    const nw::Config config = make_config(32, 32, 32);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    clear_world(simulation);
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 1, 8, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* first =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    nw::Organism* second =
+        nw::SimulationTestAccess::organism_slot(simulation, 1);
+    CHECK(first != nullptr);
+    CHECK(second != nullptr);
+    nw::ItemId food{};
+    CHECK(simulation.spawn_item(make_test_item(), 7, 5, food).ok());
+
+    SlotDecisionController controller(
+        nw::ActionCommand{nw::MoveDir::E, nw::ActionKind::Eat},
+        nw::ActionCommand{nw::MoveDir::W, nw::ActionKind::Eat});
+    CHECK(simulation.tick(controller).ok());
+    CHECK(simulation.item(food) == nullptr);
+    CHECK(first->phys.energy > second->phys.energy);
+    CHECK(simulation.inventory_ownership_is_consistent());
+}
+
+TEST(simulation_eat_freshness_and_energy_cap) {
+    const nw::Config config = make_config(32, 32, 33);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    clear_world(simulation);
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    organism->phys.max_energy = 1000;
+    organism->phys.energy = 990;
+    nw::ItemValue food = make_test_item();
+    food.unit_nutrition = 100;
+    food.freshness = 500; // 50 nutrition
+    nw::ItemId item{};
+    CHECK(simulation.spawn_item(food, 7, 5, item).ok());
+    DecisionController eat(
+        nw::ActionCommand{nw::MoveDir::E, nw::ActionKind::Eat});
+    CHECK(simulation.tick(eat).ok());
+    CHECK_EQ(organism->phys.energy, 990); // capped, then basal cost
+    CHECK(simulation.item(item) == nullptr);
+}
+
+
+TEST(simulation_neural_controller_eat_vertical) {
+    const nw::Config config = make_config(32, 32, 34);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    clear_world(simulation);
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    nw::ItemId food{};
+    CHECK(simulation.spawn_item(make_test_item(), 7, 5, food).ok());
+    nw::NeuralController controller(nw::NetworkFactory{
+        &build_eat_east_network, 0});
+    const nw::Milli before = organism->phys.energy;
+    CHECK(simulation.tick(controller).ok());
+    CHECK(organism->phys.energy > before);
+    CHECK(simulation.item(food) == nullptr);
 }

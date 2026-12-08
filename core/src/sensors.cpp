@@ -1,5 +1,8 @@
 #include "neuralworld/sensors.h"
 
+#include <algorithm>
+#include <cstdint>
+
 #include "neuralworld/world.h"
 
 namespace nw {
@@ -47,8 +50,29 @@ bool gather_sensors(const World& world, const Organism& self, Sensors& out) {
     out.max_energy = self.phys.max_energy;
     out.health = self.phys.health;
     out.max_health = self.phys.max_health;
+    out.fatigue = self.phys.fatigue;
+    out.max_fatigue = self.phys.max_fatigue;
     out.age_ticks = self.phys.age_ticks;
     out.alive = self.phys.alive ? 1U : 0U;
+
+    std::int64_t carried_mass = 0;
+    for (const ItemId& item_id : self.inventory.slots()) {
+        if (!item_id.is_valid()) {
+            continue;
+        }
+        const Item* item = world.item(item_id);
+        if (item == nullptr) {
+            continue;
+        }
+        ++out.carried_items;
+        carried_mass += static_cast<std::int64_t>(item->value.quantity) *
+                        static_cast<std::int64_t>(item->value.unit_mass);
+    }
+    out.carried_mass = static_cast<Milli>(std::min<std::int64_t>(
+        carried_mass, static_cast<std::int64_t>(kMaxPhysiologyMilli)));
+    // No max carry mass tuning exists in Stage 04.3. The load ratio channel is
+    // intentionally zero until Stage 04.4 defines carrying capacity.
+    out.max_carry_mass = 0;
 
     for (std::size_t i = 0; i < kSensorDirections.size(); ++i) {
         const DirectionVector vector = kDirectionVectors[i];
@@ -68,6 +92,21 @@ bool gather_sensors(const World& world, const Organism& self, Sensors& out) {
         BodyId other{};
         if (world.body_at(px, py, &other) && !same_body(other, self.body)) {
             out.neighbour_body[i] = 1;
+        }
+
+        ItemId item_id{};
+        if (world.item_at(px, py, &item_id)) {
+            const Item* item = world.item(item_id);
+            if (item != nullptr) {
+                out.item_present[i] = 1;
+                out.item_is_food[i] =
+                    item->value.category == ItemCategory::Food ? 1U : 0U;
+                const std::uint32_t freshness = item->value.freshness;
+                const std::uint32_t normalized =
+                    (freshness * 255U + 500U) / 1000U;
+                out.item_freshness[i] =
+                    static_cast<std::uint8_t>(std::min(normalized, 255U));
+            }
         }
     }
 

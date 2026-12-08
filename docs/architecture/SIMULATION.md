@@ -1,6 +1,6 @@
-# NeuralWorld — Simulation, Registry, Spawning and Full Tick (Stage 02.3 + 02.6d)
+# NeuralWorld — Simulation, Registry, Spawning and Full Tick (Stage 02.3 + 02.6d + 04.3)
 
-Версия: 1.2 (реализовано).
+Версия: 1.3 (Stage 04.3 interaction subset).
 Документ описывает `nw::Simulation`: владение World, fixed-capacity реестр
 организмов, cave-first spawning, атомарность группы, state hashing и полный
 публичный `tick(Controller&)`. Sensors/Controller/movement реализованы ранее;
@@ -135,6 +135,12 @@ Preflight (без мутаций):
 ```cpp
 Status tick(Controller& controller);
 ```
+
+> Stage 04.3 extension: после Decide добавлена validation всех ActionCommand,
+> затем Move только для ActionKind::Move, затем Interaction phase (Eat),
+> deferred item removal + один stabilize, затем physiology. Точный порядок см.
+> `STAGE_04_DESIGN.md` §5.0.1. Snapshot v1 с schema2 controller state временно
+> отклоняется.
 
 Controller инъектируется на каждый tick, не хранится в Simulation, не получает
 World/Simulation и должен быть детерминированным и `noexcept`. Все Sensors и

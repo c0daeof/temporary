@@ -248,10 +248,12 @@ TEST(network_invalid_structure_validation) {
 TEST(network_invalid_channel_and_bias) {
     Network network;
     NeuronId id{};
-    CHECK(network.add_neuron(NeuronKind::Input, Activation::Identity, 40, 0,
-                             id).error == NetworkError::InvalidChannel);
-    CHECK(network.add_neuron(NeuronKind::Output, Activation::Identity, 9, 0,
-                             id).error == NetworkError::InvalidChannel);
+    CHECK(network.add_neuron(NeuronKind::Input, Activation::Identity,
+                             nw::kNeuralInputChannels, 0, id)
+              .error == NetworkError::InvalidChannel);
+    CHECK(network.add_neuron(NeuronKind::Output, Activation::Identity,
+                             nw::kNeuralOutputChannels, 0, id)
+              .error == NetworkError::InvalidChannel);
     CHECK(network.add_neuron(NeuronKind::Hidden, Activation::Identity, 1, 0,
                              id).error == NetworkError::InvalidChannel);
     CHECK(network.add_neuron(NeuronKind::Hidden, Activation::Identity, 0,
@@ -274,7 +276,7 @@ TEST(network_counter_consistency) {
 TEST(network_schema_version_validation) {
     Network network;
     add_hidden(network);
-    nw::NetworkTestAccess::input_schema(network) = 2;
+    nw::NetworkTestAccess::input_schema(network) = 3;
     CHECK(network.validate().error == NetworkError::InvalidSchemaVersion);
 }
 
@@ -980,10 +982,10 @@ TEST(network_evaluation_invalid_input_is_atomic) {
     CHECK_EQ(network.active_synapse_count(), synapse_count);
 
     inputs.values[0] = 0;
-    inputs.values[39] = -257;
+    inputs.values[nw::kNeuralInputChannels - 1] = -257;
     const nw::NetworkResult last = network.evaluate(inputs, outputs);
     CHECK(last.error == NetworkError::InvalidInputValue);
-    CHECK_EQ(last.input_channel, 39);
+    CHECK_EQ(last.input_channel, nw::kNeuralInputChannels - 1);
     for (const nw::NeuralValue value : outputs.values) {
         CHECK_EQ(value, 7);
     }

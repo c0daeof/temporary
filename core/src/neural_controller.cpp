@@ -10,7 +10,7 @@ namespace nw {
 namespace {
 
 constexpr std::uint8_t kControllerHashDomain[] = {'N', 'C', 'T', 'R'};
-constexpr std::uint16_t kControllerHashSchemaVersion = 1;
+constexpr std::uint16_t kControllerHashSchemaVersion = 2;
 
 bool same_organism(const OrganismId& a, const OrganismId& b) noexcept {
     return a.slot == b.slot && a.generation == b.generation;
