@@ -13,15 +13,23 @@
 
 ### 1.1 Репозиторий и проверки
 
-На момент аудита:
+На момент аудита и review corrections:
 
 - ветка `main`;
 - HEAD `6d623d8dd46d5986619fb943c6f131eb68a42949`;
-- рабочее дерево чистое;
+- рабочее дерево до изменений: чистое;
+- Native Core build: успешно (`build/linux-native`);
 - Native Core tests: **415 passed**;
 - Native CTest: **2/2**;
-- доступны существующие build-каталоги Native, Clang, Sanitizer, Desktop и
-  MinGW Core/Desktop.
+- Desktop build/CTest: build успешен, CTest **3/3**;
+- Clang build/tests: build успешен, CTest **2/2**;
+- Sanitizer build/tests: build успешен, CTest **2/2**;
+- MinGW Core build: успешен;
+- MinGW Desktop build: успешен;
+- Windows runtime tests: не запускались (только cross-build).
+
+Наличие build-каталога само по себе не считалось доказательством успешной
+сборки; в отчёте указаны только реально выполненные команды.
 
 Ниже описано фактическое состояние кода, а не только намерения документации.
 
@@ -317,7 +325,10 @@ items — значения `ItemValue`, не ground `ItemId`.
 - item cell обязан быть `Empty`, без тела и другого item;
 - ground item блокирует размещение/движение тела;
 - ground item блокирует падение грунта (`blocks_soil` учитывает item);
-- `remove_item` освобождает клетку и запускает `stabilize()`;
+- ground item не является опорой для организма: `Sensors::supported` по-прежнему
+  опирается только на Soil/OOB;
+- `remove_item` освобождает клетку; если это может лишить опоры грунт над
+  клеткой, освобождение запускает стабилизацию;
 - `World::state_hash` включает item slots в возрастающем порядке;
 - `World` хранит только generic item value, position, state/generation;
 - `World` не выполняет питание, decay или inventory-логику.
@@ -326,7 +337,8 @@ items — значения `ItemValue`, не ground `ItemId`.
 
 ```cpp
 Status add_item(const ItemValue& value, int x, int y, ItemId& out);
-Status remove_item(ItemId id);
+Status remove_item(ItemId id);                 // public: stabilize if needed
+Status remove_item_deferred(ItemId id);        // tick path: no stabilize
 Status update_item(ItemId id, const ItemValue& value);
 const Item* item(ItemId id) const;
 bool item_at(int x, int y, ItemId* out = nullptr) const;
@@ -337,9 +349,43 @@ std::uint32_t item_capacity() const;
 `update_item` нужен Simulation для изменения freshness/quantity при decay и
 eat. Он не даёт mutable-доступ наружу.
 
+Полный перечень операций, которые обязаны учитывать ground items:
+
+| Операция | Требование |
+|---|---|
+| `add_item` | Item cell in bounds, `Empty`, no body, no other item, no Soil; assign first-fit stable `ItemId`; registry capacity; no stabilization required because adding a blocker cannot destabilize soil. |
+| `remove_item` | Validate `ItemId`; clear slot; cell becomes empty; may destabilize soil above; public operation stabilizes immediately. |
+| `remove_item_deferred` | Same validation/removal, no `stabilize()`; used inside tick so one stabilization can run after all interactions. |
+| `update_item` | Validate `ItemId` and `ItemValue`; position unchanged; cell remains valid; no stabilization; used for freshness/quantity updates. |
+| `add_body` | Candidate 3×3 footprint must contain no ground item; item blocks body placement. |
+| `can_place_body` | Candidate footprint must contain no ground item; item is an obstacle for bodies. |
+| `move_body` | Candidate footprint must contain no ground item; item blocks movement. |
+| `move_soil` | Target cell must be `Empty` and contain no ground item; source must be Soil; item cell rejects soil movement. |
+| `dig` | Dig target must be Soil; item cells are Empty, so a direct dig on an item cell fails. Any subsequent `stabilize()` must treat items as blockers. |
+| `stabilize` / `blocks_soil` | Ground item blocks falling soil; soil never enters an item cell. Items do not support organisms. |
+| Item placement validation | One item per cell; no body, no Soil, no other item; in bounds; item registry capacity. |
+
 Тела и предметы не пересекаются. `can_place_body`/`add_body`/`move_body`
-учитывают ground items. `Sensors::supported` по-прежнему опирается на грунт/
-OOB; item не считается опорой, даже если блокирует тело.
+учитывают ground items. Item не считается опорой, даже если блокирует тело.
+
+### 2.3.1 Стабилизация при удалении предметов
+
+Если `pickup`/`eat`/`remove_item` освобождает несколько item-клеток в течение
+одного tick, вызов полного `stabilize()` после каждого удаления даст лишние
+O(cell_count) проходы и может изменить промежуточное состояние между
+interactions. Рекомендуется:
+
+- в tick использовать `remove_item_deferred`;
+- собрать факт освобождения item-клеток;
+- после завершения всех interaction и item decay фаз выполнить один
+  `World::stabilize()` до physiology/death phases;
+- public `remove_item` вне tick может стабилизировать сразу;
+- порядок стабилизации — существующий детерминированный bottom-up,
+  left-to-right проход; никаких дополнительных аллокаций.
+
+Если реализация решит не вводить deferred API, она обязана доказать, что
+немедленная стабилизация после каждого удаления не меняет interaction
+semantics; по умолчанию этот вариант не рекомендуется.
 
 ### 2.4 Inventory и грузоподъёмность
 
@@ -369,7 +415,7 @@ struct Organism {
 - eat из inventory выбирает первый food item в inventory order, если нет
   ground food в target cell;
 - inventory items портятся так же, как ground items;
-- при смерти inventory обрабатывается отдельно (см. §4.6).
+- при смерти inventory обрабатывается отдельно (см. §5.1).
 
 Ограничение «первый inventory slot» — осознанный минимализм Stage 04. Если
 понадобится выбор предмета, это потребует нового action target, а не скрытого
@@ -405,6 +451,27 @@ freshness = max(0, freshness - decay_per_tick)
 - freshness=0 означает нулевую питательность; предмет может остаться
   непитательным, пока не будет удалён/оставлен.
 
+**Точный порядок freshness в tick:**
+
+1. Interaction phase читает freshness, установленную decay-фазой предыдущего
+   tick. Eat использует это значение в момент действия.
+2. Eat, съевший последнюю единицу, удаляет item; оставшиеся единицы того же
+   item не участвуют в decay текущего tick.
+3. Pickup/Drop в текущем tick не меняют freshness; предмет переносится с
+   текущим значением.
+4. После завершения **всех** interactions выполняется decay-фаза.
+5. Decay применяется ровно один раз к каждому оставшемуся food item —
+   ground или carried, включая предметы, подобранные/оставленные в этом tick.
+6. Предмет, полностью съеденный в текущем tick, decay не получает.
+7. Если предмет был подобран, затем оставлен или перехвачен другим организмом
+   в том же interaction phase, decay всё равно применяется один раз к его
+   итоговому состоянию в конце фазы.
+
+Иными словами: Eat использует freshness на начало interaction phase; decay
+применяется к оставшимся предметам после всех interactions. Ground и carried
+items используют одинаковое правило.
+
+
 ### 2.6 Тестовая пища до Stage 05
 
 Stage 04 не создаёт растения. Для тестов и начальных экспериментов
@@ -425,7 +492,7 @@ Stage 05. Автоматическая генерация пищи в World в S
 
 ### 2.7 Атомарность и конфликты
 
-- Все команды всех living organisms валидируются до мутаций.
+- Все ActionCommand валидируются после Decide, но до первой мутации.
 - Move: существующая ascending-slot семантика; item collision — часть
   `can_place_body`.
 - Pickup/Eat: ascending organism slot; первый успешный забирает/съедает
@@ -625,27 +692,49 @@ Decode rules:
 - `ActionKind::Move` использует move;
 - `Eat`/`Pickup`/`Drop` используют move как направление target-клетки;
 - `Rest` игнорирует move;
-- tie/invalid action output → Move; invalid enum в `ActionCommand` → tick
-  validation error до мутаций.
+- tie/invalid action output → Move;
+- invalid enum в `ActionCommand` → validation error после Decide, до мутаций.
 
 ### 4.4 Network capacity
 
-Для default network потребуется:
+Текущие факты:
 
-```text
-64 input + 14 output = 78 neurons
-```
+- 40 input channels;
+- 9 output channels;
+- default network = 49 neurons;
+- `kMaxNeuronsPerNetwork = 64`;
+- `kMaxSynapsesPerNetwork = 192`;
+- `Network::add_neuron`/`add_synapse` используют first-fit и fixed arrays;
+- hidden neurons уже поддерживаются тестами, но default network их не создаёт;
+- capacity входит в controller hash, snapshot и memory.
 
-Текущий `kMaxNeuronsPerNetwork = 64` недостаточен. Design предлагает:
+Предложение Stage 04 — 64 input + 14 output = 78 input/output neurons. При
+`kMaxNeuronsPerNetwork = 96` остаётся 18 hidden slots.
 
-- `kMaxNeuronsPerNetwork = 96` (provisional);
-- `kMaxSynapsesPerNetwork` оставить 192, пока Stage 04 не требует больше
-  скрытых связей; вопрос пересмотреть при появлении hidden topology;
-- default network строит 64 input + 14 output neurons;
-- schema versions input/output = 2;
-- controller hash schema = 2.
+Оценка:
 
-Это осознанное изменение snapshot v2, а не скрытое расширение v1.
+- 18 hidden slots достаточно для минимального Stage 04 default network и
+  базовых тестовых hidden-структур, но не является доказательством
+  достаточности для будущих learning/genetics/topology stages;
+- `kMaxSynapsesPerNetwork = 192` при 96 neurons сохраняет текущую ёмкость;
+  default network не создаёт synapses, поэтому Stage 04 не требует её
+  увеличения;
+- controller memory на host растёт: 32 slots × (96×12 + 192×16 + fixed
+  fields) ≈ 136 KiB portable controller section вместо ~124 KiB v1;
+- на MCU полный controller уже является крупным fixed allocation; snapshot
+  там не поддерживается, но RAM/stack должны измеряться в Stage 11;
+- увеличение capacity меняет controller hash, snapshot v2 и существующие
+  expected values.
+
+Альтернатива без увеличения capacity — сократить sensor schema так, чтобы
+64/14 → 48/14 = 62 neurons. Это помещается в 64, но теряет часть item/
+freshness/internal каналов. В design она не рекомендуется, потому что
+ухудшает наблюдаемость Stage 04.
+
+**Решение не финальное:** 96 neurons/192 synapses — provisional technical
+hypothesis. Если измерений/будущих подэтапов недостаточно, значения остаются
+открытым вопросом; измерять controller size, snapshot size, tick time и
+MCU RAM в Stage 11. Не объявлять 18 hidden slots достаточными навсегда.
 
 ### 4.5 Target semantics без entity ID
 
@@ -664,12 +753,12 @@ Decode rules:
 
 Рекомендуемый порядок:
 
-1. **Preflight validation** всех Active organisms (включая dead):
+1. **Preflight state validation** всех Active organisms (включая dead):
    - id/slot/generation;
    - physiology (включая fatigue/inventory);
    - body существует и 3×3;
    - item registry invariants;
-   - ActionKind/MoveDir validity (до мутаций).
+   - никаких ActionCommand здесь ещё нет: Controller ещё не вызывался.
 2. **Sense** всех Active living:
    - terrain/body/items;
    - energy/health/fatigue/load/inventory count.
@@ -677,21 +766,33 @@ Decode rules:
 3. **Decide** всех Active living ascending slot:
    - Controller получает read-only Sensors/Organism;
    - возвращает ActionCommand (move + action).
-4. **Move apply** для `ActionKind::Move` ascending slot:
+4. **ActionCommand validation** после Decide, но до первой мутации:
+   - все living organisms имеют команду;
+   - `ActionKind` допустим;
+   - `MoveDir` допустим;
+   - остальные поля команды валидны;
+   - при ошибке Simulation не изменена, хотя Controller уже был вызван.
+5. **Move apply** для `ActionKind::Move` ascending slot:
    - существующая move semantics;
    - item collision учитывается через World;
    - blocked/None — штатный no-op;
    - movement cost будет начислен в physiology.
-5. **Interaction apply** для `Eat`/`Pickup`/`Drop`/`Rest` ascending slot:
+6. **Interaction apply** для `Eat`/`Pickup`/`Drop`/`Rest` ascending slot:
    - ground target по move direction;
    - pickup/drop/eat atomic;
    - conflicts first ascending slot;
    - Rest не меняет items; recovery выполняется в physiology.
-6. **Item decay**:
+7. **Deferred World stabilization**:
+   - если interactions удалили ground items и освободили опору, выполнить один
+     `stabilize()` после всех interactions;
+   - порядок стабилизации существующий детерминированный.
+8. **Item decay**:
    - ground items ascending World item slot;
    - carried items ascending organism slot, затем inventory order;
-   - freshness decreases по `decay_per_tick`; no environment.
-7. **Physiology** ascending slot:
+   - freshness decreases по `decay_per_tick`; no environment;
+   - Eat использует freshness на начало interaction phase; decay применяется
+     только к оставшимся после interactions предметам.
+9. **Physiology** ascending slot:
    - basal cost;
    - movement cost для moved;
    - load/fatigue cost;
@@ -700,16 +801,18 @@ Decode rules:
    - текущая starvation/health regeneration/age логика.
    Eating energy уже добавлена в interaction phase; затем списываются costs
    этого tick.
-8. **Death marking**: `intent = None`.
-9. **Removal** ascending slot:
-   - удалить body;
-   - обработать inventory (см. ниже);
-   - освободить organism slot.
-10. **Tick counter** с насыщением.
+10. **Death marking**: `intent = None`.
+11. **Removal** ascending slot:
+    - удалить body;
+    - обработать inventory;
+    - выполнить stabilization, если требуется;
+    - освободить organism slot.
+12. **Tick counter** с насыщением.
 
 Свойства:
 
 - все Sensors/Decisions до мутаций;
+- ActionCommand validation выполняется после Decide и до первой мутации;
 - один action на организм за tick;
 - Move и interaction взаимоисключающи;
 - interactions видят World после Move-фазы;
@@ -718,25 +821,50 @@ Decode rules:
 
 ### 5.1 Death и carried items
 
-Текущая Removal удаляет тело. Для Stage 04 предлагается:
+Строгий порядок Removal для одного dead организма:
 
-- перед/после удаления тела освободить inventory;
-- для каждого carried item в inventory order попытаться разместить ground
-  item в детерминированной соседней клетке (8 направлений, фиксированный
-  порядок), затем в старом footprint;
-- если места нет, item теряется с явным документированным правилом;
+1. Смерть уже зафиксирована (`alive == false`, `intent = None`).
+2. Освободить тело.
+3. Обработать carried inventory.
+4. Выполнить stabilization, если она требуется после удаления тела/предметов.
+5. Освободить organism slot.
+
+Текущий `World::remove_body()` вызывает `stabilize()` сразу. Для соблюдения
+порядка 2→3→4 в tick нужен internal deferred путь: удалить тело без
+немедленной полной стабилизации, затем разложить inventory, затем один
+`stabilize()` перед освобождением organism slot. Public
+`Simulation::remove_organism()` вне tick может сохранить текущую
+немедленную семантику, если это явно документировано.
+
+Inventory processing:
+
+- обход carried inventory строго ascending inventory slot;
+- для каждого item поиск клетки в фиксированном порядке:
+  1. старый 3×3 footprint row-major (после удаления тела);
+  2. соседнее кольцо вокруг footprint в порядке
+     `N, NE, E, SE, S, SW, W, NW`;
+- клетка должна быть `Empty`, без тела, без другого ground item и без Soil;
+- после размещения item занимает клетку и блокирует последующие размещения;
+- несколько предметов раскладываются по одному, с учётом уже размещённых;
+- если свободной клетки нет или item registry заполнен, предмет теряется;
+  это явное документированное правило Stage 04, не скрытое исчезновение;
 - corpse/remains и разложение — Stage 05, не Stage 04;
 - item decay на потерянные/удалённые предметы не применяется.
 
-Это открытый вопрос для владельца проекта: допустима ли потеря предмета при
-полном отсутствии места.
+Hash/snapshot последствия:
+
+- размещённые items входят в ground item registry, World hash и snapshot v2;
+- удалённые из inventory предметы больше не входят в organism payload;
+- потерянные items не входят ни в ground registry, ни в inventory;
+- операция полностью детерминирована порядком inventory и клеток.
 
 ### 5.2 Failed actions
 
 - Нет ground item, нет места, перегруз, нет food в inventory — no-op.
 - No-op не меняет item/energy/fatigue и не начисляет action cost.
 - Basal cost всё равно списывается.
-- Invalid enum/direction/ID — preflight `InvalidArgument` до мутаций.
+- Invalid enum/direction/ID — validation после Decide, до мутаций;
+  `InvalidArgument`.
 - После начала мутаций ошибки не откатываются; caller останавливает run.
 
 ## 6. State hash и snapshot implications
@@ -906,6 +1034,7 @@ Core.
 - `ItemId`, `ItemCategory`, `ItemKind`, `ItemValue`, `ItemSpec`;
 - `World` ground item registry, placement/collision/soil/hash;
 - `Simulation::spawn_item/remove_item/item/item_at`;
+- deferred item removal/stabilization path;
 - test food fixture.
 
 Подсистемы: `limits.h`, new `item.h`, `world.h/cpp`, `simulation.h/cpp`,
@@ -919,6 +1048,8 @@ future resource sources.
 - item ID/generation/first-fit/retired/capacity;
 - placement bounds/soil/body/other item;
 - item blocks body/soil;
+- move_soil/dig/stabilize item interactions;
+- deferred stabilization determinism;
 - hash sensitivity;
 - snapshot v2 item section (if v2 introduced here).
 
@@ -973,6 +1104,7 @@ neural interface.
 
 - default network has 64/14 and fits 96;
 - action decode ties/defaults;
+- ActionCommand validation после Decide и до мутаций;
 - item detection → Eat → energy increases;
 - no automatic energy from proximity;
 - partial item and exhaustion;
@@ -1027,11 +1159,13 @@ world access.
 
 - decay per tick independent of wall time/Desktop speed;
 - decay carried and ground;
+- freshness snapshot для Eat; eaten/picked/dropped item decay ordering;
 - food freshness/nutrition loss;
 - rest energy/fatigue;
 - fatigue movement cost;
-- death inventory placement/loss;
-- snapshot/replay after decay/rest.
+- death order body → inventory → stabilization → slot free;
+- inventory placement order/loss when no cells;
+- snapshot/replay after decay/rest/death.
 
 Зависимость: 04.2–04.4.
 
@@ -1091,7 +1225,9 @@ snapshot v2 stable; no v1 silent migration.
 - Body/item collision; spawn/placement.
 - Food decay while ground/carried; no wall-clock dependence.
 - Rest/fatigue/recovery; starvation/health remains separate.
-- Death with inventory.
+- Death with inventory and deferred stabilization order.
+- ActionCommand validation after Decide before mutations.
+- Decay ordering for eaten/picked/dropped items.
 - Snapshot/restore at tick N and replay per-tick hashes.
 - Empty world and existing no-food behavior regression.
 
@@ -1158,6 +1294,8 @@ Stage 04 считается завершённым, когда:
 - fatigue and rest/recovery have measurable effects without mixing with
   health/energy;
 - item/body/soil placement invariants are enforced;
+- ActionCommand validation выполняется после Decide и до первой мутации;
+- Eat/decay ordering и death inventory ordering зафиксированы и покрыты тестами;
 - state hash includes all new state;
 - snapshot v2 restores and replay continues with identical per-tick hashes;
 - Core has no new OS/FP/RNG/dynamic hot-path dependencies;
