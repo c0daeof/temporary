@@ -737,8 +737,10 @@ Decode rules:
 - hidden neurons уже поддерживаются тестами, но default network их не создаёт;
 - capacity входит в controller hash, snapshot и memory.
 
-Предложение Stage 04 — 64 input + 14 output = 78 input/output neurons. При
-`kMaxNeuronsPerNetwork = 96` остаётся 18 hidden slots.
+Stage 04.3 implementation — 64 input + 14 output = 78 input/output neurons.
+При `kMaxNeuronsPerNetwork = 96` остаётся 18 hidden slots.
+`Network::validate` also accepts legacy schema 1 with 40 input/9 output
+channels; schema 1 is not executed by the v2 NeuralController runtime.
 
 Оценка:
 

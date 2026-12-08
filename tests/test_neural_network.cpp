@@ -248,12 +248,10 @@ TEST(network_invalid_structure_validation) {
 TEST(network_invalid_channel_and_bias) {
     Network network;
     NeuronId id{};
-    CHECK(network.add_neuron(NeuronKind::Input, Activation::Identity,
-                             nw::kNeuralInputChannels, 0, id)
-              .error == NetworkError::InvalidChannel);
-    CHECK(network.add_neuron(NeuronKind::Output, Activation::Identity,
-                             nw::kNeuralOutputChannels, 0, id)
-              .error == NetworkError::InvalidChannel);
+    CHECK(network.add_neuron(NeuronKind::Input, Activation::Identity, 40, 0,
+                             id).error == NetworkError::InvalidChannel);
+    CHECK(network.add_neuron(NeuronKind::Output, Activation::Identity, 9, 0,
+                             id).error == NetworkError::InvalidChannel);
     CHECK(network.add_neuron(NeuronKind::Hidden, Activation::Identity, 1, 0,
                              id).error == NetworkError::InvalidChannel);
     CHECK(network.add_neuron(NeuronKind::Hidden, Activation::Identity, 0,
@@ -278,6 +276,54 @@ TEST(network_schema_version_validation) {
     add_hidden(network);
     nw::NetworkTestAccess::input_schema(network) = 3;
     CHECK(network.validate().error == NetworkError::InvalidSchemaVersion);
+
+    Network mixed;
+    add_hidden(mixed);
+    nw::NetworkTestAccess::input_schema(mixed) = 2;
+    nw::NetworkTestAccess::output_schema(mixed) = 1;
+    CHECK(mixed.validate().error == NetworkError::InvalidSchemaVersion);
+}
+
+TEST(network_schema1_and_schema2_channel_boundaries) {
+    Network schema1;
+    NeuronId id{};
+    for (std::uint8_t channel = 0; channel < 40; ++channel) {
+        CHECK(schema1.add_neuron(NeuronKind::Input, Activation::Identity,
+                                 channel, 0, id)
+                  .ok());
+    }
+    CHECK(schema1.add_neuron(NeuronKind::Input, Activation::Identity, 40, 0,
+                             id).error == NetworkError::InvalidChannel);
+    for (std::uint8_t channel = 0; channel < 9; ++channel) {
+        CHECK(schema1.add_neuron(NeuronKind::Output, Activation::Identity,
+                                 channel, 0, id)
+                  .ok());
+    }
+    CHECK(schema1.add_neuron(NeuronKind::Output, Activation::Identity, 9, 0,
+                             id).error == NetworkError::InvalidChannel);
+    CHECK(schema1.validate().ok());
+
+    Network schema2;
+    schema2.set_schema_versions(2, 2);
+    for (std::uint8_t channel = 0; channel < nw::kNeuralInputChannels;
+         ++channel) {
+        CHECK(schema2.add_neuron(NeuronKind::Input, Activation::Identity,
+                                 channel, 0, id)
+                  .ok());
+    }
+    CHECK(schema2.add_neuron(NeuronKind::Input, Activation::Identity,
+                             nw::kNeuralInputChannels, 0, id)
+              .error == NetworkError::InvalidChannel);
+    for (std::uint8_t channel = 0; channel < nw::kNeuralOutputChannels;
+         ++channel) {
+        CHECK(schema2.add_neuron(NeuronKind::Output, Activation::Identity,
+                                 channel, 0, id)
+                  .ok());
+    }
+    CHECK(schema2.add_neuron(NeuronKind::Output, Activation::Identity,
+                             nw::kNeuralOutputChannels, 0, id)
+              .error == NetworkError::InvalidChannel);
+    CHECK(schema2.validate().ok());
 }
 
 TEST(network_clear_preserves_neuron_generations) {

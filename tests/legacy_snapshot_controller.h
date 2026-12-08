@@ -51,12 +51,24 @@ inline bool prepare_legacy_snapshot_controller(SimulationSession& session) {
     return true;
 }
 
+class LegacyIdleController final : public Controller {
+public:
+    ActionCommand decide(const Sensors&, const Organism&) const
+        noexcept override {
+        return ActionCommand{};
+    }
+};
+
+// Legacy schema-1 networks are intentionally not executed through the v2
+// NeuralController runtime. Tick the Simulation directly with a deterministic
+// idle controller while preserving the legacy controller snapshot state.
 inline Status legacy_snapshot_tick(SimulationSession& session) {
     if (!prepare_legacy_snapshot_controller(session)) {
         return Status::error(ErrorCode::InvalidArgument,
                              "legacy snapshot fixture failed");
     }
-    return session.tick();
+    LegacyIdleController idle;
+    return SimulationSessionTestAccess::simulation(session).tick(idle);
 }
 
 } // namespace nw::test

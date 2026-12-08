@@ -85,12 +85,22 @@ bool Network::valid_activation(Activation activation) noexcept {
     return activation == Activation::Identity || activation == Activation::Relu;
 }
 
-bool Network::valid_channel(NeuronKind kind, std::uint8_t channel) noexcept {
+std::uint8_t Network::input_channel_count(std::uint32_t schema) noexcept {
+    return schema == 1 ? 40 : (schema == 2 ? kNeuralInputChannels : 0);
+}
+
+std::uint8_t Network::output_channel_count(std::uint32_t schema) noexcept {
+    return schema == 1 ? 9 : (schema == 2 ? kNeuralOutputChannels : 0);
+}
+
+bool Network::valid_channel(NeuronKind kind, std::uint8_t channel,
+                            std::uint32_t input_schema,
+                            std::uint32_t output_schema) noexcept {
     switch (kind) {
     case NeuronKind::Input:
-        return channel < kNeuralInputChannels;
+        return channel < input_channel_count(input_schema);
     case NeuronKind::Output:
-        return channel < kNeuralOutputChannels;
+        return channel < output_channel_count(output_schema);
     case NeuronKind::Hidden:
         return channel == 0;
     }
@@ -170,7 +180,8 @@ NetworkResult Network::add_neuron(NeuronKind kind, Activation activation,
     if (!valid_activation(activation)) {
         return make_error(NetworkError::InvalidActivation);
     }
-    if (!valid_channel(kind, channel)) {
+    if (!valid_channel(kind, channel, input_schema_version_,
+                       output_schema_version_)) {
         return make_error(NetworkError::InvalidChannel);
     }
     if (!bias_valid(bias_q8_8)) {
@@ -471,6 +482,10 @@ void Network::clear() noexcept {
 }
 
 NetworkResult Network::validate() const noexcept {
+    if (!((input_schema_version_ == 1 && output_schema_version_ == 1) ||
+          (input_schema_version_ == 2 && output_schema_version_ == 2))) {
+        return make_error(NetworkError::InvalidSchemaVersion);
+    }
     if (active_neurons_ > kMaxNeuronsPerNetwork ||
         active_synapses_ > kMaxSynapsesPerNetwork) {
         return make_error(NetworkError::CapacityExhausted);
@@ -505,7 +520,8 @@ NetworkResult Network::validate() const noexcept {
             return make_error(NetworkError::InvalidActivation, neuron.id, {},
                               slot);
         }
-        if (!valid_channel(neuron.kind, neuron.channel)) {
+        if (!valid_channel(neuron.kind, neuron.channel,
+                           input_schema_version_, output_schema_version_)) {
             return make_error(NetworkError::InvalidChannel, neuron.id, {},
                               slot);
         }
@@ -578,10 +594,6 @@ NetworkResult Network::validate() const noexcept {
 
     if (computed_synapses != active_synapses_) {
         return make_error(NetworkError::CounterMismatch);
-    }
-    if ((input_schema_version_ != 1 && input_schema_version_ != 2) ||
-        (output_schema_version_ != 1 && output_schema_version_ != 2)) {
-        return make_error(NetworkError::InvalidSchemaVersion);
     }
     return NetworkResult{};
 }

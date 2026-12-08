@@ -1,10 +1,10 @@
 # NeuralWorld — Controller Interface (Stage 02.4b + Stage 04.3 extension)
 
 Версия: 1.1 (Stage 04.3 ActionKind extension).
-Документ описывает `ActionCommand`, абстрактный `Controller` и
-test-only `ScriptedController`. Полный `Simulation::tick` реализован и
-вызывает Controller; физиология/death/removal интегрированы. RNG/шум/нейросети
-отсутствуют.
+Документ описывает `ActionCommand`, абстрактный `Controller`, test-only
+`ScriptedController`, а также фактический runtime `NeuralController`/`Network`.
+Полный `Simulation::tick` вызывает Controller; физиология/death/removal
+интегрированы. RNG/шум отсутствуют.
 
 ## 0.1 Stage 04.3 extension
 
@@ -102,8 +102,14 @@ public:
 ## 5. Ограничения
 
 - Полный tick и Move-фаза реализованы; Controller вызывается из Tick.
-- RNG/шум/нейросети не реализованы.
-- Controller state не хэшируется и не откатывается Simulation; replay
+- `NeuralController`/`Network` runtime реализованы; default factory создаёт
+  schema v2 (64 input / 14 output / 78 neurons).
+- `Network::validate` принимает schema 1 (legacy 40/9) и schema 2 (64/14), но
+  `NeuralController` исполняет только schema 2. Schema 1 доступна только как
+  legacy snapshot/test fixture и не должна незаметно исполняться как schema 2.
+- RNG/шум не реализованы.
+- Generic Controller state не хэшируется и не откатывается Simulation;
+  `NeuralController` state входит в session/controller hash. Replay
   гарантируется только для детерминированного Controller.
 - Controller хранит своё состояние (если нужно) независимо от Simulation;
   `ScriptedController` использует только `age_ticks`, без mutable cursor.

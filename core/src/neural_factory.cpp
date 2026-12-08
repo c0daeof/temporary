@@ -8,6 +8,7 @@ NetworkResult build_default_network(
     Network& out, const NetworkBuildContext& context) noexcept {
     (void)context;
     out.clear();
+    out.set_schema_versions(2, 2);
 
     for (std::uint8_t channel = 0; channel < kNeuralInputChannels;
          ++channel) {
@@ -31,7 +32,6 @@ NetworkResult build_default_network(
         }
     }
 
-    out.set_schema_versions(2, 2);
     const NetworkResult validation = out.validate();
     if (!validation.ok()) {
         out.clear();

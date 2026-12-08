@@ -82,6 +82,7 @@ nw::NetworkResult build_eat_east_network(
     nw::Network& out, const nw::NetworkBuildContext& context) noexcept {
     (void)context;
     out.clear();
+    out.set_schema_versions(2, 2);
     nw::NeuronId id{};
     if (!out.add_neuron(nw::NeuronKind::Output, nw::Activation::Identity, 2,
                         256, id).ok()) {

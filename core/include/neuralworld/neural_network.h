@@ -169,7 +169,11 @@ private:
     std::uint16_t find_free_synapse_slot() const noexcept;
     static bool valid_kind(NeuronKind kind) noexcept;
     static bool valid_activation(Activation activation) noexcept;
-    static bool valid_channel(NeuronKind kind, std::uint8_t channel) noexcept;
+    static std::uint8_t input_channel_count(std::uint32_t schema) noexcept;
+    static std::uint8_t output_channel_count(std::uint32_t schema) noexcept;
+    static bool valid_channel(NeuronKind kind, std::uint8_t channel,
+                              std::uint32_t input_schema,
+                              std::uint32_t output_schema) noexcept;
     static std::int32_t q8_mul(std::int16_t a, std::int16_t b) noexcept;
     static std::int32_t q8_add_sat(std::int32_t accum,
                                    std::int32_t addend) noexcept;

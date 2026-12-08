@@ -70,6 +70,7 @@ NetworkResult build_echo_network(
     Network& out, const NetworkBuildContext& context) noexcept {
     (void)context;
     out.clear();
+    out.set_schema_versions(2, 2);
     NeuronId input{};
     NeuronId output{};
     NetworkResult result = out.add_neuron(
@@ -96,6 +97,7 @@ NetworkResult build_recurrent_network(
     Network& out, const NetworkBuildContext& context) noexcept {
     (void)context;
     out.clear();
+    out.set_schema_versions(2, 2);
     NeuronId input{};
     NeuronId output{};
     NetworkResult result = out.add_neuron(
@@ -127,6 +129,7 @@ NetworkResult build_failing_network(
     Network& out, const NetworkBuildContext& context) noexcept {
     (void)context;
     out.clear();
+    out.set_schema_versions(2, 2);
     NeuronId input{};
     const NetworkResult add_result = out.add_neuron(
         NeuronKind::Input, nw::Activation::Identity, 0, 0, input);
@@ -147,10 +150,38 @@ NetworkResult build_controlled_failure_network(
     return build_echo_network(out, context);
 }
 
+NetworkResult build_schema1_network(
+    Network& out, const NetworkBuildContext& context) noexcept {
+    (void)context;
+    out.clear();
+    out.set_schema_versions(1, 1);
+    NeuronId input{};
+    NeuronId output{};
+    NetworkResult result = out.add_neuron(
+        NeuronKind::Input, nw::Activation::Identity, 0, 0, input);
+    if (!result.ok()) {
+        out.clear();
+        return result;
+    }
+    result = out.add_neuron(NeuronKind::Output, nw::Activation::Identity, 0,
+                            0, output);
+    if (!result.ok()) {
+        out.clear();
+        return result;
+    }
+    SynapseId synapse{};
+    result = out.add_synapse(input, output, 256, synapse);
+    if (!result.ok()) {
+        out.clear();
+    }
+    return result;
+}
+
 NetworkResult build_invalid_network(
     Network& out, const NetworkBuildContext& context) noexcept {
     (void)context;
     out.clear();
+    out.set_schema_versions(2, 2);
     NeuronId input{};
     NeuronId output{};
     NetworkResult result = out.add_neuron(
@@ -199,6 +230,18 @@ bool sensors_equal(const Sensors& a, const Sensors& b) {
 }
 
 } // namespace
+
+TEST(neural_controller_rejects_schema1_runtime) {
+    NeuralController controller(factory_for(&build_schema1_network));
+    const Organism organism = make_organism(0, 1);
+    CHECK(controller.decide(sensors_with_oob_north(), organism).move ==
+          MoveDir::None);
+    CHECK(nw::NeuralControllerTestAccess::is_failed(controller, 0));
+    CHECK(!nw::NeuralControllerTestAccess::is_bound(controller, 0));
+    CHECK_EQ(nw::NeuralControllerTestAccess::network(controller, 0)
+                 .active_neuron_count(),
+             0u);
+}
 
 TEST(neural_controller_default_factory_lazy_binding) {
     NeuralController controller;

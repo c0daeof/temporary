@@ -16,6 +16,11 @@ bool same_organism(const OrganismId& a, const OrganismId& b) noexcept {
     return a.slot == b.slot && a.generation == b.generation;
 }
 
+bool schema2_network(const Network& network) noexcept {
+    return network.input_schema_version() == 2 &&
+           network.output_schema_version() == 2;
+}
+
 } // namespace
 
 NeuralController::NeuralController(NetworkFactory factory) noexcept
@@ -125,6 +130,11 @@ ActionCommand NeuralController::decide(
 
     if (slot.state == SlotState::Bound &&
         same_organism(slot.organism, self.id)) {
+        if (!schema2_network(slot.network)) {
+            slot.network.clear();
+            slot.state = SlotState::Failed;
+            return ActionCommand{};
+        }
         return evaluate(slot.network, sensors);
     }
 
@@ -145,7 +155,7 @@ ActionCommand NeuralController::decide(
     }
 
     const NetworkResult validation = slot.network.validate();
-    if (!validation.ok()) {
+    if (!validation.ok() || !schema2_network(slot.network)) {
         slot.network.clear();
         return ActionCommand{};
     }
