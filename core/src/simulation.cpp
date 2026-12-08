@@ -1,5 +1,7 @@
 #include "neuralworld/simulation.h"
 
+#include <algorithm>
+
 #include "neuralworld/sensors.h"
 
 #include <cstdint>
@@ -303,6 +305,51 @@ bool Simulation::item_at(int x, int y, ItemId* out) const {
     return world_.item_at(x, y, out);
 }
 
+std::int64_t Simulation::inventory_mass(OrganismId id) const noexcept {
+    const Organism* organism = this->organism(id);
+    if (organism == nullptr) {
+        return 0;
+    }
+    std::int64_t total = 0;
+    for (const ItemId& item_id : organism->inventory.slots()) {
+        if (!item_id.is_valid()) {
+            continue;
+        }
+        const Item* item = world_.item(item_id);
+        if (item == nullptr) {
+            continue;
+        }
+        total += static_cast<std::int64_t>(item->value.quantity) *
+                 static_cast<std::int64_t>(item->value.unit_mass);
+    }
+    return total;
+}
+
+bool Simulation::inventory_is_consistent(OrganismId id) const noexcept {
+    const Organism* organism = this->organism(id);
+    if (organism == nullptr) {
+        return false;
+    }
+    for (std::size_t i = 0; i < organism->inventory.capacity(); ++i) {
+        const ItemId item_id = organism->inventory.at(i);
+        if (!item_id.is_valid()) {
+            continue;
+        }
+        if (world_.item(item_id) == nullptr ||
+            !world_.item_is_carried(item_id)) {
+            return false;
+        }
+        for (std::size_t j = i + 1; j < organism->inventory.capacity(); ++j) {
+            const ItemId other = organism->inventory.at(j);
+            if (other.is_valid() && other.slot == item_id.slot &&
+                other.generation == item_id.generation) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 Status Simulation::move_phase(
     const std::array<ActionCommand, nw::kMaxOrganisms>& commands,
     const std::array<std::uint8_t, nw::kMaxOrganisms>& present,
@@ -417,6 +464,10 @@ Status Simulation::tick(Controller& controller) {
             return Status::error(ErrorCode::InvalidArgument,
                                  "invalid organism physiology");
         }
+        if (!inventory_is_consistent(organism.id)) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "invalid or inconsistent organism inventory");
+        }
         const Body* body = world_.body(organism.body);
         if (body == nullptr) {
             return Status::error(ErrorCode::InvalidArgument,
@@ -470,7 +521,11 @@ Status Simulation::tick(Controller& controller) {
         }
         const Milli activity_cost =
             moved[i] != 0 ? tuning_.move_cost_per_tick : 0;
-        advance_physiology(slot.organism.phys, tuning_, activity_cost);
+        const std::int64_t mass = inventory_mass(slot.organism.id);
+        const Milli carried_mass = static_cast<Milli>(std::min<std::int64_t>(
+            mass, static_cast<std::int64_t>(kMaxPhysiologyMilli)));
+        advance_physiology(slot.organism.phys, tuning_, activity_cost,
+                           carried_mass, moved[i] != 0);
     }
 
     // Death marking: no removal in this pass.
@@ -514,6 +569,14 @@ std::uint64_t Simulation::state_hash() const noexcept {
             static_cast<std::uint32_t>(tuning_.starvation_damage_per_tick));
     mix_u32(hash, static_cast<std::uint32_t>(tuning_.regeneration_per_tick));
     mix_u32(hash, static_cast<std::uint32_t>(tuning_.move_cost_per_tick));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.max_fatigue));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.initial_fatigue));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.fatigue_per_move));
+    mix_u32(hash,
+            static_cast<std::uint32_t>(tuning_.fatigue_per_carried_mass));
+    mix_u32(hash,
+            static_cast<std::uint32_t>(tuning_.fatigue_recovery_per_tick));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.carry_cost_per_mass));
     for (const OrganismSlot& slot : organism_slots_) {
         mix_byte(hash, static_cast<std::uint8_t>(slot.state));
         mix_u32(hash, slot.generation);
@@ -528,9 +591,16 @@ std::uint64_t Simulation::state_hash() const noexcept {
         mix_u32(hash, static_cast<std::uint32_t>(slot.organism.phys.max_energy));
         mix_u32(hash, static_cast<std::uint32_t>(slot.organism.phys.health));
         mix_u32(hash, static_cast<std::uint32_t>(slot.organism.phys.max_health));
+        mix_u32(hash, static_cast<std::uint32_t>(slot.organism.phys.fatigue));
+        mix_u32(hash,
+                static_cast<std::uint32_t>(slot.organism.phys.max_fatigue));
         mix_u64(hash, slot.organism.phys.age_ticks);
         mix_byte(hash, slot.organism.phys.alive ? 1U : 0U);
         mix_byte(hash, static_cast<std::uint8_t>(slot.organism.intent));
+        for (const ItemId& item : slot.organism.inventory.slots()) {
+            mix_u32(hash, item.slot);
+            mix_u32(hash, item.generation);
+        }
     }
     return hash;
 }

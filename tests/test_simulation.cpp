@@ -7,10 +7,13 @@
 #include <vector>
 
 #include "neuralworld/config.h"
+#include "neuralworld/controller.h"
+#include "neuralworld/item.h"
 #include "neuralworld/physiology_tuning.h"
 #include "neuralworld/simulation.h"
 #include "neuralworld/world.h"
 #include "simulation_test_access.h"
+#include "world_test_access.h"
 
 namespace {
 
@@ -35,6 +38,30 @@ nw::Physiology make_physiology(nw::Milli energy, nw::Milli health) {
     p.alive = true;
     return p;
 }
+
+nw::ItemValue make_test_item() {
+    nw::ItemValue value{};
+    value.category = nw::ItemCategory::Food;
+    value.kind = nw::ItemKind::TestFood;
+    value.quantity = 1;
+    value.unit_mass = 100;
+    value.unit_nutrition = 50;
+    value.freshness = 1000;
+    value.decay_per_tick = 1;
+    return value;
+}
+
+class StepController final : public nw::Controller {
+public:
+    explicit StepController(nw::MoveDir direction) : direction_(direction) {}
+    nw::ActionCommand decide(const nw::Sensors&, const nw::Organism&) const
+        noexcept override {
+        return nw::ActionCommand{direction_};
+    }
+
+private:
+    nw::MoveDir direction_ = nw::MoveDir::None;
+};
 
 bool rects_overlap(const nw::Body& a, const nw::Body& b) {
     const std::int64_t ax0 = a.x;
@@ -504,4 +531,124 @@ TEST(simulation_state_hash_deterministic_and_sensitive) {
     CHECK(c.spawn_in_cave(make_physiology(80000, 100000), ic).ok());
     CHECK(d.spawn_in_cave(make_physiology(70000, 100000), id).ok());
     CHECK(c.state_hash() != d.state_hash());
+}
+
+
+TEST(simulation_inventory_mass_state_and_tick_physiology) {
+    const nw::Config config = make_config(32, 32, 21);
+    nw::PhysiologyTuning tuning = nw::kDefaultPhysiologyTuning;
+    tuning.max_fatigue = 100000;
+    tuning.initial_fatigue = 0;
+    tuning.fatigue_per_move = 10;
+    tuning.fatigue_per_carried_mass = 100;
+    tuning.fatigue_recovery_per_tick = 7;
+    tuning.carry_cost_per_mass = 0;
+
+    Simulation simulation;
+    CHECK(Simulation::create(config, tuning, simulation).ok());
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    for (std::uint32_t y = 0; y < world.height(); ++y) {
+        for (std::uint32_t x = 0; x < world.width(); ++x) {
+            CHECK(nw::WorldTestAccess::set_cell(world, static_cast<int>(x),
+                                                static_cast<int>(y),
+                                                nw::CellType::Empty));
+        }
+    }
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+
+    nw::ItemId item{};
+    CHECK(simulation.spawn_item(make_test_item(), 10, 10, item).ok());
+    CHECK(simulation.world().item_at(10, 10, nullptr));
+    nw::WorldTestAccess::set_item_carried(world, item, true);
+    CHECK(!simulation.world().item_at(10, 10, nullptr));
+    CHECK(organism->inventory.add(item));
+    CHECK(simulation.inventory_is_consistent(organism->id));
+    CHECK_EQ(simulation.inventory_mass(organism->id), 100);
+    CHECK(!organism->inventory.add(item));
+
+    const std::uint64_t hash_with_inventory = simulation.state_hash();
+    CHECK(hash_with_inventory != 0);
+    CHECK_EQ(organism->phys.fatigue, 0);
+    CHECK_EQ(organism->phys.age_ticks, 0U);
+    StepController step(nw::MoveDir::E);
+    CHECK(simulation.tick(step).ok());
+    CHECK_EQ(organism->phys.age_ticks, 1U);
+    CHECK_EQ(organism->phys.fatigue, 20); // 10 movement + 10 carried mass
+    CHECK_EQ(organism->phys.energy, 49970);
+    CHECK(simulation.state_hash() != hash_with_inventory);
+}
+
+TEST(simulation_inventory_mass_uses_int64) {
+    const nw::Config config = make_config(32, 32, 23);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    for (std::uint32_t y = 0; y < world.height(); ++y) {
+        for (std::uint32_t x = 0; x < world.width(); ++x) {
+            CHECK(nw::WorldTestAccess::set_cell(world, static_cast<int>(x),
+                                                static_cast<int>(y),
+                                                nw::CellType::Empty));
+        }
+    }
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+
+    nw::ItemValue value = make_test_item();
+    value.quantity = std::numeric_limits<std::uint16_t>::max();
+    value.unit_mass = nw::kMaxPhysiologyMilli;
+    for (int i = 0; i < nw::kInventoryCapacity; ++i) {
+        nw::ItemId item{};
+        CHECK(simulation.spawn_item(value, 10 + i, 10, item).ok());
+        nw::WorldTestAccess::set_item_carried(world, item, true);
+        CHECK(organism->inventory.add(item));
+    }
+    CHECK(simulation.inventory_is_consistent(organism->id));
+    const std::int64_t expected =
+        static_cast<std::int64_t>(nw::kInventoryCapacity) *
+        static_cast<std::int64_t>(value.quantity) * value.unit_mass;
+    CHECK_EQ(simulation.inventory_mass(organism->id), expected);
+    CHECK(expected > std::numeric_limits<std::int32_t>::max());
+}
+
+TEST(simulation_inventory_consistency_rejects_ground_and_stale_ids) {
+    const nw::Config config = make_config(32, 32, 22);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    for (std::uint32_t y = 0; y < world.height(); ++y) {
+        for (std::uint32_t x = 0; x < world.width(); ++x) {
+            CHECK(nw::WorldTestAccess::set_cell(world, static_cast<int>(x),
+                                                static_cast<int>(y),
+                                                nw::CellType::Empty));
+        }
+    }
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    nw::ItemId item{};
+    CHECK(simulation.spawn_item(make_test_item(), 10, 10, item).ok());
+    CHECK(organism->inventory.add(item));
+    CHECK(!simulation.inventory_is_consistent(organism->id)); // still ground
+    const std::uint64_t tick_before = simulation.tick_count();
+    StepController idle(nw::MoveDir::None);
+    CHECK(!simulation.tick(idle).ok());
+    CHECK_EQ(simulation.tick_count(), tick_before);
+
+    nw::WorldTestAccess::set_item_carried(world, item, true);
+    CHECK(simulation.inventory_is_consistent(organism->id));
+    CHECK(simulation.remove_item(item).ok());
+    CHECK(!simulation.inventory_is_consistent(organism->id));
+    CHECK(!simulation.tick(idle).ok());
 }

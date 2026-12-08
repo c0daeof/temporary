@@ -32,6 +32,14 @@ struct PhysiologyTuning {
     Milli starvation_damage_per_tick;
     Milli regeneration_per_tick;
     Milli move_cost_per_tick;
+
+    // Stage 04.2 provisional fatigue/load parameters.
+    Milli max_fatigue = 100000;              // fatigue cap
+    Milli initial_fatigue = 0;               // spawn fatigue
+    Milli fatigue_per_move = 0;              // movement-only fatigue; provisional
+    Milli fatigue_per_carried_mass = 10;     // fatigue per 1000 mass per move
+    Milli fatigue_recovery_per_tick = 10;    // idle recovery
+    Milli carry_cost_per_mass = 0;           // extra energy per 1000 mass
 };
 
 constexpr bool physiology_tuning_is_valid(const PhysiologyTuning& t) {
@@ -50,7 +58,19 @@ constexpr bool physiology_tuning_is_valid(const PhysiologyTuning& t) {
            t.regeneration_per_tick >= 0 &&
            t.regeneration_per_tick <= kMaxPhysiologyMilli &&
            t.move_cost_per_tick >= 0 &&
-           t.move_cost_per_tick <= kMaxPhysiologyMilli;
+           t.move_cost_per_tick <= kMaxPhysiologyMilli &&
+           t.max_fatigue > 0 &&
+           t.max_fatigue <= kMaxPhysiologyMilli &&
+           t.initial_fatigue >= 0 &&
+           t.initial_fatigue <= t.max_fatigue &&
+           t.fatigue_per_move >= 0 &&
+           t.fatigue_per_move <= kMaxPhysiologyMilli &&
+           t.fatigue_per_carried_mass >= 0 &&
+           t.fatigue_per_carried_mass <= kMaxPhysiologyMilli &&
+           t.fatigue_recovery_per_tick >= 0 &&
+           t.fatigue_recovery_per_tick <= kMaxPhysiologyMilli &&
+           t.carry_cost_per_mass >= 0 &&
+           t.carry_cost_per_mass <= kMaxPhysiologyMilli;
 }
 
 // Provisional defaults, chosen only for internal consistency and testability.

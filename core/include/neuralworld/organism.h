@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "neuralworld/body_id.h"
+#include "neuralworld/inventory.h"
 #include "neuralworld/milli.h"
 #include "neuralworld/physiology_tuning.h"
 #include "neuralworld/status.h"
@@ -35,6 +36,8 @@ struct Physiology {
     Milli max_energy = 0;
     Milli health = 0;
     Milli max_health = 0;
+    Milli fatigue = 0;
+    Milli max_fatigue = 100000;
     std::uint64_t age_ticks = 0;
     bool alive = false;
 };
@@ -46,6 +49,7 @@ struct Organism {
     BodyId body{};
     Physiology phys{};
     MoveDir intent = MoveDir::None;
+    Inventory inventory{};
 };
 
 // True if all physiological ranges and the alive/dead invariant hold.
@@ -77,7 +81,9 @@ void apply_damage(Physiology& phys, Milli amount);
 // (tuning.move_cost_per_tick only for a successful displacement). Tuning is
 // expected to be valid.
 void advance_physiology(Physiology& phys, const PhysiologyTuning& tuning,
-                        Milli activity_cost_milli = 0);
+                        Milli activity_cost_milli = 0,
+                        Milli carried_mass_milli = 0,
+                        bool moved = false);
 
 } // namespace nw
 

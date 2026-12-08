@@ -246,7 +246,8 @@ snapshot и hash. Нужен явный v2.
 
 Минусы:
 
-- предмет, поднятый в inventory, теряет стабильный ground `ItemId`;
+- carried item остаётся в World registry с location=carried и сохраняет
+  `ItemId`;
 - World item fields включают generic item metadata;
 - state hash/snapshot World расширяются.
 
@@ -254,14 +255,13 @@ snapshot и hash. Нужен явный v2.
 
 Конкретно:
 
-- `World` владеет registry **ground items** (один предмет на клетку);
-- `Organism` владеет fixed inventory значений `PortableItem`;
+- `World` владеет registry всех items (ground и carried location flag);
+- `Organism` владеет fixed inventory **ItemId references**;
 - `Simulation` выполняет pickup/drop/eat/decay и проверяет инварианты;
 - предметы на земле физически блокируют тела и грунт;
-- carried items не находятся в World и не блокируют движение;
-- при pickup ground item удаляется из World и копируется в inventory;
-- при drop создаётся новый ground item с новым `ItemId` (идентичность
-  ground-предмета не обязана сохраняться при переносе).
+- carried item не виден через `item_at()` и не блокирует движение;
+- при pickup item помечается carried и `ItemId` добавляется в inventory;
+- при drop item снова становится ground; item data не копируется.
 
 Это даёт корректную физику без передачи биологической семантики в World и без
 двойного item registry.
@@ -330,7 +330,9 @@ items — значения `ItemValue`, не ground `ItemId`.
 - `remove_item` освобождает клетку; если это может лишить опоры грунт над
   клеткой, освобождение запускает стабилизацию;
 - `World::state_hash` включает item slots в возрастающем порядке;
-- `World` хранит только generic item value, position, state/generation;
+- `World` хранит только generic item value, position, state/generation и
+  ground/carried location flag;
+- `item_at()` видит только ground items; carried item не считается ground;
 - `World` не выполняет питание, decay или inventory-логику.
 
 Рекомендуемые World-API (design, не реализовано):
@@ -389,37 +391,42 @@ semantics; по умолчанию этот вариант не рекоменд
 
 ### 2.4 Inventory и грузоподъёмность
 
-`Organism` получает fixed inventory:
+Stage 04.2 использует fixed `Inventory` из `inventory.h`:
 
 ```cpp
-inline constexpr std::uint8_t kMaxCarriedItems = 4; // provisional
+inline constexpr std::uint8_t kInventoryCapacity = 4;
 
-struct Organism {
-    OrganismId id;
-    BodyId body;
-    Physiology phys;
-    MoveDir intent;
-    std::array<ItemValue, kMaxCarriedItems> inventory;
-    std::uint8_t inventory_count;
+class Inventory {
+    std::array<ItemId, kInventoryCapacity> slots_;
+public:
+    bool add(ItemId);
+    bool remove(ItemId);
+    bool contains(ItemId) const;
+    ItemId at(std::size_t) const;
+    std::size_t size() const;
+    bool empty() const;
+    bool full() const;
+    // capacity(), clear()
 };
 ```
 
-- inventory order фиксирован; первый свободный slot используется для pickup;
-- load = сумма `quantity * unit_mass` по inventory;
-- `max_carry_mass` — tuning/biological limit (пока общий, без генетики);
-- pickup отклоняется, если нет места или `load + item.mass > max_carry_mass`;
-- drop выбирает первый занятый inventory slot (детерминированно); это
-  минимальный Stage 04 интерфейс без item-selection каналов;
-- drop помещает item в выбранную соседнюю клетку; при невозможности остаётся
+- inventory хранит **ItemId references**, а не копии ItemValue;
+- пустой слот — invalid `ItemId`;
+- duplicate/invalid `ItemId` отклоняются `add`;
+- stale ID проверяется на уровне Simulation: item должен быть Active и
   carried;
-- eat из inventory выбирает первый food item в inventory order, если нет
-  ground food в target cell;
-- inventory items портятся так же, как ground items;
-- при смерти inventory обрабатывается отдельно (см. §5.1).
+- inventory order фиксирован; первый свободный slot используется для add;
+- `Organism` содержит `Inventory inventory{}`;
+- `Simulation::inventory_mass(OrganismId)` вычисляет
+  `Σ ItemValue.quantity * ItemValue.unit_mass` в `int64_t`;
+- `Simulation::inventory_is_consistent(OrganismId)` проверяет active/carried
+  IDs и отсутствие дублей;
+- item не может одновременно быть ground и inventory: `World` хранит
+  `carried` flag, `item_at` игнорирует carried items.
 
-Ограничение «первый inventory slot» — осознанный минимализм Stage 04. Если
-понадобится выбор предмета, это потребует нового action target, а не скрытого
-UI-доступа.
+Stage 04.2 **не** реализует pickup/drop/eat. Inventory API предназначен для
+проверки структуры и будущих Stage 04.3–04.4 действий. `kInventoryCapacity=4`
+является provisional фиксированной ёмкостью.
 
 ### 2.5 Food, частичное употребление и порча
 
@@ -569,14 +576,27 @@ rest:
 Все формулы — design-level; конкретные значения provisional и требуют
 эксперимента. `milli_mul_div` уже реализует integer-only fixed-point.
 
+**Stage 04.2 implementation subset:** реализованы `fatigue`/`max_fatigue`,
+`fatigue_per_move`, `fatigue_per_carried_mass`, `fatigue_recovery_per_tick` и
+`carry_cost_per_mass`. `fatigue_cost_at_max`, Rest action, action costs и
+food nutrition/decay относятся к Stage 04.3–04.5. Movement fatigue default
+равен 0, load fatigue включён; это transitional provisional choice для
+сохранения snapshot-v1 default state до Stage 04.6.
+
 ### 3.3 Новые параметры (provisional, не окончательные)
 
 Все новые значения должны жить в tuning, а не в магических числах по коду.
 Рекомендуемое разделение:
 
+**В Stage 04.2 фактически реализованы:** `max_fatigue`,
+`initial_fatigue`, `fatigue_per_move`, `fatigue_per_carried_mass`,
+`fatigue_recovery_per_tick`, `carry_cost_per_mass`. Остальные строки таблицы
+остаются design-only для последующих подэтапов.
+
 - `PhysiologyTuning` — energy/health/fatigue/action/carry.
 - `ItemTuning` — defaults для item kinds, decay и capacity-политики.
-- `kMaxItems`/`kMaxCarriedItems` — compile-time capacities в `limits.h`.
+- `kMaxItems` — compile-time capacity в `limits.h`;
+- `kInventoryCapacity` — compile-time capacity в `inventory.h`.
 
 | Параметр | Смысл | Единица | Диапазон | Где хранится | Влияние | Проверка |
 |---|---|---|---|---|---|---|
@@ -597,7 +617,7 @@ rest:
 | `unit_nutrition` | энергия единицы при freshness=1000 | milli | >=0 | ItemValue/ItemTuning | питание | eat tests |
 | `eat_bite_units` | units за одно Eat | units | 1..quantity | ItemTuning | частичное eating | partial tests |
 
-`kMaxItems` и `kMaxCarriedItems` — не биологические константы, а технические
+`kMaxItems` и `kInventoryCapacity` — не биологические константы, а технические
 лимиты. Их значения в design помечены provisional и требуют измерения/ревью.
 
 ### 3.4 Что не вводится
@@ -820,6 +840,33 @@ MCU RAM в Stage 11. Не объявлять 18 hidden slots достаточн�
 - item decay не зависит от Desktop speed;
 - все живые организмы обновляются каждый tick.
 
+### 5.0 Stage 04.2 actual tick subset
+
+В реализованном Stage 04.2 полный tick сохраняет прежний порядок:
+
+1. preflight state validation;
+2. Sense;
+3. Decide;
+4. existing Move phase;
+5. Physiology: `advance_physiology` один раз на living organism;
+6. Death marking;
+7. Removal;
+8. tick counter.
+
+Дополнительно Stage 04.2:
+
+- preflight проверяет `inventory_is_consistent` для каждого Active
+  организма;
+- перед physiology считается `inventory_mass` через ItemId references;
+- `advance_physiology` получает carried mass и moved flag;
+- fatigue увеличивается на successful move от `fatigue_per_move` и carried
+  mass, либо снижается на `fatigue_recovery_per_tick` при idle;
+- `carry_cost_per_mass` добавляет energy cost при successful move с грузом.
+
+Interaction phase, Eat/Pickup/Drop/Rest, item decay и death inventory
+drop пока **не реализованы**; они остаются Stage 04.3–04.5. Поэтому Stage
+04.2 не меняет Sense/Decide/Move и не добавляет новые Sensors/actions.
+
 ### 5.1 Death и carried items
 
 Строгий порядок Removal для одного dead организма:
@@ -880,40 +927,51 @@ Hash/snapshot последствия:
   unit_nutrition, freshness, decay_per_tick;
 - free/retired item payload canonical и в hash не входит.
 
-`Simulation::state_hash`:
+`Simulation::state_hash` (Stage 04.2 actual):
 
-- World hash;
+- World hash, включая ground/carried items;
 - tick_count;
-- все старые tuning fields + новые physiology/action/carry fields;
+- восемь старых tuning fields + `max_fatigue`, `initial_fatigue`,
+  `fatigue_per_move`, `fatigue_per_carried_mass`,
+  `fatigue_recovery_per_tick`, `carry_cost_per_mass`;
 - organism slots state/generation;
-- Active organism: старые поля + fatigue/max_fatigue + inventory_count +
-  inventory values (ItemValue) в фиксированном порядке;
-- item decay/freshness входит через World/inventory.
+- Active organism: старые поля + `fatigue`/`max_fatigue` + все 4
+  `ItemId` inventory slots в фиксированном порядке;
+- item values/ground state входят через World hash.
 
 `SimulationSession::state_hash`:
 
-- session hash schema version повышается до 2;
-- включает simulation/controller hashes;
+- текущая schema version **не повышена** в Stage 04.2; hash меняется через
+  simulation hash;
+- controller schema остаётся 1; neural schema 2 не реализована;
 - config seed и initialized byte сохраняются.
 
 `NeuralController::state_hash`:
 
-- schema version 2;
-- input/output schema versions 2;
-- все 32 slots, 96 neurons, 192 synapses (или новый capacity после review).
+- schema version 1 в Stage 04.2;
+- input/output schema versions 1;
+- 64/96/192 capacity остаются будущим design Stage 04.3.
 
 ### 6.2 Snapshot v1 недостаточен
 
 v1 не содержит:
 
-- ground item registry;
-- inventory;
-- fatigue;
+- ground item registry и carried location;
+- inventory ItemId;
+- fatigue/max_fatigue;
 - новых tuning fields;
-- schema 2;
-- расширенного Network capacity.
+- будущей neural schema 2.
 
-Поэтому v1 нельзя молча расширять. Формат v1 остаётся историческим.
+Stage 04.2 transitional behavior:
+
+- v1 format/header/offsets/CRC не изменены;
+- snapshot v1 отклоняется (`UnsupportedVersion`) при non-pristine item
+  registry, непустом inventory, нестандартных fatigue/tuning новых полях;
+- pristine/default session без items/inventory/fatigue всё ещё пишет
+  прежний v1 при условии, что parser использует default new fields;
+- старые v1 snapshots до Stage 04.2 не гарантируются и могут получить
+  hash mismatch;
+- v2 остаётся Stage 04.6.
 
 ### 6.3 Snapshot v2
 
@@ -984,7 +1042,7 @@ Core.
 Предлагаемые технические лимиты (provisional, требуют review/измерений):
 
 - `kMaxItems = 128` (ground item registry);
-- `kMaxCarriedItems = 4`;
+- `kInventoryCapacity = 4`;
 - `kMaxNeuronsPerNetwork = 96`;
 - `kMaxSynapsesPerNetwork = 192` (пересмотреть при hidden topology).
 
@@ -1059,27 +1117,30 @@ physics tests pass with item-aware extensions.
 
 Зависимость: none.
 
-### 04.2 Physiology fatigue/load/tuning and inventory
+### 04.2 Physiology fatigue/load/tuning and inventory (implemented; awaiting review)
 
 Результат:
 
 - `Physiology.fatigue/max_fatigue`;
-- `Organism.inventory/inventory_count`;
+- `Inventory` fixed 4 slots of `ItemId`;
+- `Organism.inventory`;
+- `Simulation::inventory_mass`/`inventory_is_consistent`;
 - new physiology/action/carry tuning fields;
-- validation/hash/snapshot v2 fields;
-- Sensors load/fatigue fields.
+- hash includes fatigue/inventory/new tuning;
+- snapshot v1 transitional guard for unsupported new state.
 
-Подсистемы: `organism.h/cpp`, `physiology_tuning.h`, `simulation.h/cpp`,
-`sensors.h/cpp`, snapshot v2, tests.
+Подсистемы: `inventory.h`, `organism.h/cpp`, `physiology_tuning.h`,
+`simulation.h/cpp`, `snapshot.cpp`, tests.
 
-Публичный API: read-only physiology/inventory; no action semantics yet.
+Публичный API: read-only inventory helpers; no pickup/drop/eat semantics.
 
 Тесты:
 
-- fatigue validation/clamps;
-- inventory capacity/load;
+- inventory capacity/duplicate/invalid/stale;
+- inventory mass and consistency;
+- fatigue validation/clamps/accumulation/recovery/load;
 - hash includes fatigue/inventory;
-- snapshot roundtrip;
+- snapshot v1 guard;
 - no FP/overflow.
 
 Зависимость: 04.1 (items exist).

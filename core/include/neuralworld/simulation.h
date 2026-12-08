@@ -55,6 +55,11 @@ public:
     const Item* item(ItemId id) const;
     bool item_at(int x, int y, ItemId* out = nullptr) const;
 
+    // Read-only inventory helpers. Mass is sum(quantity * unit_mass) in int64;
+    // consistency requires every valid inventory ID to be active and carried.
+    std::int64_t inventory_mass(OrganismId id) const noexcept;
+    bool inventory_is_consistent(OrganismId id) const noexcept;
+
     // Full deterministic biological tick. Controller is injected per call and
     // never stored. See docs/architecture/SIMULATION.md for the phase order and
     // failure contract.

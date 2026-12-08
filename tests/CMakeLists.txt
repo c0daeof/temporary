@@ -4,6 +4,7 @@ add_executable(nw_tests
     test_controller.cpp
     test_log.cpp
     test_hash.cpp
+    test_inventory.cpp
     test_item.cpp
     test_movement.cpp
     test_neural_network.cpp

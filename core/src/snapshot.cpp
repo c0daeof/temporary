@@ -285,7 +285,43 @@ bool same_tuning(const PhysiologyTuning& a, const PhysiologyTuning& b) {
            a.basal_cost_per_tick == b.basal_cost_per_tick &&
            a.starvation_damage_per_tick == b.starvation_damage_per_tick &&
            a.regeneration_per_tick == b.regeneration_per_tick &&
-           a.move_cost_per_tick == b.move_cost_per_tick;
+           a.move_cost_per_tick == b.move_cost_per_tick &&
+           a.max_fatigue == b.max_fatigue &&
+           a.initial_fatigue == b.initial_fatigue &&
+           a.fatigue_per_move == b.fatigue_per_move &&
+           a.fatigue_per_carried_mass == b.fatigue_per_carried_mass &&
+           a.fatigue_recovery_per_tick == b.fatigue_recovery_per_tick &&
+           a.carry_cost_per_mass == b.carry_cost_per_mass;
+}
+
+bool stage04_2_snapshot_compatible(const SimulationSession& session) {
+    const PhysiologyTuning& tuning =
+        SnapshotAccess::session_tuning(session);
+    const PhysiologyTuning& defaults = kDefaultPhysiologyTuning;
+    if (tuning.max_fatigue != defaults.max_fatigue ||
+        tuning.initial_fatigue != defaults.initial_fatigue ||
+        tuning.fatigue_per_move != defaults.fatigue_per_move ||
+        tuning.fatigue_per_carried_mass !=
+            defaults.fatigue_per_carried_mass ||
+        tuning.fatigue_recovery_per_tick !=
+            defaults.fatigue_recovery_per_tick ||
+        tuning.carry_cost_per_mass != defaults.carry_cost_per_mass) {
+        return false;
+    }
+    const Simulation& simulation = SnapshotAccess::simulation(session);
+    for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
+        if (SnapshotAccess::organism_state(simulation, slot) != 1U) {
+            continue;
+        }
+        const Organism organism =
+            SnapshotAccess::organism(simulation, slot);
+        if (!organism.inventory.empty() ||
+            organism.phys.fatigue != tuning.initial_fatigue ||
+            organism.phys.max_fatigue != tuning.max_fatigue) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void put_u16(std::array<std::uint8_t, kHeaderSize>& bytes, std::size_t offset,
@@ -1260,6 +1296,15 @@ SnapshotError parse_simulation(SourceReader& reader, const HeaderFields& h,
     for (std::int32_t value : tuning) {
         hash.update_u32(static_cast<std::uint32_t>(value));
     }
+    hash.update_u32(static_cast<std::uint32_t>(parsed_tuning.max_fatigue));
+    hash.update_u32(static_cast<std::uint32_t>(parsed_tuning.initial_fatigue));
+    hash.update_u32(static_cast<std::uint32_t>(parsed_tuning.fatigue_per_move));
+    hash.update_u32(
+        static_cast<std::uint32_t>(parsed_tuning.fatigue_per_carried_mass));
+    hash.update_u32(
+        static_cast<std::uint32_t>(parsed_tuning.fatigue_recovery_per_tick));
+    hash.update_u32(
+        static_cast<std::uint32_t>(parsed_tuning.carry_cost_per_mass));
     for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
         hash.update_u8(states[slot]);
         hash.update_u32(generations[slot]);
@@ -1276,9 +1321,17 @@ SnapshotError parse_simulation(SourceReader& reader, const HeaderFields& h,
             hash.update_u32(static_cast<std::uint32_t>(organism.phys.health));
             hash.update_u32(
                 static_cast<std::uint32_t>(organism.phys.max_health));
+            hash.update_u32(
+                static_cast<std::uint32_t>(organism.phys.fatigue));
+            hash.update_u32(
+                static_cast<std::uint32_t>(organism.phys.max_fatigue));
             hash.update_u64(organism.phys.age_ticks);
             hash.update_u8(organism.phys.alive ? 1U : 0U);
             hash.update_u8(static_cast<std::uint8_t>(organism.intent));
+            for (const ItemId& item : organism.inventory.slots()) {
+                hash.update_u32(item.slot);
+                hash.update_u32(item.generation);
+            }
         }
     }
     simulation_hash = hash.value();
@@ -1546,7 +1599,8 @@ bool target_is_ready(const SimulationSession& session,
         return false;
     }
     const Simulation& simulation = SnapshotAccess::simulation(session);
-    if (!SnapshotAccess::world(simulation).item_registry_is_pristine()) {
+    if (!SnapshotAccess::world(simulation).item_registry_is_pristine() ||
+        !stage04_2_snapshot_compatible(session)) {
         error = SnapshotError::TargetMismatch;
         return false;
     }
@@ -1907,7 +1961,8 @@ SnapshotError snapshot_measure(const SimulationSession& session,
         return error;
     }
     if (!SnapshotAccess::world(
-             SnapshotAccess::simulation(session)).item_registry_is_pristine()) {
+             SnapshotAccess::simulation(session)).item_registry_is_pristine() ||
+        !stage04_2_snapshot_compatible(session)) {
         return SnapshotError::UnsupportedVersion;
     }
     std::uint64_t size = 0;
@@ -1925,7 +1980,8 @@ SnapshotError snapshot_write(const SimulationSession& session,
         return error;
     }
     if (!SnapshotAccess::world(
-             SnapshotAccess::simulation(session)).item_registry_is_pristine()) {
+             SnapshotAccess::simulation(session)).item_registry_is_pristine() ||
+        !stage04_2_snapshot_compatible(session)) {
         return SnapshotError::UnsupportedVersion;
     }
     if (sink.write == nullptr) {

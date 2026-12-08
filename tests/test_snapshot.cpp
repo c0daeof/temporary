@@ -828,6 +828,81 @@ TEST(snapshot_v1_restore_requires_pristine_item_registry) {
     CHECK_EQ(pristine_target.state_hash(), source_session.state_hash());
 }
 
+TEST(snapshot_v1_rejects_stage04_2_fatigue_and_inventory) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    Simulation& simulation =
+        nw::SimulationSessionTestAccess::simulation(session);
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, id.slot);
+    CHECK(organism != nullptr);
+
+    organism->phys.fatigue = 1;
+    std::uint64_t size = 777;
+    CHECK(nw::snapshot_measure(session, size) ==
+          SnapshotError::UnsupportedVersion);
+    CHECK_EQ(size, 777ULL);
+
+    CaptureSink sink;
+    nw::SnapshotSink out{};
+    out.context = &sink;
+    out.write = &CaptureSink::write;
+    CHECK(nw::snapshot_write(session, out) ==
+          SnapshotError::UnsupportedVersion);
+    CHECK_EQ(sink.calls, 0U);
+    CHECK(sink.bytes.empty());
+
+    organism->phys.fatigue = 0;
+    int x = 0;
+    int y = 0;
+    CHECK(find_empty_cell(simulation.world(), x, y));
+    nw::ItemId item{};
+    CHECK(simulation.spawn_item(make_test_food(), x, y, item).ok());
+    nw::WorldTestAccess::set_item_carried(
+        nw::SimulationTestAccess::world_mut(simulation), item, true);
+    CHECK(organism->inventory.add(item));
+    size = 888;
+    CHECK(nw::snapshot_measure(session, size) ==
+          SnapshotError::UnsupportedVersion);
+    CHECK_EQ(size, 888ULL);
+
+    CaptureSink inventory_sink;
+    nw::SnapshotSink inventory_out{};
+    inventory_out.context = &inventory_sink;
+    inventory_out.write = &CaptureSink::write;
+    CHECK(nw::snapshot_write(session, inventory_out) ==
+          SnapshotError::UnsupportedVersion);
+    CHECK_EQ(inventory_sink.calls, 0U);
+}
+
+TEST(snapshot_v1_restore_target_rejects_stage04_2_state) {
+    SimulationSession source_session;
+    CHECK(SimulationSession::create(make_session_config(), source_session).ok());
+    CaptureSink captured;
+    CHECK(snapshot_ok(source_session, captured));
+
+    SimulationSession target;
+    CHECK(SimulationSession::create(make_session_config(), target).ok());
+    OrganismId id{};
+    CHECK(target.spawn_in_cave(make_physiology(), id).ok());
+    nw::Organism* organism = nw::SimulationTestAccess::organism_slot(
+        nw::SimulationSessionTestAccess::simulation(target), id.slot);
+    CHECK(organism != nullptr);
+    organism->phys.fatigue = 1;
+
+    BytesSource source;
+    source.bytes = captured.bytes;
+    nw::SnapshotSource input{};
+    input.context = &source;
+    input.read = &BytesSource::read;
+    input.rewind = &BytesSource::rewind;
+    input.size = &BytesSource::size;
+    CHECK(nw::snapshot_restore(input, target) ==
+          SnapshotError::TargetMismatch);
+}
+
 TEST(snapshot_noexcept_contract) {
     static_assert(noexcept(nw::snapshot_measure(
                       std::declval<const SimulationSession&>(),

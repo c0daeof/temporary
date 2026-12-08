@@ -283,12 +283,17 @@ const Item* World::item(ItemId id) const {
     return slot == nullptr ? nullptr : &slot->item;
 }
 
+bool World::item_is_carried(ItemId id) const {
+    const ItemSlot* slot = find_item_slot(id);
+    return slot != nullptr && slot->carried;
+}
+
 bool World::item_at(int x, int y, ItemId* out) const {
     if (out != nullptr) {
         *out = ItemId{};
     }
     for (const ItemSlot& slot : item_slots_) {
-        if (slot.state != SlotState::Active) {
+        if (slot.state != SlotState::Active || slot.carried) {
             continue;
         }
         if (slot.item.x == x && slot.item.y == y) {
@@ -339,6 +344,7 @@ Status World::add_item(const ItemValue& value, int x, int y, ItemId& out) {
         slot.item.value = value;
         slot.item.x = x;
         slot.item.y = y;
+        slot.carried = false;
         ++active_items_;
         out = slot.item.id;
         return Status::success();
@@ -355,6 +361,7 @@ Status World::remove_item_impl(ItemId id, bool stabilize_after) {
     }
     slot->state = SlotState::Free;
     slot->item = Item{};
+    slot->carried = false;
     --active_items_;
     if (stabilize_after) {
         return stabilize();
@@ -564,6 +571,7 @@ std::uint64_t World::state_hash() const noexcept {
             if (slot.state == SlotState::Active) {
                 mix_u32(static_cast<std::uint32_t>(slot.item.x));
                 mix_u32(static_cast<std::uint32_t>(slot.item.y));
+                mix_byte(slot.carried ? 1U : 0U);
                 mix_byte(static_cast<std::uint8_t>(slot.item.value.category));
                 mix_byte(static_cast<std::uint8_t>(slot.item.value.kind));
                 mix_u32(static_cast<std::uint32_t>(slot.item.value.quantity));

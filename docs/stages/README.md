@@ -37,5 +37,5 @@ architecture baseline; актуальные уточнения — в Stage 03.2
 Дизайн Stage 03.5b: [`STAGE_03_5B_DESIGN.md`](STAGE_03_5B_DESIGN.md) — state/session hash, portable snapshot, restore policy и memory/test design.
 
 Дизайн Stage 04: [`STAGE_04_DESIGN.md`](STAGE_04_DESIGN.md) — аудит и
-архитектурный план питания, предметов, переноски, порчи и физиологии;
-реализация не начата.
+архитектурный план питания, предметов, переноски, порчи и физиологии.
+Stage 04.1 принят; Stage 04.2 реализован, ожидает независимой проверки.

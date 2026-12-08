@@ -103,6 +103,9 @@ public:
     Status update_item(ItemId id, const ItemValue& value);
     const Item* item(ItemId id) const; // nullptr for invalid or stale id
     bool item_at(int x, int y, ItemId* out = nullptr) const;
+    // True iff id is an active item with carried location. A carried item is
+    // not visible to item_at() or ground placement.
+    bool item_is_carried(ItemId id) const;
     // True iff every item slot is Free with generation 0.
     bool item_registry_is_pristine() const;
 
@@ -130,6 +133,7 @@ private:
         Item item{};
         std::uint32_t generation = 0;
         SlotState state = SlotState::Free;
+        bool carried = false;
     };
 
     std::uint32_t width_ = 0;

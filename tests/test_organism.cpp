@@ -27,6 +27,7 @@ PhysiologyTuning make_tuning(Milli max_energy, Milli max_health,
 bool phys_equal(const Physiology& a, const Physiology& b) {
     return a.energy == b.energy && a.max_energy == b.max_energy &&
            a.health == b.health && a.max_health == b.max_health &&
+           a.fatigue == b.fatigue && a.max_fatigue == b.max_fatigue &&
            a.age_ticks == b.age_ticks && a.alive == b.alive;
 }
 
@@ -464,4 +465,81 @@ TEST(physiology_zero_starvation_damage_does_not_reduce_health) {
     CHECK(o.phys.alive);
     nw::advance_physiology(o.phys, t);
     CHECK_EQ(o.phys.health, 500);
+}
+
+
+TEST(physiology_fatigue_initialization_and_validation) {
+    PhysiologyTuning t =
+        make_tuning(100000, 100000, 50000, 100000, 10, 50, 10, 20);
+    t.max_fatigue = 1000;
+    t.initial_fatigue = 123;
+    Organism o;
+    CHECK(nw::initialize_organism(o, OrganismId{}, nw::BodyId{}, t).ok());
+    CHECK_EQ(o.phys.max_fatigue, 1000);
+    CHECK_EQ(o.phys.fatigue, 123);
+    CHECK(nw::physiology_is_valid(o.phys));
+
+    Physiology invalid = o.phys;
+    invalid.fatigue = invalid.max_fatigue + 1;
+    CHECK(!nw::physiology_is_valid(invalid));
+    invalid = o.phys;
+    invalid.max_fatigue = 0;
+    CHECK(!nw::physiology_is_valid(invalid));
+}
+
+TEST(physiology_fatigue_accumulates_and_recovers) {
+    PhysiologyTuning t =
+        make_tuning(100000, 100000, 50000, 100000, 10, 50, 10, 20);
+    t.max_fatigue = 1000;
+    t.initial_fatigue = 0;
+    t.fatigue_per_move = 10;
+    t.fatigue_per_carried_mass = 100;
+    t.fatigue_recovery_per_tick = 7;
+    Organism o;
+    CHECK(nw::initialize_organism(o, OrganismId{}, nw::BodyId{}, t).ok());
+
+    nw::advance_physiology(o.phys, t, 0, 1000, true);
+    CHECK_EQ(o.phys.fatigue, 110);
+    nw::advance_physiology(o.phys, t, 0, 0, false);
+    CHECK_EQ(o.phys.fatigue, 103);
+
+    o.phys.fatigue = t.max_fatigue - 1;
+    nw::advance_physiology(o.phys, t, 0, 0, true);
+    CHECK_EQ(o.phys.fatigue, t.max_fatigue);
+
+    o.phys.fatigue = 3;
+    nw::advance_physiology(o.phys, t, 0, 0, false);
+    CHECK_EQ(o.phys.fatigue, 0);
+    CHECK_EQ(o.phys.age_ticks, std::uint64_t{4});
+}
+
+TEST(physiology_fatigue_carry_cost) {
+    PhysiologyTuning t =
+        make_tuning(100000, 100000, 50000, 100000, 10, 50, 10, 20);
+    t.max_fatigue = 1000;
+    t.carry_cost_per_mass = 100; // extra 100 energy per 1000 mass
+    Organism o;
+    CHECK(nw::initialize_organism(o, OrganismId{}, nw::BodyId{}, t).ok());
+    nw::advance_physiology(o.phys, t, 20, 1000, true);
+    // basal 10 + movement 20 + carry 100 = 130
+    CHECK_EQ(o.phys.energy, 49870);
+    CHECK_EQ(o.phys.fatigue, 10); // default fatigue_per_carried_mass=10
+}
+
+TEST(physiology_tuning_rejects_invalid_fatigue_fields) {
+    PhysiologyTuning t = nw::kDefaultPhysiologyTuning;
+    t.max_fatigue = 0;
+    CHECK(!nw::physiology_tuning_is_valid(t));
+    t = nw::kDefaultPhysiologyTuning;
+    t.max_fatigue = nw::kMaxPhysiologyMilli + 1;
+    CHECK(!nw::physiology_tuning_is_valid(t));
+    t = nw::kDefaultPhysiologyTuning;
+    t.initial_fatigue = t.max_fatigue + 1;
+    CHECK(!nw::physiology_tuning_is_valid(t));
+    t = nw::kDefaultPhysiologyTuning;
+    t.fatigue_per_move = -1;
+    CHECK(!nw::physiology_tuning_is_valid(t));
+    t = nw::kDefaultPhysiologyTuning;
+    t.fatigue_recovery_per_tick = nw::kMaxPhysiologyMilli + 1;
+    CHECK(!nw::physiology_tuning_is_valid(t));
 }

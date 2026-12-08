@@ -25,6 +25,16 @@ struct WorldTestAccess {
         }
     }
 
+    static void set_item_carried(World& world, nw::ItemId id, bool carried) {
+        if (id.is_valid() && id.slot < nw::kMaxItems) {
+            World::ItemSlot& slot = world.item_slots_[id.slot];
+            if (slot.state == World::SlotState::Active &&
+                slot.generation == id.generation) {
+                slot.carried = carried;
+            }
+        }
+    }
+
     static bool set_cell(World& world, int x, int y, CellType type) {
         if (!world.in_bounds(x, y)) {
             return false;

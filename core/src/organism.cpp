@@ -1,5 +1,6 @@
 #include "neuralworld/organism.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 
@@ -16,6 +17,12 @@ bool physiology_is_valid(const Physiology& phys) {
         return false;
     }
     if (phys.health < 0 || phys.health > phys.max_health) {
+        return false;
+    }
+    if (phys.max_fatigue <= 0 || phys.max_fatigue > kMaxPhysiologyMilli) {
+        return false;
+    }
+    if (phys.fatigue < 0 || phys.fatigue > phys.max_fatigue) {
         return false;
     }
     if (phys.alive && phys.health <= 0) {
@@ -40,6 +47,8 @@ Status initialize_organism(Organism& out, OrganismId id, BodyId body,
     out.phys.max_health = tuning.default_max_health;
     out.phys.energy = tuning.initial_energy;
     out.phys.health = tuning.initial_health;
+    out.phys.max_fatigue = tuning.max_fatigue;
+    out.phys.fatigue = tuning.initial_fatigue;
     out.phys.age_ticks = 0;
     out.phys.alive = true;
     out.intent = MoveDir::None;
@@ -72,14 +81,21 @@ void apply_damage(Physiology& phys, Milli amount) {
 }
 
 void advance_physiology(Physiology& phys, const PhysiologyTuning& tuning,
-                        Milli activity_cost_milli) {
+                        Milli activity_cost_milli,
+                        Milli carried_mass_milli, bool moved) {
     if (!phys.alive) {
         return;
     }
 
+    const Milli carried_mass =
+        carried_mass_milli > 0 ? carried_mass_milli : 0;
     std::int64_t cost = static_cast<std::int64_t>(tuning.basal_cost_per_tick);
     if (activity_cost_milli > 0) {
         cost += static_cast<std::int64_t>(activity_cost_milli);
+    }
+    if (moved && carried_mass > 0 && tuning.carry_cost_per_mass > 0) {
+        cost += static_cast<std::int64_t>(milli_mul_div(
+            carried_mass, tuning.carry_cost_per_mass, kMilliPerUnit));
     }
 
     std::int64_t energy = static_cast<std::int64_t>(phys.energy) - cost;
@@ -104,6 +120,22 @@ void advance_physiology(Physiology& phys, const PhysiologyTuning& tuning,
         health = phys.max_health;
     }
     phys.health = static_cast<Milli>(health);
+
+    if (moved) {
+        const Milli extra =
+            milli_mul_div(carried_mass, tuning.fatigue_per_carried_mass,
+                          kMilliPerUnit);
+        const std::int64_t increased =
+            static_cast<std::int64_t>(phys.fatigue) +
+            static_cast<std::int64_t>(tuning.fatigue_per_move) + extra;
+        phys.fatigue = static_cast<Milli>(std::min<std::int64_t>(
+            increased, phys.max_fatigue));
+    } else {
+        phys.fatigue = static_cast<Milli>(std::max<std::int64_t>(
+            static_cast<std::int64_t>(phys.fatigue) -
+                tuning.fatigue_recovery_per_tick,
+            0));
+    }
 
     if (phys.age_ticks != std::numeric_limits<std::uint64_t>::max()) {
         ++phys.age_ticks;
