@@ -1,7 +1,7 @@
 # NeuralWorld — Stage 03.5b: Neural State Hash, Session Hash, Snapshot and Restore
 
 Версия: 1.2 (design + Stage 03.5b.1/03.5b.2 implementation sync).
-Базовая контрольная точка: `c9c5cb3f29c411f9f1b6366ea00c690bdfd2d298`.
+Базовая контрольная точка: `cc35261db641d935ae6d249ca7a54252da7b7d0c`.
 Ветка: `main`.
 
 Статус: Stage 03.5b.1 (`Fnv1a64` и `NeuralController::state_hash()`) и

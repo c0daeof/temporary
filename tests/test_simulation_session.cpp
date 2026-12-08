@@ -373,3 +373,61 @@ TEST(simulation_session_hash_spawn_sensitivity) {
     CHECK(session.spawn_in_cave(make_physiology(), id).ok());
     CHECK_NE(session.state_hash(), first);
 }
+
+TEST(simulation_session_hash_existing_organism_state_sensitivity) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+
+    Simulation& simulation =
+        nw::SimulationSessionTestAccess::simulation(session);
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, id.slot);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return;
+    }
+
+    const std::uint64_t before = session.state_hash();
+    organism->phys.energy += 1;
+    const std::uint64_t changed = session.state_hash();
+    CHECK_NE(changed, before);
+    CHECK_EQ(session.state_hash(), changed);
+}
+
+TEST(simulation_session_hash_bound_recurrent_output_sensitivity) {
+    SimulationSession session;
+    CHECK(SimulationSession::create(make_session_config(), session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(session.tick().ok());
+
+    NeuralController& controller =
+        nw::SimulationSessionTestAccess::controller(session);
+    Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
+
+    nw::Neuron* target = nullptr;
+    for (std::uint16_t slot = 0; slot < nw::kMaxNeuronsPerNetwork; ++slot) {
+        nw::Neuron& neuron = nw::NetworkTestAccess::neuron(network, slot);
+        if (neuron.id.slot == slot &&
+            neuron.kind != nw::NeuronKind::Input) {
+            target = &neuron;
+            break;
+        }
+    }
+    CHECK(target != nullptr);
+    if (target == nullptr) {
+        return;
+    }
+
+    const std::uint64_t controller_before = session.controller_hash();
+    const std::uint64_t state_before = session.state_hash();
+    target->output_q8_8 = 7;
+    const std::uint64_t controller_changed = session.controller_hash();
+    const std::uint64_t state_changed = session.state_hash();
+    CHECK_NE(controller_changed, controller_before);
+    CHECK_NE(state_changed, state_before);
+    CHECK_EQ(session.controller_hash(), controller_changed);
+    CHECK_EQ(session.state_hash(), state_changed);
+}
