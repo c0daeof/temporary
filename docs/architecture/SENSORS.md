@@ -17,12 +17,15 @@
   без шума и без мутаций World/Organism/Simulation.
 
 ```cpp
-bool gather_sensors(const World& world, const Organism& self, Sensors& out);
+bool gather_sensors(
+    const World& world, const Organism& self, Sensors& out,
+    const PhysiologyTuning& tuning = kDefaultPhysiologyTuning);
 ```
 
-При ошибке `out = Sensors{}` и возвращается `false`.
+При ошибке `out = Sensors{}` и возвращается `false`. `tuning` используется
+только для `max_carry_mass`; Simulation передаёт свой актуальный tuning.
 
-## 1.1 Stage 04.3 extension
+## 1.1 Stage 04.3/04.4 extension
 
 `Sensors` дополнен фиксированными item/fatigue/load полями:
 
@@ -33,7 +36,7 @@ std::array<std::uint8_t, 8> item_freshness; // normalized 0..255
 Milli fatigue;
 Milli max_fatigue;
 Milli carried_mass;
-Milli max_carry_mass; // Stage 04.3: 0 until Stage 04.4 carry tuning
+Milli max_carry_mass; // Stage 04.4: tuning.base_carry_mass
 std::uint8_t carried_items;
 ```
 
@@ -42,7 +45,9 @@ std::uint8_t carried_items;
 - `item_is_food` uses `ItemCategory::Food`;
 - freshness normalization uses integer math;
 - carried mass is computed from `Organism.inventory` ItemId references and
-  World item values;
+  World item values with an overflow-safe `quantity * unit_mass` check;
+- `carried_mass` and `max_carry_mass` feed neural input 37 as a real load
+  ratio (previously `max_carry_mass` was 0 before Stage 04.4);
 - `gather_sensors` remains read-only, allocation-free and RNG/FP-free.
 
 Input channels v2 mapping is documented in `STAGE_04_DESIGN.md` §4.2.

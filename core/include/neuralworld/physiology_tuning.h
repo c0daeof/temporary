@@ -39,8 +39,13 @@ struct PhysiologyTuning {
     Milli fatigue_per_move = 0;              // movement-only fatigue; provisional
     Milli fatigue_per_carried_mass = 10;     // fatigue per 1000 mass per move
     Milli fatigue_recovery_per_tick = 10;    // idle recovery
-    Milli carry_cost_per_mass = 0;           // extra energy per 1000 mass
+    Milli carry_cost_per_mass = 10;          // extra energy per 1000 mass
+
+    // Stage 04.3/04.4 provisional action and capacity parameters.
     Milli eat_action_cost = 0;               // successful Eat energy cost
+    Milli base_carry_mass = 2000;            // carry capacity (mass units)
+    Milli pickup_action_cost = 5;            // successful Pickup energy cost
+    Milli drop_action_cost = 5;              // successful Drop energy cost
 };
 
 constexpr bool physiology_tuning_is_valid(const PhysiologyTuning& t) {
@@ -73,7 +78,13 @@ constexpr bool physiology_tuning_is_valid(const PhysiologyTuning& t) {
            t.carry_cost_per_mass >= 0 &&
            t.carry_cost_per_mass <= kMaxPhysiologyMilli &&
            t.eat_action_cost >= 0 &&
-           t.eat_action_cost <= kMaxPhysiologyMilli;
+           t.eat_action_cost <= kMaxPhysiologyMilli &&
+           t.base_carry_mass > 0 &&
+           t.base_carry_mass <= kMaxPhysiologyMilli &&
+           t.pickup_action_cost >= 0 &&
+           t.pickup_action_cost <= kMaxPhysiologyMilli &&
+           t.drop_action_cost >= 0 &&
+           t.drop_action_cost <= kMaxPhysiologyMilli;
 }
 
 // Provisional defaults, chosen only for internal consistency and testability.

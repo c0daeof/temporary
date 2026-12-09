@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -57,6 +58,27 @@ bool is_free_for_item(const World& world, int x, int y) {
            !world.body_at(x, y, nullptr) && !world.item_at(x, y, nullptr);
 }
 
+class ManualOverrideController final : public Controller {
+public:
+    ManualOverrideController(const Controller& fallback, OrganismId target,
+                             ActionCommand command)
+        : fallback_(fallback), target_(target), command_(command) {}
+
+    ActionCommand decide(const Sensors& sensors,
+                         const Organism& self) const noexcept override {
+        if (self.id.slot == target_.slot &&
+            self.id.generation == target_.generation) {
+            return command_;
+        }
+        return fallback_.decide(sensors, self);
+    }
+
+private:
+    const Controller& fallback_;
+    OrganismId target_;
+    ActionCommand command_;
+};
+
 } // namespace
 
 SimulationRunner::SimulationRunner() {
@@ -96,6 +118,9 @@ bool SimulationRunner::reset(std::string& error) {
     last_tick_count_ = 0;
     error_.clear();
     organism_ids_.clear();
+    manual_pending_ = false;
+    manual_target_ = OrganismId{};
+    manual_command_ = ActionCommand{};
     initialized_ = false;
     try {
         if (test_throw_on_reset_) {
@@ -355,10 +380,31 @@ void SimulationRunner::update(double wall_dt_seconds) {
 }
 
 Status SimulationRunner::next_tick() {
+    if (manual_pending_) {
+        manual_pending_ = false;
+        ManualOverrideController controller(wander_controller_, manual_target_,
+                                           manual_command_);
+        return session_.tick(controller);
+    }
     if (demo_movement_enabled_) {
         return session_.tick(wander_controller_);
     }
     return session_.tick();
+}
+
+bool SimulationRunner::queue_manual_command(OrganismId target,
+                                            ActionCommand command) {
+    if (!initialized_ || has_error() || !demo_movement_enabled_) {
+        return false;
+    }
+    const Organism* organism = simulation().organism(target);
+    if (organism == nullptr || !organism->phys.alive) {
+        return false;
+    }
+    manual_target_ = target;
+    manual_command_ = command;
+    manual_pending_ = true;
+    return true;
 }
 
 void SimulationRunner::set_speed(double speed) {
@@ -441,6 +487,18 @@ std::size_t SimulationRunner::inventory_item_count() const {
         }
     }
     return count;
+}
+
+std::int64_t SimulationRunner::total_carried_mass() const {
+    std::int64_t total = 0;
+    for (const OrganismId id : organism_ids_) {
+        const std::int64_t mass = simulation().inventory_mass(id);
+        if (mass > std::numeric_limits<std::int64_t>::max() - total) {
+            return std::numeric_limits<std::int64_t>::max();
+        }
+        total += mass;
+    }
+    return total;
 }
 
 bool SimulationRunner::organism_at_cell(int x, int y, OrganismId& out) const {

@@ -336,8 +336,14 @@ std::int64_t Simulation::inventory_mass(OrganismId id) const noexcept {
         if (item == nullptr) {
             continue;
         }
-        total += static_cast<std::int64_t>(item->value.quantity) *
-                 static_cast<std::int64_t>(item->value.unit_mass);
+        std::int64_t item_mass = 0;
+        if (!item_total_mass(item->value, item_mass)) {
+            return std::numeric_limits<std::int64_t>::max();
+        }
+        if (total > std::numeric_limits<std::int64_t>::max() - item_mass) {
+            return std::numeric_limits<std::int64_t>::max();
+        }
+        total += item_mass;
     }
     return total;
 }
@@ -558,7 +564,7 @@ Status Simulation::tick(Controller& controller) {
         if (slot.state != SlotState::Active || !slot.organism.phys.alive) {
             continue;
         }
-        if (!gather_sensors(world_, slot.organism, sensors[i])) {
+        if (!gather_sensors(world_, slot.organism, sensors[i], tuning_)) {
             return Status::error(ErrorCode::InvalidArgument,
                                  "failed to gather sensors");
         }
@@ -598,13 +604,21 @@ Status Simulation::tick(Controller& controller) {
         return move_status;
     }
 
-    // Interaction: only Eat has a biological effect in Stage 04.3.
+    // Interaction: Eat, Pickup and Drop in ascending organism-slot order.
+    // The first successful organism wins; later organisms see mutated state and
+    // become no-ops. Move was already applied by move_phase.
     std::array<std::uint8_t, nw::kMaxOrganisms> ate{};
-    bool removed_ground_item = false;
+    std::array<std::uint8_t, nw::kMaxOrganisms> picked{};
+    std::array<std::uint8_t, nw::kMaxOrganisms> dropped{};
+    bool ground_occupancy_changed = false;
     for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
         OrganismSlot& slot = organism_slots_[i];
-        if (slot.state != SlotState::Active || !slot.organism.phys.alive ||
-            commands[i].action != ActionKind::Eat) {
+        if (slot.state != SlotState::Active || !slot.organism.phys.alive) {
+            continue;
+        }
+        const ActionKind action = commands[i].action;
+        if (action != ActionKind::Eat && action != ActionKind::Pickup &&
+            action != ActionKind::Drop) {
             continue;
         }
         Organism& organism = slot.organism;
@@ -614,77 +628,144 @@ Status Simulation::tick(Controller& controller) {
                                  "invalid or stale organism body id");
         }
 
-        ItemId target{};
-        bool found_food = false;
+        const bool has_direction = commands[i].move != MoveDir::None;
         int dx = 0;
         int dy = 0;
         (void)direction_vector(commands[i].move, dx, dy);
-        if (commands[i].move != MoveDir::None) {
-            const int tx = body->x + 1 + 2 * dx;
-            const int ty = body->y + 1 + 2 * dy;
-            if (world_.item_at(tx, ty, &target)) {
+        const int tx = has_direction ? body->x + 1 + 2 * dx : 0;
+        const int ty = has_direction ? body->y + 1 + 2 * dy : 0;
+
+        if (action == ActionKind::Eat) {
+            ItemId target{};
+            bool found_food = false;
+            if (has_direction && world_.item_at(tx, ty, &target)) {
                 const Item* item = world_.item(target);
                 if (item != nullptr && is_food(*item)) {
                     found_food = true;
                 }
             }
-        }
 
-        bool carried_food = false;
-        if (!found_food) {
-            for (const ItemId& id : organism.inventory.slots()) {
-                if (!id.is_valid()) {
-                    continue;
+            bool carried_food = false;
+            if (!found_food) {
+                for (const ItemId& id : organism.inventory.slots()) {
+                    if (!id.is_valid()) {
+                        continue;
+                    }
+                    const Item* item = world_.item(id);
+                    if (item != nullptr && is_food(*item) &&
+                        world_.item_is_carried(id)) {
+                        target = id;
+                        carried_food = true;
+                        found_food = true;
+                        break;
+                    }
                 }
-                const Item* item = world_.item(id);
-                if (item != nullptr && is_food(*item) &&
-                    world_.item_is_carried(id)) {
+            }
+            if (!found_food) {
+                continue;
+            }
+
+            const Item* item = world_.item(target);
+            if (item == nullptr) {
+                continue;
+            }
+            const std::int64_t nutrition =
+                static_cast<std::int64_t>(item->value.unit_nutrition) *
+                static_cast<std::int64_t>(item->value.freshness) / 1000;
+            const std::int64_t energy =
+                static_cast<std::int64_t>(organism.phys.energy) + nutrition;
+            organism.phys.energy = static_cast<Milli>(std::min<std::int64_t>(
+                energy, organism.phys.max_energy));
+
+            ItemValue value = item->value;
+            if (value.quantity > 0) {
+                --value.quantity;
+            }
+            if (value.quantity == 0) {
+                if (carried_food) {
+                    (void)organism.inventory.remove(target);
+                } else {
+                    ground_occupancy_changed = true;
+                }
+                const Status remove_status =
+                    world_.remove_item_deferred(target);
+                if (!remove_status.ok()) {
+                    return remove_status;
+                }
+            } else {
+                const Status update_status =
+                    world_.update_item(target, value);
+                if (!update_status.ok()) {
+                    return update_status;
+                }
+            }
+            ate[i] = 1;
+        } else if (action == ActionKind::Pickup) {
+            if (!has_direction) {
+                continue;
+            }
+            ItemId target{};
+            if (!world_.item_at(tx, ty, &target)) {
+                continue;
+            }
+            const Item* item = world_.item(target);
+            if (item == nullptr || world_.item_is_carried(target)) {
+                continue;
+            }
+            if (organism.inventory.full() ||
+                organism.inventory.contains(target)) {
+                continue;
+            }
+            std::int64_t item_mass = 0;
+            if (!item_total_mass(item->value, item_mass)) {
+                continue;
+            }
+            const std::int64_t current_mass = inventory_mass(organism.id);
+            const std::int64_t capacity = tuning_.base_carry_mass;
+            if (item_mass > capacity ||
+                current_mass > capacity - item_mass) {
+                continue; // overload: normal no-op
+            }
+            if (!organism.inventory.add(target)) {
+                continue;
+            }
+            const Status carried_status = world_.set_item_carried(target);
+            if (!carried_status.ok()) {
+                (void)organism.inventory.remove(target);
+                return carried_status;
+            }
+            picked[i] = 1;
+            ground_occupancy_changed = true;
+        } else { // ActionKind::Drop
+            if (!has_direction) {
+                continue;
+            }
+            ItemId target{};
+            bool found = false;
+            for (const ItemId& id : organism.inventory.slots()) {
+                if (id.is_valid()) {
                     target = id;
-                    carried_food = true;
-                    found_food = true;
+                    found = true;
                     break;
                 }
             }
-        }
-        if (!found_food) {
-            continue;
-        }
-
-        const Item* item = world_.item(target);
-        if (item == nullptr) {
-            continue;
-        }
-        const std::int64_t nutrition =
-            static_cast<std::int64_t>(item->value.unit_nutrition) *
-            static_cast<std::int64_t>(item->value.freshness) / 1000;
-        const std::int64_t energy =
-            static_cast<std::int64_t>(organism.phys.energy) + nutrition;
-        organism.phys.energy = static_cast<Milli>(std::min<std::int64_t>(
-            energy, organism.phys.max_energy));
-
-        ItemValue value = item->value;
-        if (value.quantity > 0) {
-            --value.quantity;
-        }
-        if (value.quantity == 0) {
-            if (carried_food) {
-                (void)organism.inventory.remove(target);
-            } else {
-                removed_ground_item = true;
+            if (!found) {
+                continue;
             }
-            const Status remove_status = world_.remove_item_deferred(target);
-            if (!remove_status.ok()) {
-                return remove_status;
+            const Status place_status = world_.place_item(target, tx, ty);
+            if (!place_status.ok()) {
+                continue; // unavailable target: normal no-op
             }
-        } else {
-            const Status update_status = world_.update_item(target, value);
-            if (!update_status.ok()) {
-                return update_status;
+            if (!organism.inventory.remove(target)) {
+                return Status::error(
+                    ErrorCode::InvalidArgument,
+                    "inventory lost carried item during drop");
             }
+            dropped[i] = 1;
+            ground_occupancy_changed = true;
         }
-        ate[i] = 1;
     }
-    if (removed_ground_item) {
+    if (ground_occupancy_changed) {
         const Status stabilize_status = world_.stabilize();
         if (!stabilize_status.ok()) {
             return stabilize_status;
@@ -692,19 +773,26 @@ Status Simulation::tick(Controller& controller) {
     }
 
     // Physiology: basal cost for every living organism; movement/action cost
-    // only for an actual successful displacement or successful Eat.
+    // only for an actual successful displacement or successful interaction.
     for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
         OrganismSlot& slot = organism_slots_[i];
         if (slot.state != SlotState::Active || !slot.organism.phys.alive) {
             continue;
         }
-        const Milli activity_cost =
-            moved[i] != 0 ? tuning_.move_cost_per_tick
-                          : (ate[i] != 0 ? tuning_.eat_action_cost : 0);
+        Milli action_cost = 0;
+        if (moved[i] != 0) {
+            action_cost = tuning_.move_cost_per_tick;
+        } else if (ate[i] != 0) {
+            action_cost = tuning_.eat_action_cost;
+        } else if (picked[i] != 0) {
+            action_cost = tuning_.pickup_action_cost;
+        } else if (dropped[i] != 0) {
+            action_cost = tuning_.drop_action_cost;
+        }
         const std::int64_t mass = inventory_mass(slot.organism.id);
         const Milli carried_mass = static_cast<Milli>(std::min<std::int64_t>(
             mass, static_cast<std::int64_t>(kMaxPhysiologyMilli)));
-        advance_physiology(slot.organism.phys, tuning_, activity_cost,
+        advance_physiology(slot.organism.phys, tuning_, action_cost,
                            carried_mass, moved[i] != 0);
     }
 
@@ -758,6 +846,9 @@ std::uint64_t Simulation::state_hash() const noexcept {
             static_cast<std::uint32_t>(tuning_.fatigue_recovery_per_tick));
     mix_u32(hash, static_cast<std::uint32_t>(tuning_.carry_cost_per_mass));
     mix_u32(hash, static_cast<std::uint32_t>(tuning_.eat_action_cost));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.base_carry_mass));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.pickup_action_cost));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.drop_action_cost));
     for (const OrganismSlot& slot : organism_slots_) {
         mix_byte(hash, static_cast<std::uint8_t>(slot.state));
         mix_u32(hash, slot.generation);

@@ -1,6 +1,6 @@
-# NeuralWorld — Controller Interface (Stage 02.4b + Stage 04.3 extension)
+# NeuralWorld — Controller Interface (Stage 02.4b + Stage 04.3/04.4 extension)
 
-Версия: 1.1 (Stage 04.3 ActionKind extension).
+Версия: 1.2 (Stage 04.4 Pickup/Drop semantics).
 Документ описывает `ActionCommand`, абстрактный `Controller`, test-only
 `ScriptedController`, а также фактический runtime `NeuralController`/`Network`.
 Полный `Simulation::tick` вызывает Controller; физиология/death/removal
@@ -19,10 +19,19 @@ struct ActionCommand {
 };
 ```
 
-Stage 04.3 executes only Move and Eat. Pickup/Drop/Rest are valid decoded
-commands but safe no-ops until later stages. All ActionKind/MoveDir values are
-validated after Decide and before the first mutation. See
-`STAGE_04_DESIGN.md` §4.3 and §5.0.1.
+Stage 04.4 executes Move, Eat, Pickup and Drop. Rest remains a valid decoded
+command but a safe no-op. All ActionKind/MoveDir values are validated after
+Decide and before the first mutation. Pickup/Drop target semantics:
+
+- Pickup: ground item at the direction probe cell; requires a free Inventory
+  slot and enough `base_carry_mass`; the same ItemId/ItemValue becomes carried.
+- Drop: first occupied Inventory slot (ascending index) is placed into the
+  direction probe cell if it is in bounds, Empty, and free of Soil, bodies and
+  other ground items; the same ItemId/ItemValue becomes ground.
+- Failed/invalid target, missing item, full inventory or overload are normal
+  no-ops and do not incur action cost.
+
+See `STAGE_04_DESIGN.md` §4.3/§4.5/§5 and `STAGE_04_4.md`.
 
 ## 1. API
 

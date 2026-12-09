@@ -1,8 +1,23 @@
 #include "neuralworld/item.h"
 
 #include <cstdint>
+#include <limits>
 
 namespace nw {
+
+bool item_total_mass(const ItemValue& value, std::int64_t& out) noexcept {
+    out = 0;
+    if (value.quantity == 0 || value.unit_mass <= 0) {
+        return false;
+    }
+    const std::int64_t quantity = static_cast<std::int64_t>(value.quantity);
+    const std::int64_t mass = static_cast<std::int64_t>(value.unit_mass);
+    if (quantity > std::numeric_limits<std::int64_t>::max() / mass) {
+        return false;
+    }
+    out = quantity * mass;
+    return true;
+}
 
 bool item_value_is_valid(const ItemValue& value) noexcept {
     switch (value.category) {

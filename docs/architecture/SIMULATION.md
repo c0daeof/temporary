@@ -136,11 +136,13 @@ Preflight (без мутаций):
 Status tick(Controller& controller);
 ```
 
-> Stage 04.3 extension: после Decide добавлена validation всех ActionCommand,
-> затем Move только для ActionKind::Move, затем Interaction phase (Eat),
-> deferred item removal + один stabilize, затем physiology. Точный порядок см.
-> `STAGE_04_DESIGN.md` §5.0.1. Snapshot v1 с schema2 controller state временно
-> отклоняется.
+> Stage 04.4 extension: после Decide выполняется validation всех ActionCommand,
+> затем Move только для ActionKind::Move, затем Interaction phase для
+> Eat/Pickup/Drop (ascending slot, first-wins), deferred removal + один
+> stabilize при изменении ground occupancy, затем physiology с action cost
+> успешных действий. Pickup/Drop сохраняют тот же ItemId/ItemValue; failed
+> действия — штатные no-op без начисления action cost. Подробности —
+> `STAGE_04_DESIGN.md` §5 и `STAGE_04_4.md`.
 
 Controller инъектируется на каждый tick, не хранится в Simulation, не получает
 World/Simulation и должен быть детерминированным и `noexcept`. Все Sensors и
@@ -152,22 +154,32 @@ World/Simulation и должен быть детерминированным и 
 2. **Sense**: `gather_sensors` для всех Active living до первого Controller.
 3. **Decide**: `controller.decide(sensors[slot], organism)` для всех Active
    living, ascending slot; `present[slot]=1`.
-4. **Move**: `move_phase(commands, present, moved)` с полной validation.
-5. **Physiology**: для Active living ascending slot:
-   `advance_physiology(phys, tuning_, moved[slot] ? tuning_.move_cost_per_tick : 0)`.
-6. **Death marking**: для Active `!alive` → `intent = None`; удаления нет.
-7. **Removal**: для Active `!alive` ascending slot — `remove_organism(id)`.
-8. **Tick counter**: increment с насыщением на `UINT64_MAX`.
+4. **ActionCommand validation** после Decide и до первой мутации.
+5. **Move**: `move_phase(commands, present, moved)` с полной validation.
+6. **Interaction**: Eat/Pickup/Drop ascending slot; первый успешный организм
+   получает предмет/клетку, последующие видят изменённое состояние и no-op.
+   Pickup: ground → carried в существующий Inventory. Drop: первый занятый
+   Inventory slot → соседняя клетка. Deferred removal + один `stabilize` при
+   изменении ground occupancy.
+7. **Physiology**: для Active living ascending slot:
+   basal + (`move_cost_per_tick` при moved) + (`eat/pickup/drop_action_cost`
+   при успешном действии) + load cost/load fatigue при moved;
+   `advance_physiology(phys, tuning_, activity_cost, carried_mass, moved)`.
+8. **Death marking**: для Active `!alive` → `intent = None`; удаления нет.
+9. **Removal**: для Active `!alive` ascending slot — `remove_organism(id)`.
+10. **Tick counter**: increment с насыщением на `UINT64_MAX`.
 
 - Basal cost списывается каждый living tick. Movement cost — только за
   фактический успешный шаг (`moved[slot]=1`); blocked и None не оплачиваются.
+- Action cost Pickup/Drop/Eat — только за успешное действие; no-op не
+  оплачивается. Load energy/fatigue — только за успешный Move.
 - Dead-at-start валидируются preflight, но не Sense/Decide/Move/Physiology;
   удаляются в Removal.
 - Все живые завершают Physiology до первого Removal; несколько смертей
   удаляются ascending slot.
 - Staging (локальные fixed arrays): `Sensors[32]` 2048 B, `ActionCommand[32]`
-  32 B, `present[32]` 32 B, `moved[32]` 32 B — ~2144 B. Динамики/FP/RNG/
-  unordered/pointer-order нет.
+  32 B, `present[32]` 32 B, `moved[32]` 32 B, `ate/picked/dropped[32]` 96 B —
+  ~2240 B. Динамики/FP/RNG/unordered/pointer-order нет.
 - Failure/atomicity: preflight/Sense — без мутаций, Controller не вызван;
   invalid MoveDir — Controller уже вызван, но Simulation не изменена; Move
   unexpected failure — возможны частичные moves/intents; Removal failure —
@@ -182,10 +194,14 @@ World/Simulation и должен быть детерминированным и 
 `Simulation::state_hash()` — FNV-1a 64, явные поля, фиксированный порядок:
 1. 8 байт `World::state_hash()` (cave, клетки, body registry).
 2. `tick_count_` (u64, little-endian).
-3. Восемь полей tuning по порядку: `default_max_energy`,
+3. Восемь базовых полей tuning по порядку: `default_max_energy`,
    `default_max_health`, `initial_energy`, `initial_health`,
    `basal_cost_per_tick`, `starvation_damage_per_tick`,
-   `regeneration_per_tick`, `move_cost_per_tick` (каждое как u32).
+   `regeneration_per_tick`, `move_cost_per_tick` (каждое как u32); затем
+   extended-поля `max_fatigue`, `initial_fatigue`, `fatigue_per_move`,
+   `fatigue_per_carried_mass`, `fatigue_recovery_per_tick`,
+   `carry_cost_per_mass`, `eat_action_cost`, `base_carry_mass`,
+   `pickup_action_cost`, `drop_action_cost`.
 4. Для каждого слота ascending: `state` (u8), `generation` (u32).
 5. Для Active: `organism.id.slot`, `id.generation`, `body.slot`,
    `body.generation`, `phys.energy/max_energy/health/max_health`, `age_ticks`
@@ -198,11 +214,14 @@ World/Simulation и должен быть детерминированным и 
 
 ## 8. Что не реализовано
 
-RNG/шум сенсоров, нейросети, обучение, генетика, размножение, среда и GUI.
+Eat, Pickup, Drop, fixed Inventory, грузоподъёмность и load costs
+реализованы в interaction/physiology фазах. Не реализованы: RNG/шум сенсоров,
+обучение, генетика, размножение, среда, порча пищи, Rest и death inventory.
 Полный tick, Sense/Decide, физиология, death marking и removal реализованы;
 Controller не хранится. Детали движения — [`MOVEMENT.md`](MOVEMENT.md),
 контроллера — [`CONTROLLER.md`](CONTROLLER.md), физиологии —
-[`ORGANISM_PHYSIOLOGY.md`](ORGANISM_PHYSIOLOGY.md). RNG state не хэшируется
+[`ORGANISM_PHYSIOLOGY.md`](ORGANISM_PHYSIOLOGY.md), предметов и переноски —
+[`STAGE_04_4.md`](../stages/STAGE_04_4.md). RNG state не хэшируется
 (поля RNG нет).
 
 ## 9. Ошибки и MCU

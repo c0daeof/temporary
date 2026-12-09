@@ -1,6 +1,6 @@
-# NeuralWorld — Organism and Fixed-Point Physiology (Stage 02.2 + 02.6d + 04.2)
+# NeuralWorld — Organism and Fixed-Point Physiology (Stage 02.2 + 02.6d + 04.2 + 04.4)
 
-Версия: 1.2 (Stage 04.2 fatigue/load extension).
+Версия: 1.3 (Stage 04.4 carry capacity/action costs).
 Документ описывает биологическую сущность и физиологию; с Stage 02.6d они
 интегрированы в полный `Simulation::tick`. Simulation/реестр/спавн, Sensors,
 Controller и движение реализованы; RNG/шум/нейросети отсутствуют.
@@ -27,7 +27,8 @@ Controller и движение реализованы; RNG/шум/нейросе
 
 > Stage 04.2 extension: `Physiology` also contains `fatigue`/`max_fatigue`;
 > `Organism` contains a fixed 4-slot `Inventory` of `ItemId` references.
-> Stage 04.3 uses only Move/Eat; see `STAGE_04_DESIGN.md`.
+> Stage 04.3 adds Eat; Stage 04.4 adds Pickup/Drop, `base_carry_mass` and
+> pickup/drop action costs; see `STAGE_04_DESIGN.md` and `STAGE_04_4.md`.
 
 ## 2. Модель данных
 
@@ -93,28 +94,44 @@ kMaxPhysiologyMilli = 1000000; // 1000.0, provisional cap
 | `move_cost_per_tick` | milli/tick | 0..1 000 000 | стоимость успешного movement step | оплачивается только при moved=1; blocked/None — нет |
 
 Значения по умолчанию: `100000, 100000, 80000, 100000, 10, 50, 10, 20`.
+Extended-поля (Stage 04.2/04.4): `max_fatigue=100000`, `initial_fatigue=0`,
+`fatigue_per_move=0`, `fatigue_per_carried_mass=10`,
+`fatigue_recovery_per_tick=10`, `carry_cost_per_mass=10`,
+`eat_action_cost=0`, `base_carry_mass=2000`, `pickup_action_cost=5`,
+`drop_action_cost=5`.
 Все значения **provisional** и не являются экспериментально подтверждёнными
 биологическими константами. Валидация: неотрицательность, `max > 0`,
-`max <= kMaxPhysiologyMilli`, `initial_* <= max_*`, `initial_health > 0`.
+`max <= kMaxPhysiologyMilli`, `initial_* <= max_*`, `initial_health > 0`,
+`base_carry_mass > 0`.
 
 ## 5. Физиология: формулы и порядок
 
-`advance_physiology(phys, tuning, activity_cost_milli = 0)` для живого организма:
+`advance_physiology(phys, tuning, activity_cost_milli = 0,
+carried_mass_milli = 0, moved = false)` для живого организма:
 
 1. `cost = basal_cost_per_tick + max(0, activity_cost_milli)`;
+   при `moved && carried_mass > 0` добавляется
+   `milli_mul_div(carried_mass, carry_cost_per_mass, kMilliPerUnit)`;
 2. `energy = clamp(energy - cost, 0, max_energy)`;
 3. `damage = (energy == 0) ? starvation_damage_per_tick : 0`;
    `regen = (energy > 0) ? regeneration_per_tick : 0`;
    `health = clamp(health - damage + regen, 0, max_health)`;
    (регенерация и starvation взаимоисключающие; если энергия стала нулём из-за
    расхода, starvation применяется в этом же тике);
+4. `moved`: `fatigue += fatigue_per_move +
+   milli_mul_div(carried_mass, fatigue_per_carried_mass, kMilliPerUnit)`
+   (кламп по max_fatigue); иначе `fatigue -= fatigue_recovery_per_tick`
+   (кламп по 0);
 5. `age_ticks++` с насыщением на `UINT64_MAX`;
 6. если `health == 0`: `alive = false`.
 
 - `activity_cost_milli` — явный параметр. Полный tick передаёт
-  `tuning.move_cost_per_tick` только при успешном физическом перемещении
-  (`moved[slot] == 1`); blocked/None передают 0. Отрицательное значение
-  трактуется как 0.
+  `move_cost_per_tick` при успешном Move, `eat_action_cost`/`pickup_action_cost`/
+  `drop_action_cost` при успешном Eat/Pickup/Drop, иначе 0. Неудачные действия
+  не начисляют action cost; basal применяется всегда.
+- Load energy/fatigue начисляются только при успешном Move; Pickup/Drop не
+  считаются перемещением.
+- Отрицательное `activity_cost_milli` трактуется как 0.
 - Basal cost списывается каждый living tick.
 - Мёртвый организм не обновляется: энергия, здоровье и возраст не меняются.
 - Дефолтный idle: `initial_energy=80000`, `basal=10/tick` → энергия 0 на тике

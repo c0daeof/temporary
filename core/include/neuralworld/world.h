@@ -107,6 +107,13 @@ public:
     // True iff id is an active item with carried location. A carried item is
     // not visible to item_at() or ground placement.
     bool item_is_carried(ItemId id) const;
+    // True iff (x, y) is inside the world, Empty, and free of bodies and ground
+    // items. Read-only placement query used by Drop validation.
+    bool can_place_item(int x, int y) const;
+    // Atomic location transitions used by Pickup/Drop. They preserve the same
+    // ItemId and ItemValue; no item is removed or recreated.
+    Status set_item_carried(ItemId id);       // ground -> carried
+    Status place_item(ItemId id, int x, int y); // carried -> ground at (x, y)
     // True iff every item slot is Free with generation 0.
     bool item_registry_is_pristine() const;
 

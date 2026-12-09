@@ -1,6 +1,7 @@
 #include "sim_runner.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -619,6 +620,187 @@ void test_neural_network_data_is_read_only() {
           "read-only network inspection changed the state hash");
 }
 
+
+constexpr std::array<std::pair<int, int>, 8> kDirectionVectors{{
+    {0, -1}, {1, -1}, {1, 0}, {1, 1},
+    {0, 1},  {-1, 1}, {-1, 0}, {-1, -1}}};
+
+bool find_adjacent_ground_item(const nw::desktop::SimulationRunner& runner,
+                               nw::OrganismId& out_id, nw::MoveDir& out_dir,
+                               nw::ItemId& out_item, int& out_x, int& out_y) {
+    for (const nw::OrganismId id : runner.organism_ids()) {
+        const nw::Organism* organism = runner.simulation().organism(id);
+        if (organism == nullptr || !organism->phys.alive) {
+            continue;
+        }
+        const nw::Body* body =
+            runner.simulation().world().body(organism->body);
+        if (body == nullptr) {
+            continue;
+        }
+        const int cx = body->x + 1;
+        const int cy = body->y + 1;
+        for (std::size_t i = 0; i < kDirectionVectors.size(); ++i) {
+            const int px = cx + 2 * kDirectionVectors[i].first;
+            const int py = cy + 2 * kDirectionVectors[i].second;
+            nw::ItemId item{};
+            if (runner.simulation().world().item_at(px, py, &item)) {
+                out_id = id;
+                out_dir = nw::kSensorDirections[i];
+                out_item = item;
+                out_x = px;
+                out_y = py;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool advance_until_adjacent(nw::desktop::SimulationRunner& runner,
+                            nw::OrganismId& out_id, nw::MoveDir& out_dir,
+                            nw::ItemId& out_item, int& out_x, int& out_y) {
+    for (int i = 0; i < 4000; ++i) {
+        if (find_adjacent_ground_item(runner, out_id, out_dir, out_item,
+                                      out_x, out_y)) {
+            return true;
+        }
+        std::string error;
+        if (!runner.step(error)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+void test_manual_pickup_and_drop_through_core() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    check(runner.demo_movement_enabled(),
+          "manual test control requires the demo Move source");
+
+    nw::OrganismId id{};
+    nw::MoveDir pickup_dir = nw::MoveDir::None;
+    nw::ItemId item{};
+    int pickup_x = 0;
+    int pickup_y = 0;
+    check(advance_until_adjacent(runner, id, pickup_dir, item, pickup_x,
+                                 pickup_y),
+          "no organism ever became adjacent to a ground item");
+    if (id.generation == 0) {
+        return;
+    }
+    const nw::Organism* before = runner.simulation().organism(id);
+    check(before != nullptr, "selected organism missing before pickup");
+    if (before == nullptr) {
+        return;
+    }
+    const std::size_t before_inventory = before->inventory.size();
+
+    nw::ActionCommand pickup{};
+    pickup.move = pickup_dir;
+    pickup.action = nw::ActionKind::Pickup;
+    check(runner.queue_manual_command(id, pickup),
+          "manual pickup command was not accepted");
+    check(runner.manual_command_pending(),
+          "manual command was not queued");
+    const std::uint64_t before_hash = runner.simulation().state_hash();
+    std::string error;
+    check(runner.step(error), "manual pickup tick failed");
+    check(!runner.manual_command_pending(),
+          "manual command was not consumed");
+    check(runner.simulation().state_hash() != before_hash,
+          "manual pickup did not change Core state");
+
+    const nw::Organism* after = runner.simulation().organism(id);
+    check(after != nullptr, "selected organism missing after pickup");
+    if (after == nullptr) {
+        return;
+    }
+    check(after->inventory.size() == before_inventory + 1,
+          "pickup did not add exactly one inventory item");
+    check(after->inventory.contains(item),
+          "pickup did not reference the same ItemId");
+    check(runner.simulation().world().item_is_carried(item),
+          "picked item is not carried");
+    check(!runner.simulation().world().item_at(pickup_x, pickup_y, nullptr),
+          "picked item is still on the ground cell");
+    check(runner.inventory_item_count() >= 1,
+          "carried item statistic did not update");
+    check(runner.total_carried_mass() > 0,
+          "carried mass statistic did not update");
+
+    // Drop the same ItemId into a placeable probe cell.
+    const nw::Body* body = runner.simulation().world().body(after->body);
+    check(body != nullptr, "organism body missing before drop");
+    if (body == nullptr) {
+        return;
+    }
+    const int cx = body->x + 1;
+    const int cy = body->y + 1;
+    nw::MoveDir drop_dir = nw::MoveDir::None;
+    int drop_x = 0;
+    int drop_y = 0;
+    for (std::size_t i = 0; i < kDirectionVectors.size(); ++i) {
+        const int px = cx + 2 * kDirectionVectors[i].first;
+        const int py = cy + 2 * kDirectionVectors[i].second;
+        if (runner.simulation().world().can_place_item(px, py)) {
+            drop_dir = nw::kSensorDirections[i];
+            drop_x = px;
+            drop_y = py;
+            break;
+        }
+    }
+    check(drop_dir != nw::MoveDir::None, "no placeable drop target found");
+    if (drop_dir == nw::MoveDir::None) {
+        return;
+    }
+
+    nw::ActionCommand drop{};
+    drop.move = drop_dir;
+    drop.action = nw::ActionKind::Drop;
+    const std::size_t drop_inventory = after->inventory.size();
+    check(runner.queue_manual_command(id, drop),
+          "manual drop command was not accepted");
+    check(runner.step(error), "manual drop tick failed");
+    const nw::Organism* dropped = runner.simulation().organism(id);
+    check(dropped != nullptr, "selected organism missing after drop");
+    if (dropped == nullptr) {
+        return;
+    }
+    check(dropped->inventory.size() == drop_inventory - 1,
+          "drop did not remove exactly one inventory item");
+    nw::ItemId ground{};
+    check(runner.simulation().world().item_at(drop_x, drop_y, &ground),
+          "dropped item is not on the target cell");
+    check(ground.slot == item.slot && ground.generation == item.generation,
+          "drop did not preserve the ItemId");
+    check(!runner.simulation().world().item_is_carried(item),
+          "dropped item is still carried");
+}
+
+void test_manual_command_requires_temporary_source() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::OrganismId id = runner.organism_ids().front();
+    runner.set_demo_movement_enabled(false);
+    nw::ActionCommand command{};
+    command.move = nw::MoveDir::E;
+    command.action = nw::ActionKind::Pickup;
+    check(!runner.queue_manual_command(id, command),
+          "manual command was accepted while the temporary source is off");
+    check(!runner.manual_command_pending(),
+          "manual command stayed pending while the source is off");
+
+    runner.set_demo_movement_enabled(true);
+    check(runner.queue_manual_command(id, command),
+          "manual command was rejected with the temporary source on");
+    std::string error;
+    check(runner.step(error), "manual command tick failed");
+    check(!runner.manual_command_pending(),
+          "manual command was not consumed by one tick");
+}
+
 } // namespace
 
 int main() {
@@ -642,6 +824,8 @@ int main() {
     test_disabling_demo_movement_stops_body_motion();
     test_selection_and_stats_are_read_only();
     test_neural_network_data_is_read_only();
+    test_manual_pickup_and_drop_through_core();
+    test_manual_command_requires_temporary_source();
     if (failures != 0) {
         std::fprintf(stderr, "%d desktop runner check(s) failed\n", failures);
         return 1;

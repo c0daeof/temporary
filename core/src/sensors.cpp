@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 
 #include "neuralworld/world.h"
 
@@ -31,7 +32,8 @@ bool same_body(const BodyId& a, const BodyId& b) {
 
 } // namespace
 
-bool gather_sensors(const World& world, const Organism& self, Sensors& out) {
+bool gather_sensors(const World& world, const Organism& self, Sensors& out,
+                    const PhysiologyTuning& tuning) {
     out = Sensors{};
     const Body* body = world.body(self.body);
     if (body == nullptr || body->width != 3 || body->height != 3) {
@@ -65,14 +67,21 @@ bool gather_sensors(const World& world, const Organism& self, Sensors& out) {
             continue;
         }
         ++out.carried_items;
-        carried_mass += static_cast<std::int64_t>(item->value.quantity) *
-                        static_cast<std::int64_t>(item->value.unit_mass);
+        std::int64_t item_mass = 0;
+        if (!item_total_mass(item->value, item_mass)) {
+            carried_mass = std::numeric_limits<std::int64_t>::max();
+            break;
+        }
+        if (carried_mass >
+            std::numeric_limits<std::int64_t>::max() - item_mass) {
+            carried_mass = std::numeric_limits<std::int64_t>::max();
+            break;
+        }
+        carried_mass += item_mass;
     }
     out.carried_mass = static_cast<Milli>(std::min<std::int64_t>(
         carried_mass, static_cast<std::int64_t>(kMaxPhysiologyMilli)));
-    // No max carry mass tuning exists in Stage 04.3. The load ratio channel is
-    // intentionally zero until Stage 04.4 defines carrying capacity.
-    out.max_carry_mass = 0;
+    out.max_carry_mass = tuning.base_carry_mass;
 
     for (std::size_t i = 0; i < kSensorDirections.size(); ++i) {
         const DirectionVector vector = kDirectionVectors[i];

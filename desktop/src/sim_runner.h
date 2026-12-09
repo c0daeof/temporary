@@ -42,6 +42,13 @@ public:
         demo_movement_enabled_ = enabled;
     }
 
+    // One-shot manual test control. The command is delivered through the real
+    // Controller -> Simulation tick pipeline on the next executed tick; it is
+    // not applied directly to Core. Only available while the temporary Move
+    // source is enabled (other organisms keep using WanderController).
+    bool queue_manual_command(OrganismId target, ActionCommand command);
+    bool manual_command_pending() const { return manual_pending_; }
+
     bool initialized() const { return initialized_; }
     bool running() const { return running_; }
     bool has_error() const { return !error_.empty(); }
@@ -61,6 +68,7 @@ public:
     std::size_t ground_food_count() const;
     std::uint64_t ground_food_total_quantity() const;
     std::size_t inventory_item_count() const;
+    std::int64_t total_carried_mass() const;
     // Read-only: bound network for the organism, or nullptr. Never binds.
     const Network* network(OrganismId organism) const {
         return session_.network(organism);
@@ -91,6 +99,9 @@ private:
     bool session_created_ = false;
     bool running_ = false;
     bool demo_movement_enabled_ = true;
+    bool manual_pending_ = false;
+    OrganismId manual_target_{};
+    ActionCommand manual_command_{};
     bool test_throw_on_create_ = false;
     bool test_throw_on_reset_ = false;
     bool test_throw_on_tick_ = false;

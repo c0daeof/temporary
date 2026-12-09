@@ -582,10 +582,16 @@ rest:
 
 **Stage 04.2 implementation subset:** реализованы `fatigue`/`max_fatigue`,
 `fatigue_per_move`, `fatigue_per_carried_mass`, `fatigue_recovery_per_tick` и
-`carry_cost_per_mass`. `fatigue_cost_at_max`, Rest action, action costs и
-food nutrition/decay относятся к Stage 04.3–04.5. Movement fatigue default
-равен 0, load fatigue включён; это transitional provisional choice для
-сохранения snapshot-v1 default state до Stage 04.6.
+`carry_cost_per_mass`.
+
+**Stage 04.4 actual defaults (provisional, согласованы владельцем):**
+`max_fatigue=100000`, `initial_fatigue=0`, `fatigue_per_move=0`,
+`fatigue_per_carried_mass=10`, `fatigue_recovery_per_tick=10`,
+`carry_cost_per_mass=10`, `eat_action_cost=0`, `base_carry_mass=2000`,
+`pickup_action_cost=5`, `drop_action_cost=5`. Pickup/Drop/Eat action cost
+начисляется только за успешное действие; no-op платит только basal. Load
+energy/fatigue начисляются только за успешный Move. `fatigue_cost_at_max`,
+Rest action, food decay и death inventory относятся к Stage 04.5.
 
 ### 3.3 Новые параметры (provisional, не окончательные)
 
@@ -655,8 +661,9 @@ std::uint8_t carried_items;
 - Item under body невозможен: ground items solid и не пересекаются с телами.
 - Carried items не видны в probe arrays; организм получает только load/count.
 - `gather_sensors` остаётся read-only и получает item info из World.
-- `max_carry_mass` в Stage 04.3 равен 0: carry-capacity tuning появится в
-  Stage 04.4; input channel 37 временно равен 0 даже при ненулевой массе.
+- `max_carry_mass` в Stage 04.3 был равен 0; с Stage 04.4 он равен
+  `tuning.base_carry_mass`, а input channel 37 отражает реальное отношение
+  carried load / capacity.
 
 ### 4.2 Neural inputs v2
 
@@ -959,13 +966,14 @@ Hash/snapshot последствия:
   unit_nutrition, freshness, decay_per_tick;
 - free/retired item payload canonical и в hash не входит.
 
-`Simulation::state_hash` (Stage 04.2/04.3 actual):
+`Simulation::state_hash` (Stage 04.4 actual):
 
 - World hash, включая ground/carried items;
 - tick_count;
 - восемь старых tuning fields + `max_fatigue`, `initial_fatigue`,
   `fatigue_per_move`, `fatigue_per_carried_mass`,
-  `fatigue_recovery_per_tick`, `carry_cost_per_mass`;
+  `fatigue_recovery_per_tick`, `carry_cost_per_mass`, `eat_action_cost`,
+  `base_carry_mass`, `pickup_action_cost`, `drop_action_cost`;
 - organism slots state/generation;
 - Active organism: старые поля + `fatigue`/`max_fatigue` + все 4
   `ItemId` inventory slots в фиксированном порядке;
@@ -1164,7 +1172,7 @@ physics tests pass with item-aware extensions.
 
 Зависимость: none.
 
-### 04.2 Physiology fatigue/load/tuning and inventory (implemented; awaiting review)
+### 04.2 Physiology fatigue/load/tuning and inventory (implemented; accepted)
 
 Результат:
 
@@ -1194,7 +1202,7 @@ physics tests pass with item-aware extensions.
 
 Зависимость: 04.1 (items exist).
 
-### 04.3 Neural schema v2, action model and minimal eat vertical (implemented; awaiting review)
+### 04.3 Neural schema v2, action model and minimal eat vertical (implemented; accepted)
 
 Результат:
 
@@ -1228,7 +1236,7 @@ ActionCommand; deterministic.
 
 Зависимость: 04.1, 04.2.
 
-### 04.4 Pickup/drop, inventory and load costs
+### 04.4 Pickup/drop, inventory and load costs (implemented; awaiting review)
 
 Результат:
 
@@ -1253,6 +1261,24 @@ world access.
 - snapshot/replay.
 
 Зависимость: 04.1–04.3.
+
+**Stage 04.4 actual (implemented; awaiting owner review):**
+
+- `World` exposes atomic `set_item_carried` / `place_item` / `can_place_item`;
+  the same `ItemId` and `ItemValue` move between ground and carried, no
+  removal/recreation.
+- Pickup/Drop run in the interaction phase, ascending organism slot,
+  first-wins; missing item/slot/capacity/target are normal no-ops.
+- Approved provisional defaults: `base_carry_mass=2000`,
+  `pickup_action_cost=5`, `drop_action_cost=5`, `carry_cost_per_mass=10`;
+  existing `fatigue_per_carried_mass=10`.
+- Successful actions pay their action cost; failed actions pay only basal.
+  Successful Move pays load energy and load fatigue.
+- `Sensors.max_carry_mass` and neural input 37 use real capacity/load.
+- Snapshot v1 binary format is unchanged; non-default new tuning is rejected by
+  the compatibility guard, and item/inventory states remain unsupported.
+- Desktop Viewer exposes carried items/mass, capacity/remaining, per-item
+  ItemId, and manual test Pickup/Drop via the real Controller pipeline.
 
 ### 04.5 Food decay, fatigue/rest and death inventory
 

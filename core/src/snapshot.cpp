@@ -292,7 +292,10 @@ bool same_tuning(const PhysiologyTuning& a, const PhysiologyTuning& b) {
            a.fatigue_per_carried_mass == b.fatigue_per_carried_mass &&
            a.fatigue_recovery_per_tick == b.fatigue_recovery_per_tick &&
            a.carry_cost_per_mass == b.carry_cost_per_mass &&
-           a.eat_action_cost == b.eat_action_cost;
+           a.eat_action_cost == b.eat_action_cost &&
+           a.base_carry_mass == b.base_carry_mass &&
+           a.pickup_action_cost == b.pickup_action_cost &&
+           a.drop_action_cost == b.drop_action_cost;
 }
 
 bool stage04_2_snapshot_compatible(const SimulationSession& session) {
@@ -307,7 +310,10 @@ bool stage04_2_snapshot_compatible(const SimulationSession& session) {
         tuning.fatigue_recovery_per_tick !=
             defaults.fatigue_recovery_per_tick ||
         tuning.carry_cost_per_mass != defaults.carry_cost_per_mass ||
-        tuning.eat_action_cost != defaults.eat_action_cost) {
+        tuning.eat_action_cost != defaults.eat_action_cost ||
+        tuning.base_carry_mass != defaults.base_carry_mass ||
+        tuning.pickup_action_cost != defaults.pickup_action_cost ||
+        tuning.drop_action_cost != defaults.drop_action_cost) {
         return false;
     }
     const NeuralController& controller = SnapshotAccess::controller(session);
@@ -1326,6 +1332,12 @@ SnapshotError parse_simulation(SourceReader& reader, const HeaderFields& h,
     hash.update_u32(
         static_cast<std::uint32_t>(parsed_tuning.carry_cost_per_mass));
     hash.update_u32(static_cast<std::uint32_t>(parsed_tuning.eat_action_cost));
+    hash.update_u32(
+        static_cast<std::uint32_t>(parsed_tuning.base_carry_mass));
+    hash.update_u32(
+        static_cast<std::uint32_t>(parsed_tuning.pickup_action_cost));
+    hash.update_u32(
+        static_cast<std::uint32_t>(parsed_tuning.drop_action_cost));
     for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
         hash.update_u8(states[slot]);
         hash.update_u32(generations[slot]);

@@ -301,6 +301,56 @@ bool World::item_is_carried(ItemId id) const {
     return slot != nullptr && slot->carried;
 }
 
+bool World::can_place_item(int x, int y) const {
+    if (!in_bounds(x, y)) {
+        return false;
+    }
+    if (cells_[index_of(x, y)] != CellType::Empty) {
+        return false;
+    }
+    if (body_at(x, y, nullptr)) {
+        return false;
+    }
+    if (item_at(x, y, nullptr)) {
+        return false;
+    }
+    return true;
+}
+
+Status World::set_item_carried(ItemId id) {
+    ItemSlot* slot = find_item_slot(id);
+    if (slot == nullptr) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid or stale item id");
+    }
+    if (slot->carried) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "item is already carried");
+    }
+    slot->carried = true;
+    return Status::success();
+}
+
+Status World::place_item(ItemId id, int x, int y) {
+    ItemSlot* slot = find_item_slot(id);
+    if (slot == nullptr) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid or stale item id");
+    }
+    if (!slot->carried) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "item is not carried");
+    }
+    if (!can_place_item(x, y)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "item cannot be placed at target cell");
+    }
+    slot->item.x = x;
+    slot->item.y = y;
+    slot->carried = false;
+    return Status::success();
+}
+
 bool World::item_at(int x, int y, ItemId* out) const {
     if (out != nullptr) {
         *out = ItemId{};

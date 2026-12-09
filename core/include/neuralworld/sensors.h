@@ -53,11 +53,15 @@ struct Sensors {
 };
 
 // Gathers sensors for `self` from `world`. Pure read-only; no allocation, no
-// floating point, no RNG, no mutation.
+// floating point, no RNG, no mutation. `tuning` is read only for the current
+// carry capacity (`max_carry_mass`); the default keeps standalone callers and
+// tests working.
 //
 // Returns false (and writes Sensors{}) if self.body is invalid/stale in the
 // supplied World or does not reference a 3x3 body.
-bool gather_sensors(const World& world, const Organism& self, Sensors& out);
+bool gather_sensors(
+    const World& world, const Organism& self, Sensors& out,
+    const PhysiologyTuning& tuning = kDefaultPhysiologyTuning);
 
 } // namespace nw
 

@@ -40,6 +40,11 @@ struct Item {
 // expected to pass this validation.
 bool item_value_is_valid(const ItemValue& value) noexcept;
 
+// Computes the total mass of an item stack (quantity * unit_mass) in a wider
+// integer type. Returns false for invalid quantities/masses and for values that
+// would overflow the 64-bit result; `out` is set to 0 on failure.
+bool item_total_mass(const ItemValue& value, std::int64_t& out) noexcept;
+
 } // namespace nw
 
 #endif // NEURALWORLD_ITEM_H

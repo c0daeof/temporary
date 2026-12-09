@@ -104,6 +104,83 @@ const char* item_kind_name(nw::ItemKind kind) {
     return "?";
 }
 
+constexpr std::array<nw::MoveDir, 8> kManualDirections{
+    nw::MoveDir::N, nw::MoveDir::NE, nw::MoveDir::E, nw::MoveDir::SE,
+    nw::MoveDir::S, nw::MoveDir::SW, nw::MoveDir::W, nw::MoveDir::NW};
+constexpr std::array<const char*, 8> kManualDirectionNames{
+    "N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+constexpr std::array<const char*, 2> kManualActionNames{"Pickup", "Drop"};
+constexpr std::array<std::pair<int, int>, 8> kManualVectors{
+    std::pair<int, int>{0, -1},  std::pair<int, int>{1, -1},
+    std::pair<int, int>{1, 0},   std::pair<int, int>{1, 1},
+    std::pair<int, int>{0, 1},   std::pair<int, int>{-1, 1},
+    std::pair<int, int>{-1, 0},  std::pair<int, int>{-1, -1}};
+
+bool find_adjacent_ground_item(const nw::desktop::SimulationRunner& runner,
+                               nw::OrganismId& out_id, nw::MoveDir& out_dir,
+                               nw::ItemId& out_item, int& out_x, int& out_y) {
+    for (const nw::OrganismId id : runner.organism_ids()) {
+        const nw::Organism* organism = runner.simulation().organism(id);
+        if (organism == nullptr || !organism->phys.alive) {
+            continue;
+        }
+        const nw::Body* body =
+            runner.simulation().world().body(organism->body);
+        if (body == nullptr) {
+            continue;
+        }
+        const int cx = body->x + 1;
+        const int cy = body->y + 1;
+        for (std::size_t i = 0; i < kManualVectors.size(); ++i) {
+            const int px = cx + 2 * kManualVectors[i].first;
+            const int py = cy + 2 * kManualVectors[i].second;
+            nw::ItemId item{};
+            if (runner.simulation().world().item_at(px, py, &item)) {
+                out_id = id;
+                out_dir = kManualDirections[i];
+                out_item = item;
+                out_x = px;
+                out_y = py;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool find_drop_direction(const nw::Simulation& simulation,
+                         const nw::Body& body, bool placeable,
+                         nw::MoveDir& out_dir, int& out_x, int& out_y) {
+    const int cx = body.x + 1;
+    const int cy = body.y + 1;
+    for (std::size_t i = 0; i < kManualVectors.size(); ++i) {
+        const int px = cx + 2 * kManualVectors[i].first;
+        const int py = cy + 2 * kManualVectors[i].second;
+        if (simulation.world().can_place_item(px, py) == placeable) {
+            out_dir = kManualDirections[i];
+            out_x = px;
+            out_y = py;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool find_move_direction(const nw::Simulation& simulation,
+                         const nw::Body& body, nw::BodyId body_id,
+                         nw::MoveDir& out_dir) {
+    for (std::size_t i = 0; i < kManualVectors.size(); ++i) {
+        const nw::Body candidate{
+            body.x + kManualVectors[i].first,
+            body.y + kManualVectors[i].second, 3, 3};
+        if (simulation.world().can_place_body(candidate, body_id)) {
+            out_dir = kManualDirections[i];
+            return true;
+        }
+    }
+    return false;
+}
+
 void draw_network_section(const nw::Network* network, bool demo_movement) {
     ImGui::TextDisabled("NEURAL NETWORK (READ-ONLY)");
     if (network == nullptr) {
@@ -234,13 +311,15 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                         bool& world_ready,
                         nw::OrganismId& selected,
                         bool& has_selection,
+                        int& manual_action,
+                        int& manual_direction,
                         std::string& action_error,
                         std::string& render_error) {
     const nw::Simulation& simulation = runner.simulation();
     ImGui::TextColored(ImVec4(0.86F, 0.90F, 0.96F, 1.0F), "NeuralWorld");
     ImGui::SameLine();
-    ImGui::TextDisabled("Stage 04.3-W.1");
-    ImGui::TextDisabled("Live Simulation Visualization");
+    ImGui::TextDisabled("Stage 04.4");
+    ImGui::TextDisabled("Pickup / Drop / Carry");
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -256,8 +335,10 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
     draw_status_row("Ground food", std::to_string(runner.ground_food_count()));
     draw_status_row("Ground food units",
                     std::to_string(runner.ground_food_total_quantity()));
-    draw_status_row("Inventory items",
+    draw_status_row("Carried items",
                     std::to_string(runner.inventory_item_count()));
+    draw_status_row("Carried mass",
+                    std::to_string(runner.total_carried_mass()));
     draw_status_row("Ticks/frame",
                     std::to_string(runner.executed_ticks_last_update()));
     char hash_text[32];
@@ -299,9 +380,18 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                 ImGui::Text("Inventory: %zu / %d",
                             organism->inventory.size(),
                             static_cast<int>(nw::kInventoryCapacity));
+                const std::int64_t carried_mass =
+                    simulation.inventory_mass(selected);
+                const std::int64_t capacity =
+                    simulation.physiology_tuning().base_carry_mass;
+                const std::int64_t remaining =
+                    carried_mass >= capacity ? 0 : capacity - carried_mass;
                 ImGui::Text("Carried mass: %lld",
-                            static_cast<long long>(
-                                simulation.inventory_mass(selected)));
+                            static_cast<long long>(carried_mass));
+                ImGui::Text("Carry capacity: %lld",
+                            static_cast<long long>(capacity));
+                ImGui::Text("Remaining: %lld",
+                            static_cast<long long>(remaining));
                 for (std::size_t i = 0; i < organism->inventory.capacity();
                      ++i) {
                     const nw::ItemId item_id = organism->inventory.at(i);
@@ -313,11 +403,15 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                         ImGui::BulletText("%zu: missing item", i);
                         continue;
                     }
-                    ImGui::BulletText("%zu: %s/%s qty=%u mass=%d", i,
-                                      item_category_name(item->value.category),
-                                      item_kind_name(item->value.kind),
-                                      item->value.quantity,
-                                      item->value.unit_mass);
+                    std::int64_t item_mass = 0;
+                    (void)nw::item_total_mass(item->value, item_mass);
+                    ImGui::BulletText(
+                        "%zu: id=%u/%u %s/%s qty=%u mass=%lld", i,
+                        item_id.slot, item_id.generation,
+                        item_category_name(item->value.category),
+                        item_kind_name(item->value.kind),
+                        item->value.quantity,
+                        static_cast<long long>(item_mass));
                 }
                 ImGui::Spacing();
                 draw_network_section(runner.network(selected),
@@ -329,6 +423,52 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                 ImGui::SameLine();
                 if (ImGui::Button("Clear", ImVec2(136.0F, 0.0F))) {
                     has_selection = false;
+                }
+
+                ImGui::Spacing();
+                ImGui::TextDisabled("MANUAL TEST CONTROL");
+                if (!runner.demo_movement_enabled()) {
+                    ImGui::TextDisabled(
+                        "Enable the temporary Move source to use test actions.");
+                } else {
+                    ImGui::SetNextItemWidth(136.0F);
+                    ImGui::Combo("##manual_action", &manual_action,
+                                 kManualActionNames.data(),
+                                 static_cast<int>(kManualActionNames.size()));
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(136.0F);
+                    ImGui::Combo(
+                        "##manual_direction", &manual_direction,
+                        kManualDirectionNames.data(),
+                        static_cast<int>(kManualDirectionNames.size()));
+                    if (ImGui::Button("Execute test action (1 tick)",
+                                      ImVec2(284.0F, 0.0F))) {
+                        const int action_index =
+                            std::clamp(manual_action, 0, 1);
+                        const int direction_index =
+                            std::clamp(manual_direction, 0, 7);
+                        nw::ActionCommand command{};
+                        command.move = kManualDirections[static_cast<std::size_t>(
+                            direction_index)];
+                        command.action =
+                            action_index == 1 ? nw::ActionKind::Drop
+                                              : nw::ActionKind::Pickup;
+                        if (!runner.queue_manual_command(selected, command)) {
+                            action_error =
+                                "Manual command was not queued.";
+                        } else {
+                            std::string error;
+                            if (!runner.step(error)) {
+                                action_error = error;
+                            } else {
+                                action_error.clear();
+                            }
+                        }
+                    }
+                    ImGui::TextWrapped(
+                        "Test control only: the command goes through Controller "
+                        "-> Simulation. Other organisms continue with "
+                        "WanderController; invalid targets are no-ops.");
                 }
             }
         }
@@ -476,6 +616,7 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
 
 struct CaptureOptions {
     bool enabled = false;
+    bool carry_scenario = false;
     std::string directory;
 };
 
@@ -505,6 +646,13 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
         }
         if (argument == "--capture" && i + 1 < argc) {
             out.capture.enabled = true;
+            out.capture.carry_scenario = false;
+            out.capture.directory = argv[++i];
+            continue;
+        }
+        if (argument == "--capture-carry" && i + 1 < argc) {
+            out.capture.enabled = true;
+            out.capture.carry_scenario = true;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -536,15 +684,16 @@ int main(int argc, char** argv) {
     if (!parse_arguments(argc, argv, command_line)) {
         std::fprintf(stderr,
                      "usage: neuralworld_desktop [--frames N] "
-                     "[--capture DIR] [--help]\n");
+                     "[--capture DIR] [--capture-carry DIR] [--help]\n");
         return 2;
     }
     if (command_line.show_help) {
         std::printf("NeuralWorld Desktop World Viewer\n"
                     "Options:\n"
-                    "  --frames N   exit after N rendered frames\n"
-                    "  --capture D  run a deterministic capture sequence into D\n"
-                    "  --help       show this help\n");
+                    "  --frames N        exit after N rendered frames\n"
+                    "  --capture D       Stage 04.3-W.1 capture sequence into D\n"
+                    "  --capture-carry D Stage 04.4 pickup/drop capture into D\n"
+                    "  --help            show this help\n");
         return 0;
     }
 
@@ -582,7 +731,7 @@ int main(int argc, char** argv) {
         shutdown();
         return 1;
     }
-    window = SDL_CreateWindow("NeuralWorld - Stage 04.3-W.1", kWindowWidth,
+    window = SDL_CreateWindow("NeuralWorld - Stage 04.4", kWindowWidth,
                               kWindowHeight, SDL_WINDOW_RESIZABLE);
     if (window == nullptr) {
         std::fprintf(stderr, "Window creation failed: %s\n", SDL_GetError());
@@ -640,6 +789,8 @@ int main(int argc, char** argv) {
         std::uint64_t rendered_tick = ~static_cast<std::uint64_t>(0);
         nw::OrganismId selected{};
         bool has_selection = false;
+        int manual_action = 0;    // 0 Pickup, 1 Drop
+        int manual_direction = 2; // E
 
         auto select_at_cell = [&](int cell_x, int cell_y) {
             nw::OrganismId found{};
@@ -675,7 +826,8 @@ int main(int argc, char** argv) {
             ImGui::BeginChild("##controls", ImVec2(kControlPanelWidth, 0.0F),
                               ImGuiChildFlags_Borders);
             draw_control_panel(runner, world_view, world_ready, selected,
-                               has_selection, action_error, render_error);
+                               has_selection, manual_action, manual_direction,
+                               action_error, render_error);
             ImGui::EndChild();
             ImGui::SameLine();
             ImGui::BeginChild("##world", ImVec2(0.0F, 0.0F),
@@ -752,6 +904,293 @@ int main(int argc, char** argv) {
             }
             return positions;
         };
+
+        auto execute_action = [&](nw::ActionKind action,
+                                  nw::MoveDir direction) -> bool {
+            nw::ActionCommand command{};
+            command.move = direction;
+            command.action = action;
+            if (!runner.queue_manual_command(selected, command)) {
+                action_error = "Manual command was not queued.";
+                return false;
+            }
+            std::string error;
+            if (!runner.step(error)) {
+                action_error = error;
+                return false;
+            }
+            action_error.clear();
+            return true;
+        };
+
+        auto advance_until_adjacent = [&](nw::OrganismId& id,
+                                          nw::MoveDir& direction,
+                                          nw::ItemId& item, int& x,
+                                          int& y) -> bool {
+            for (int i = 0; i < 8000; ++i) {
+                if (find_adjacent_ground_item(runner, id, direction, item, x,
+                                              y)) {
+                    return true;
+                }
+                std::string error;
+                if (!runner.step(error)) {
+                    return false;
+                }
+            }
+            return false;
+        };
+
+        auto direction_index = [](nw::MoveDir direction) -> int {
+            for (std::size_t i = 0; i < kManualDirections.size(); ++i) {
+                if (kManualDirections[i] == direction) {
+                    return static_cast<int>(i);
+                }
+            }
+            return 0;
+        };
+
+        if (command_line.capture.enabled &&
+            command_line.capture.carry_scenario) {
+            std::error_code directory_error;
+            std::filesystem::create_directories(
+                command_line.capture.directory, directory_error);
+            if (directory_error) {
+                std::fprintf(stderr, "cannot create capture directory: %s\n",
+                             directory_error.message().c_str());
+                return 1;
+            }
+            const std::string prefix = command_line.capture.directory + "/";
+            const std::uint64_t initial_hash =
+                runner.simulation().state_hash();
+
+            render_frame();
+            render_frame();
+            log_scene("initial");
+            if (!save_screenshot(renderer, prefix + "01_initial_world.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            nw::OrganismId target{};
+            nw::MoveDir pickup_dir = nw::MoveDir::None;
+            nw::ItemId item{};
+            int item_x = 0;
+            int item_y = 0;
+            if (!advance_until_adjacent(target, pickup_dir, item, item_x,
+                                        item_y)) {
+                std::fprintf(stderr,
+                             "no organism became adjacent to a ground item\n");
+                return 1;
+            }
+            runner.pause();
+            const nw::Organism* organism =
+                runner.simulation().organism(target);
+            const nw::Body* body =
+                organism == nullptr
+                    ? nullptr
+                    : runner.simulation().world().body(organism->body);
+            if (body == nullptr) {
+                std::fprintf(stderr, "selected organism body missing\n");
+                return 1;
+            }
+            select_at_cell(body->x + 1, body->y + 1);
+            world_view.focus_on_cell(body->x + 1, body->y + 1, 16.0);
+            manual_action = 0;
+            manual_direction = direction_index(pickup_dir);
+            render_frame();
+            render_frame();
+            log_scene("before_pickup");
+            std::printf("before_pickup mass=%lld energy=%d fatigue=%d inv=%zu\n",
+                        static_cast<long long>(
+                            runner.simulation().inventory_mass(selected)),
+                        organism->phys.energy, organism->phys.fatigue,
+                        organism->inventory.size());
+            if (!save_screenshot(renderer,
+                                 prefix + "02_selected_before_pickup.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            if (!execute_action(nw::ActionKind::Pickup, pickup_dir)) {
+                std::fprintf(stderr, "manual pickup failed: %s\n",
+                             action_error.c_str());
+                return 1;
+            }
+            organism = runner.simulation().organism(selected);
+            if (organism == nullptr || !organism->inventory.contains(item) ||
+                !runner.simulation().world().item_is_carried(item)) {
+                std::fprintf(stderr, "pickup did not carry the target item\n");
+                return 1;
+            }
+            manual_action = 0;
+            manual_direction = direction_index(pickup_dir);
+            render_frame();
+            render_frame();
+            log_scene("pickup_success");
+            std::printf("pickup_success mass=%lld energy=%d fatigue=%d inv=%zu\n",
+                        static_cast<long long>(
+                            runner.simulation().inventory_mass(selected)),
+                        organism->phys.energy, organism->phys.fatigue,
+                        organism->inventory.size());
+            if (!save_screenshot(renderer, prefix + "03_pickup_success.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            // Blocked Drop (occupied/soil/out-of-bounds). The item must remain
+            // carried and the inventory unchanged.
+            nw::MoveDir blocked_dir = nw::MoveDir::None;
+            int blocked_x = 0;
+            int blocked_y = 0;
+            for (int attempt = 0; attempt < 4000; ++attempt) {
+                organism = runner.simulation().organism(selected);
+                if (organism == nullptr) {
+                    break;
+                }
+                body = runner.simulation().world().body(organism->body);
+                if (body == nullptr) {
+                    break;
+                }
+                if (find_drop_direction(runner.simulation(), *body, false,
+                                        blocked_dir, blocked_x, blocked_y)) {
+                    break;
+                }
+                std::string error;
+                if (!runner.step(error)) {
+                    break;
+                }
+            }
+            if (blocked_dir == nw::MoveDir::None) {
+                std::fprintf(stderr, "no blocked drop target found\n");
+                return 1;
+            }
+            const std::size_t inventory_before_blocked =
+                organism->inventory.size();
+            if (!execute_action(nw::ActionKind::Drop, blocked_dir)) {
+                std::fprintf(stderr, "blocked drop tick failed: %s\n",
+                             action_error.c_str());
+                return 1;
+            }
+            organism = runner.simulation().organism(selected);
+            if (organism == nullptr ||
+                organism->inventory.size() != inventory_before_blocked ||
+                !runner.simulation().world().item_is_carried(item)) {
+                std::fprintf(stderr,
+                             "blocked drop unexpectedly changed inventory\n");
+                return 1;
+            }
+            manual_action = 1;
+            manual_direction = direction_index(blocked_dir);
+            render_frame();
+            render_frame();
+            log_scene("drop_blocked");
+            std::printf("drop_blocked dir=%s cell=%d,%d inv=%zu carried=1\n",
+                        move_dir_name(blocked_dir), blocked_x, blocked_y,
+                        organism->inventory.size());
+            if (!save_screenshot(renderer, prefix + "05_drop_blocked.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            // Successful Drop into a placeable probe cell.
+            organism = runner.simulation().organism(selected);
+            body = organism == nullptr
+                       ? nullptr
+                       : runner.simulation().world().body(organism->body);
+            if (body == nullptr) {
+                std::fprintf(stderr, "organism body missing before drop\n");
+                return 1;
+            }
+            nw::MoveDir drop_dir = nw::MoveDir::None;
+            int drop_x = 0;
+            int drop_y = 0;
+            if (!find_drop_direction(runner.simulation(), *body, true,
+                                     drop_dir, drop_x, drop_y)) {
+                std::fprintf(stderr, "no placeable drop target found\n");
+                return 1;
+            }
+            if (!execute_action(nw::ActionKind::Drop, drop_dir)) {
+                std::fprintf(stderr, "successful drop failed: %s\n",
+                             action_error.c_str());
+                return 1;
+            }
+            nw::ItemId landed{};
+            if (!runner.simulation().world().item_at(drop_x, drop_y,
+                                                     &landed) ||
+                landed.slot != item.slot ||
+                landed.generation != item.generation ||
+                runner.simulation().world().item_is_carried(item)) {
+                std::fprintf(stderr, "drop did not place the same ItemId\n");
+                return 1;
+            }
+            manual_action = 1;
+            manual_direction = direction_index(drop_dir);
+            render_frame();
+            render_frame();
+            log_scene("drop_success");
+            std::printf("drop_success dir=%s cell=%d,%d inv=%zu\n",
+                        move_dir_name(drop_dir), drop_x, drop_y,
+                        runner.simulation().organism(selected)
+                            ->inventory.size());
+            if (!save_screenshot(renderer, prefix + "04_drop_success.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            // Pick the same item back up, then make a loaded Move to expose
+            // load energy/fatigue costs.
+            if (!execute_action(nw::ActionKind::Pickup, drop_dir)) {
+                std::fprintf(stderr, "re-pickup failed: %s\n",
+                             action_error.c_str());
+                return 1;
+            }
+            organism = runner.simulation().organism(selected);
+            body = organism == nullptr
+                       ? nullptr
+                       : runner.simulation().world().body(organism->body);
+            if (body == nullptr) {
+                std::fprintf(stderr, "organism body missing before move\n");
+                return 1;
+            }
+            nw::MoveDir move_dir = nw::MoveDir::None;
+            if (!find_move_direction(runner.simulation(), *body,
+                                     organism->body, move_dir)) {
+                std::fprintf(stderr, "no placeable move direction found\n");
+                return 1;
+            }
+            const std::int64_t mass = runner.simulation().inventory_mass(
+                selected);
+            const nw::Milli energy_before = organism->phys.energy;
+            const nw::Milli fatigue_before = organism->phys.fatigue;
+            if (!execute_action(nw::ActionKind::Move, move_dir)) {
+                std::fprintf(stderr, "loaded move failed: %s\n",
+                             action_error.c_str());
+                return 1;
+            }
+            organism = runner.simulation().organism(selected);
+            render_frame();
+            render_frame();
+            log_scene("mass_and_costs");
+            std::printf(
+                "mass_and_costs dir=%s mass=%lld energy=%d->%d "
+                "fatigue=%d->%d\n",
+                move_dir_name(move_dir), static_cast<long long>(mass),
+                energy_before, organism->phys.energy, fatigue_before,
+                organism->phys.fatigue);
+            if (!save_screenshot(renderer, prefix + "06_mass_and_costs.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            (void)initial_hash;
+            return 0;
+        }
 
         if (command_line.capture.enabled) {
             std::error_code directory_error;

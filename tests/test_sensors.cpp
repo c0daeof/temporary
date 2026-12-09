@@ -534,6 +534,6 @@ TEST(sensors_carried_items_are_not_directional_probes) {
     CHECK_EQ(sensors.item_present[dir_index(MoveDir::E)], 0U);
     CHECK_EQ(sensors.carried_items, 1U);
     CHECK_EQ(sensors.carried_mass, 200);
-    CHECK_EQ(sensors.max_carry_mass, 0);
+    CHECK_EQ(sensors.max_carry_mass, nw::kDefaultPhysiologyTuning.base_carry_mass);
     CHECK(!world.item_at(east.first, east.second, nullptr));
 }
