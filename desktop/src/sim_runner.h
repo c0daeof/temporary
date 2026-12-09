@@ -7,6 +7,7 @@
 
 #include "neuralworld/item.h"
 #include "neuralworld/simulation_session.h"
+#include "neuralworld/snapshot.h"
 #include "wander_controller.h"
 
 namespace nw::desktop {
@@ -91,6 +92,16 @@ public:
     // Resolves a world cell to the organism whose 3x3 body covers it. Read-only
     // and deterministic; returns false when the cell is empty.
     bool organism_at_cell(int x, int y, OrganismId& out) const;
+
+    // Read-only Snapshot v2 diagnostics. Calls Core snapshot_measure on the
+    // underlying session without mutating it. No save/load UI is provided.
+    struct SnapshotDiagnostics {
+        std::uint16_t format_version = kCurrentSnapshotFormatVersion;
+        bool measure_ok = false;
+        std::uint64_t size = 0;
+        SnapshotError error = SnapshotError::InvalidSession;
+    };
+    SnapshotDiagnostics snapshot_diagnostics() const;
 
     const Simulation& simulation() const { return session_.simulation(); }
     const std::vector<OrganismId>& organism_ids() const { return organism_ids_; }

@@ -61,8 +61,8 @@ fatigue-dependent Move cost, Active Rest и отображение новых м
 Viewer. Реализован, прошёл независимый аудит и проверку Windows Runtime,
 принят.
 
-Stage 04.6: [`STAGE_04_6_DESIGN.md`](STAGE_04_6_DESIGN.md) — Snapshot v2
-(design freeze): единственный формат v2, полный item/inventory/fatigue/tuning/
-controller state, atomic restore с полной заменой target (любое прежнее
-содержимое; при ошибке target неизменен), v1 только отклоняется. Реализация не
-начата.
+Stage 04.6: [`STAGE_04_6_DESIGN.md`](STAGE_04_6_DESIGN.md) — Snapshot v2:
+единственный формат v2, полный item/inventory/fatigue/tuning/controller state,
+atomic restore с полной заменой target (любое прежнее содержимое; при ошибке
+target неизменен), v1 только отклоняется. Реализован, ожидает независимого
+аудита и проверки владельцем; commit не создавался.

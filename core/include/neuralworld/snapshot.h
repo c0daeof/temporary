@@ -6,6 +6,10 @@
 
 namespace nw {
 
+// Current on-disk format written by snapshot_write and accepted by
+// snapshot_validate/snapshot_restore. Snapshot v1 is not supported.
+inline constexpr std::uint16_t kCurrentSnapshotFormatVersion = 2;
+
 class SimulationSession;
 
 enum class SnapshotError : std::uint8_t {
@@ -52,11 +56,11 @@ struct SnapshotSource {
 };
 
 struct SnapshotInfo {
-    std::uint16_t format_version = 1;
+    std::uint16_t format_version = kCurrentSnapshotFormatVersion;
     std::uint16_t factory_kind = 0;
     std::uint16_t reserved = 0;
-    std::uint32_t input_schema_version = 1;
-    std::uint32_t output_schema_version = 1;
+    std::uint32_t input_schema_version = 2;
+    std::uint32_t output_schema_version = 2;
     std::uint32_t world_width = 0;
     std::uint32_t world_height = 0;
     std::uint32_t cell_count = 0;

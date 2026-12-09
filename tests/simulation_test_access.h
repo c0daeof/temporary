@@ -22,6 +22,14 @@ struct SimulationTestAccess {
         }
     }
 
+    static void set_state(Simulation& sim, std::uint32_t slot,
+                          std::uint8_t state) {
+        if (slot < nw::kMaxOrganisms) {
+            sim.organism_slots_[slot].state =
+                static_cast<Simulation::SlotState>(state);
+        }
+    }
+
     static Status run_move_phase(
         Simulation& sim,
         const std::array<ActionCommand, nw::kMaxOrganisms>& commands,

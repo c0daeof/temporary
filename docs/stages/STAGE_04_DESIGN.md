@@ -1025,13 +1025,12 @@ Stage 04.2 transitional behavior:
 - обязательное диагностическое чтение v1 не проектируется;
 - Stage 04.2 v1 guard — временная мера до v2, а не обещание совместимости.
 
-### 6.4 Snapshot v2 design details
+### 6.4 Snapshot v2 implementation details
 
-Предлагаемая стратегия:
+Реализованная стратегия:
 
-- новый `format_version = 2`;
-- новый header (например, 128 B) с `item_section_size` и явными размерами
-  секций;
+- `format_version = 2`;
+- header 128 B с `item_section_size` и явными размерами секций;
 - порядок секций:
   1. World cells/body slots;
   2. Item section (ground items);
@@ -1040,10 +1039,13 @@ Stage 04.2 transitional behavior:
   5. Footer CRC;
 - header schema versions = 2;
 - total/section sizes проверяются в u64;
-- item section: active_items + `kMaxItems` item slots;
-- simulation section: расширенный organism payload и tuning;
-- controller section: новые размеры network arrays;
-- footer CRC покрывает все байты до footer.
+- item section: active_items + `kMaxItems` item slots (4868 B);
+- simulation section: расширенный organism payload и tuning (2880 B);
+- controller section: schema2, capacity 96/192 (136096 B);
+- world section: 1364 B + cell_count;
+- footer CRC покрывает все байты до footer;
+- Restore: staging session + atomic member swap; target может быть любым
+  (default/initialized/populated/другие dims), при ошибке target неизменен.
 
 Совместимость:
 
@@ -1057,25 +1059,26 @@ Stage 04.2 transitional behavior:
   поддержку v1 после Stage 04.6;
 - старые v1 snapshots не считаются валидными для Stage 04 restore.
 
-Точные offsets/размеры v2 зафиксированы в design freeze
-[`STAGE_04_6_DESIGN.md`](STAGE_04_6_DESIGN.md). Формат v1 не меняется; v1
-reader/writer/миграция/конвертер не реализуются.
+Точные offsets/размеры v2 — в
+[`STAGE_04_6_DESIGN.md`](STAGE_04_6_DESIGN.md). Snapshot v2 реализован; формат
+v1 не менялся, v1 reader/writer/миграция/конвертер отсутствуют.
 
-### 6.5 Snapshot/restore tests
+### 6.5 Snapshot/restore tests (implemented)
 
-Нужны:
+Реализованы в `tests/test_snapshot.cpp`, `tests/test_snapshot_restore.cpp`,
+`tests/test_snapshot_replay.cpp`:
 
-- v2 roundtrip empty world с items;
-- v2 roundtrip с inventory/fatigue/decay;
-- v2 header/CRC/section validation;
+- v2 roundtrip empty/populated world с items;
+- v2 roundtrip с inventory/fatigue/decay/schema2;
+- v2 header/CRC/section/offset validation;
 - v1 rejection; no legacy reader/writer and no migration;
 - restore на tick N и продолжение;
 - hash after restore;
-- corrupted item/inventory/freshness;
-- source mutation и atomicity;
+- corrupted item/inventory/ownership/controller;
+- source mutation, truncation, IO error и atomicity;
 - restore в любой target (default/initialized/populated/different dims):
   полная замена; при ошибке target unchanged;
-- snapshot replay tests обновляются для v2.
+- snapshot replay tests для v2.
 
 ### 6.6 Desktop read-only access
 

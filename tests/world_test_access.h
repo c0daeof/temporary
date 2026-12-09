@@ -25,6 +25,22 @@ struct WorldTestAccess {
         }
     }
 
+    static void set_state(World& world, std::uint32_t slot,
+                          std::uint8_t state) {
+        if (slot < nw::kMaxBodies) {
+            world.body_slots_[slot].state =
+                static_cast<World::SlotState>(state);
+        }
+    }
+
+    static void set_item_state(World& world, std::uint32_t slot,
+                               std::uint8_t state) {
+        if (slot < nw::kMaxItems) {
+            world.item_slots_[slot].state =
+                static_cast<World::SlotState>(state);
+        }
+    }
+
     static void set_item_carried(World& world, nw::ItemId id, bool carried) {
         if (id.is_valid() && id.slot < nw::kMaxItems) {
             World::ItemSlot& slot = world.item_slots_[id.slot];

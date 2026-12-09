@@ -1,11 +1,16 @@
-# Stage 04.6 — Snapshot v2 Design Freeze
+# Stage 04.6 — Snapshot v2 (Design + Implementation)
 
-**Статус:** DESIGN FROZEN. Реализация не начата. Commit не создавался.
-Snapshot v2 становится единственным актуальным форматом; v1 reader/writer,
-миграция, конвертер и диагностическое чтение v1 не реализуются.
+**Статус:** реализован, ожидает независимого аудита и проверки владельцем.
+Commit не создавался. Snapshot v2 — единственный актуальный формат; v1
+reader/writer, миграция, конвертер и диагностическое чтение v1 отсутствуют.
 
-Документ основан на аудите реальных исходников commit
-`f1a223a5d101d38f67746bbb64aa0663ab5c4a15` (Stage 04.5).
+Документ основан на аудите real code commit
+`f1a223a5d101d38f67746bbb64aa0663ab5c4a15` (Stage 04.5). Реализация:
+`core/src/snapshot.cpp`, публичный API `core/include/neuralworld/snapshot.h`
+не изменён по сигнатурам; `SnapshotInfo::format_version` default = 2; добавлен
+`kCurrentSnapshotFormatVersion=2`. Тесты: `tests/test_snapshot.cpp`,
+`tests/test_snapshot_restore.cpp`, `tests/test_snapshot_replay.cpp`,
+`desktop/tests/test_sim_runner.cpp`.
 
 ## 1. Аудит текущего состояния
 
@@ -551,6 +556,10 @@ TOCTOU между validate и apply отсутствует. `snapshot_validate` 
   header.
 
 ## 5. Тестовая матрица
+
+Матрица реализована в `tests/test_snapshot.cpp` (формат/поля/размеры),
+`tests/test_snapshot_restore.cpp` (validation/restore/atomicity/corruption) и
+`tests/test_snapshot_replay.cpp` (per-tick replay). Ниже — целевая матрица.
 
 | # | Категория | Сценарий | Ожидание |
 |---:|---|---|---|

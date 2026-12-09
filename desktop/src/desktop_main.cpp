@@ -103,6 +103,31 @@ const char* item_kind_name(nw::ItemKind kind) {
     }
     return "?";
 }
+const char* snapshot_error_name(nw::SnapshotError error) {
+    switch (error) {
+    case nw::SnapshotError::None: return "ok";
+    case nw::SnapshotError::InvalidArgument: return "invalid argument";
+    case nw::SnapshotError::InvalidSession: return "invalid session";
+    case nw::SnapshotError::IoError: return "I/O error";
+    case nw::SnapshotError::InvalidMagic: return "invalid magic";
+    case nw::SnapshotError::UnsupportedVersion: return "unsupported version";
+    case nw::SnapshotError::UnsupportedFactory: return "unsupported factory";
+    case nw::SnapshotError::Truncated: return "truncated";
+    case nw::SnapshotError::BadChecksum: return "bad checksum";
+    case nw::SnapshotError::SchemaMismatch: return "schema mismatch";
+    case nw::SnapshotError::InvalidWorld: return "invalid world";
+    case nw::SnapshotError::InvalidOrganism: return "invalid organism";
+    case nw::SnapshotError::InvalidNetwork: return "invalid network";
+    case nw::SnapshotError::InvalidBinding: return "invalid binding";
+    case nw::SnapshotError::TargetMismatch: return "target mismatch";
+    case nw::SnapshotError::SourceChanged: return "source changed";
+    case nw::SnapshotError::HashMismatch: return "hash mismatch";
+    case nw::SnapshotError::InvalidSource: return "invalid source";
+    case nw::SnapshotError::SourceSizeMismatch: return "source size mismatch";
+    case nw::SnapshotError::SourceNotSeekable: return "source not seekable";
+    }
+    return "?";
+}
 
 constexpr std::array<nw::MoveDir, 8> kManualDirections{
     nw::MoveDir::N, nw::MoveDir::NE, nw::MoveDir::E, nw::MoveDir::SE,
@@ -357,6 +382,19 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
     std::snprintf(hash_text, sizeof(hash_text), "%016" PRIX64,
                   simulation.state_hash());
     draw_status_row("State hash", hash_text);
+
+    ImGui::TextDisabled("SNAPSHOT");
+    const nw::desktop::SimulationRunner::SnapshotDiagnostics snapshot =
+        runner.snapshot_diagnostics();
+    draw_status_row("Format",
+                    "v" + std::to_string(snapshot.format_version));
+    if (snapshot.measure_ok) {
+        draw_status_row("Measure", std::to_string(snapshot.size) + " bytes");
+    } else {
+        draw_status_row("Measure", std::string("unavailable: ") +
+                                       snapshot_error_name(snapshot.error));
+    }
+    ImGui::TextDisabled("Save/Load UI is not part of Stage 04.6.");
 
     ImGui::Spacing();
     ImGui::Separator();

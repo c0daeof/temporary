@@ -426,6 +426,17 @@ void SimulationRunner::set_max_ticks_per_frame(std::uint32_t value) {
     max_ticks_per_frame_ = std::clamp<std::uint32_t>(value, 1U, kMaxTicksPerFrame);
 }
 
+SimulationRunner::SnapshotDiagnostics SimulationRunner::snapshot_diagnostics()
+    const {
+    SnapshotDiagnostics diagnostics{};
+    std::uint64_t size = 0;
+    diagnostics.error = nw::snapshot_measure(session_, size);
+    diagnostics.measure_ok = diagnostics.error == SnapshotError::None;
+    diagnostics.size = diagnostics.measure_ok ? size : 0;
+    diagnostics.format_version = kCurrentSnapshotFormatVersion;
+    return diagnostics;
+}
+
 std::size_t SimulationRunner::alive_organism_count() const {
     std::size_t count = 0;
     for (const OrganismId id : organism_ids_) {

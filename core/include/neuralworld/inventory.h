@@ -10,6 +10,7 @@
 namespace nw {
 
 struct InventoryTestAccess;
+struct SnapshotAccess;
 
 inline constexpr std::uint8_t kInventoryCapacity = 4;
 
@@ -83,6 +84,7 @@ public:
 
 private:
     friend struct InventoryTestAccess;
+    friend struct SnapshotAccess;
 
     std::array<ItemId, kInventoryCapacity> slots_{};
 };

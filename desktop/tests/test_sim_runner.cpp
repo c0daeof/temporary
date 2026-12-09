@@ -1054,6 +1054,32 @@ void test_wander_does_not_eat_or_rest_autonomously() {
           "autonomous movement changed Food quantity");
 }
 
+void test_snapshot_diagnostics_are_read_only() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const std::uint64_t before = runner.simulation().state_hash();
+    const nw::desktop::SimulationRunner::SnapshotDiagnostics diagnostics =
+        runner.snapshot_diagnostics();
+    check(diagnostics.format_version == 2,
+          "snapshot diagnostics must report format v2");
+    check(diagnostics.measure_ok,
+          "snapshot measure must succeed for the initialized demo session");
+    check(diagnostics.size == 145340ULL + 256ULL * 128ULL,
+          "snapshot size must match the v2 layout for the demo world");
+    check(runner.simulation().state_hash() == before,
+          "snapshot diagnostics changed the state hash");
+
+    std::string error;
+    for (int i = 0; i < 20; ++i) {
+        check(runner.step(error), "pre-diagnostics step failed");
+    }
+    const std::uint64_t after_steps = runner.simulation().state_hash();
+    check(runner.snapshot_diagnostics().measure_ok,
+          "snapshot measure failed on a populated session");
+    check(runner.simulation().state_hash() == after_steps,
+          "populated snapshot diagnostics changed the state hash");
+}
+
 } // namespace
 
 int main() {
@@ -1087,6 +1113,7 @@ int main() {
     test_rest_at_zero_fatigue_charges_basal_only();
     test_manual_rest_rejected_while_running();
     test_wander_does_not_eat_or_rest_autonomously();
+    test_snapshot_diagnostics_are_read_only();
     if (failures != 0) {
         std::fprintf(stderr, "%d desktop runner check(s) failed\n", failures);
         return 1;
