@@ -895,6 +895,165 @@ void test_manual_command_requires_temporary_source() {
           "manual command was not consumed by one tick");
 }
 
+void test_food_decay_over_ticks_in_demo() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::desktop::SimulationRunner::FoodStats initial = runner.food_stats();
+    check(initial.count > 0, "demo scene has no Food");
+    check(initial.freshness_min == 900, "demo Food must start at freshness 900");
+    check(initial.freshness_avg == 900, "demo Food average must start at 900");
+    check(initial.spoiled == 0, "demo Food must not start spoiled");
+
+    const std::uint64_t initial_hash = runner.simulation().state_hash();
+    std::string error;
+    for (int i = 0; i < 60; ++i) {
+        check(runner.step(error), "decay step failed");
+    }
+    const nw::desktop::SimulationRunner::FoodStats after = runner.food_stats();
+    check(after.count == initial.count, "decay changed the Food count");
+    check(after.freshness_min == 600,
+          "60 ticks at decay 5 must reduce freshness to 600");
+    check(after.freshness_avg == 600, "Food decay must be uniform");
+    check(runner.simulation().state_hash() != initial_hash,
+          "Food decay did not change the state hash");
+}
+
+void test_food_stats_and_move_cost_are_read_only() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const std::uint64_t before = runner.simulation().state_hash();
+    const nw::OrganismId id = runner.organism_ids().front();
+    const std::int64_t cost = runner.predicted_move_energy_cost(id);
+    check(cost >= 20, "predicted move cost must include the base move cost");
+    check(runner.food_stats().count > 0, "Food stats returned no Food");
+    check(runner.simulation().state_hash() == before,
+          "read-only Food/move-cost queries changed the state hash");
+}
+
+void test_manual_rest_through_core() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    std::string error;
+    nw::OrganismId target{};
+    const nw::Organism* organism = nullptr;
+    for (int i = 0; i < 200; ++i) {
+        for (const nw::OrganismId id : runner.organism_ids()) {
+            const nw::Organism* candidate = runner.simulation().organism(id);
+            if (candidate != nullptr && candidate->phys.alive &&
+                candidate->phys.fatigue > 0) {
+                target = id;
+                organism = candidate;
+                break;
+            }
+        }
+        if (organism != nullptr) {
+            break;
+        }
+        check(runner.step(error), "pre-rest step failed");
+    }
+    check(organism != nullptr, "no organism accumulated fatigue");
+    if (organism == nullptr) {
+        return;
+    }
+    const nw::Milli fatigue_before = organism->phys.fatigue;
+    const nw::Milli energy_before = organism->phys.energy;
+    const nw::Body* body = runner.simulation().world().body(organism->body);
+    check(body != nullptr, "target body missing before Rest");
+    if (body == nullptr) {
+        return;
+    }
+    const int bx = body->x;
+    const int by = body->y;
+
+    nw::ActionCommand rest{};
+    rest.move = nw::MoveDir::None;
+    rest.action = nw::ActionKind::Rest;
+    check(runner.queue_manual_command(target, rest),
+          "manual Rest was not queued while paused");
+    check(runner.manual_command_pending(), "manual Rest was not pending");
+    check(runner.step(error), "manual Rest step failed");
+    check(!runner.manual_command_pending(), "manual Rest was not consumed");
+
+    const nw::Organism* after = runner.simulation().organism(target);
+    check(after != nullptr, "target missing after Rest");
+    if (after == nullptr) {
+        return;
+    }
+    const nw::Milli expected_fatigue =
+        fatigue_before > 1000 ? fatigue_before - 1000 : 0;
+    check(after->phys.fatigue == expected_fatigue,
+          "Rest did not recover rest_recovery_per_tick");
+    check(after->phys.energy == energy_before - 20,
+          "Rest did not charge basal + rest energy cost");
+    const nw::Body* after_body =
+        runner.simulation().world().body(after->body);
+    check(after_body != nullptr, "target body missing after Rest");
+    if (after_body != nullptr) {
+        check(after_body->x == bx && after_body->y == by,
+              "Rest moved the organism");
+    }
+}
+
+void test_rest_at_zero_fatigue_charges_basal_only() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::OrganismId id = runner.organism_ids().front();
+    const nw::Organism* organism = runner.simulation().organism(id);
+    check(organism != nullptr, "selected organism missing");
+    if (organism == nullptr) {
+        return;
+    }
+    check(organism->phys.fatigue == 0, "fresh organism must start at zero fatigue");
+    const nw::Milli energy_before = organism->phys.energy;
+
+    nw::ActionCommand rest{};
+    rest.move = nw::MoveDir::None;
+    rest.action = nw::ActionKind::Rest;
+    check(runner.queue_manual_command(id, rest), "manual Rest was rejected");
+    std::string error;
+    check(runner.step(error), "manual Rest step failed");
+
+    const nw::Organism* after = runner.simulation().organism(id);
+    check(after != nullptr, "selected organism missing after Rest");
+    if (after != nullptr) {
+        check(after->phys.fatigue == 0, "zero-fatigue Rest changed fatigue");
+        check(after->phys.energy == energy_before - 10,
+              "zero-fatigue Rest charged more than basal");
+    }
+}
+
+void test_manual_rest_rejected_while_running() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::OrganismId id = runner.organism_ids().front();
+    runner.start();
+    nw::ActionCommand rest{};
+    rest.move = nw::MoveDir::None;
+    rest.action = nw::ActionKind::Rest;
+    check(!runner.queue_manual_command(id, rest),
+          "manual Rest was accepted while running");
+    check(!runner.manual_command_pending(),
+          "rejected Rest left the queue non-empty");
+    runner.pause();
+}
+
+void test_wander_does_not_eat_or_rest_autonomously() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const std::size_t ground_food_before = runner.ground_food_count();
+    const std::uint64_t units_before = runner.ground_food_total_quantity();
+    std::string error;
+    for (int i = 0; i < 150; ++i) {
+        check(runner.step(error), "autonomous step failed");
+    }
+    check(runner.inventory_item_count() == 0,
+          "WanderController caused an autonomous Pickup");
+    check(runner.ground_food_count() == ground_food_before,
+          "WanderController caused an autonomous Eat");
+    check(runner.ground_food_total_quantity() == units_before,
+          "autonomous movement changed Food quantity");
+}
+
 } // namespace
 
 int main() {
@@ -922,6 +1081,12 @@ int main() {
     test_manual_command_requires_temporary_source();
     test_manual_command_rejected_while_running();
     test_start_clears_pending_manual_command();
+    test_food_decay_over_ticks_in_demo();
+    test_food_stats_and_move_cost_are_read_only();
+    test_manual_rest_through_core();
+    test_rest_at_zero_fatigue_charges_basal_only();
+    test_manual_rest_rejected_while_running();
+    test_wander_does_not_eat_or_rest_autonomously();
     if (failures != 0) {
         std::fprintf(stderr, "%d desktop runner check(s) failed\n", failures);
         return 1;

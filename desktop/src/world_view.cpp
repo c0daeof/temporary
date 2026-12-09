@@ -19,11 +19,32 @@ constexpr ImU32 kOrganismBorder = IM_COL32(255, 214, 140, 255);
 
 constexpr ImU32 kFoodFill = IM_COL32(86, 190, 92, 255);
 constexpr ImU32 kFoodBorder = IM_COL32(176, 235, 152, 255);
+constexpr ImU32 kFoodSpoiledFill = IM_COL32(120, 92, 46, 255);
+constexpr ImU32 kFoodSpoiledBorder = IM_COL32(170, 140, 96, 255);
 
 constexpr ImU32 kMaterialFill = IM_COL32(120, 150, 205, 255);
 constexpr ImU32 kMaterialBorder = IM_COL32(186, 208, 244, 255);
 
 constexpr ImU32 kCaveBorder = IM_COL32(96, 120, 140, 200);
+
+ImU32 mix_color(ImU32 fresh, ImU32 spoiled, std::uint32_t freshness) {
+    const std::uint32_t t = std::min<std::uint32_t>(freshness, 1000U);
+    const std::uint32_t inv = 1000U - t;
+    const std::uint32_t fr = (fresh >> 0) & 0xFFU;
+    const std::uint32_t fg = (fresh >> 8) & 0xFFU;
+    const std::uint32_t fb = (fresh >> 16) & 0xFFU;
+    const std::uint32_t fa = (fresh >> 24) & 0xFFU;
+    const std::uint32_t sr = (spoiled >> 0) & 0xFFU;
+    const std::uint32_t sg = (spoiled >> 8) & 0xFFU;
+    const std::uint32_t sb = (spoiled >> 16) & 0xFFU;
+    const std::uint32_t sa = (spoiled >> 24) & 0xFFU;
+    const std::uint32_t r = (fr * t + sr * inv) / 1000U;
+    const std::uint32_t g = (fg * t + sg * inv) / 1000U;
+    const std::uint32_t b = (fb * t + sb * inv) / 1000U;
+    const std::uint32_t a = (fa * t + sa * inv) / 1000U;
+    return IM_COL32(static_cast<int>(r), static_cast<int>(g),
+                    static_cast<int>(b), static_cast<int>(a));
+}
 
 std::array<std::uint8_t, 4> cell_color(CellType cell) {
     return cell == CellType::Soil ? kSoilColor : kEmptyColor;
@@ -297,10 +318,16 @@ WorldViewPick WorldView::draw(const Simulation& simulation,
             item_max.y = item_min.y + 1.0F;
         }
         const bool food = item->value.category == ItemCategory::Food;
-        draw_list->AddRectFilled(item_min, item_max,
-                                 food ? kFoodFill : kMaterialFill);
-        draw_list->AddRect(item_min, item_max,
-                           food ? kFoodBorder : kMaterialBorder);
+        const ImU32 fill =
+            food ? mix_color(kFoodFill, kFoodSpoiledFill,
+                             item->value.freshness)
+                 : kMaterialFill;
+        const ImU32 border =
+            food ? mix_color(kFoodBorder, kFoodSpoiledBorder,
+                             item->value.freshness)
+                 : kMaterialBorder;
+        draw_list->AddRectFilled(item_min, item_max, fill);
+        draw_list->AddRect(item_min, item_max, border);
     }
 
     for (const OrganismId id : organism_ids) {

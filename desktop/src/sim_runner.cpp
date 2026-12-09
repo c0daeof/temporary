@@ -37,7 +37,7 @@ ItemValue demo_food() {
     value.unit_mass = 120;
     value.unit_nutrition = 4000;
     value.freshness = 900;
-    value.decay_per_tick = 0;
+    value.decay_per_tick = 5;
     return value;
 }
 
@@ -507,6 +507,52 @@ std::int64_t SimulationRunner::total_carried_mass() const {
         total += mass;
     }
     return total;
+}
+
+SimulationRunner::FoodStats SimulationRunner::food_stats() const {
+    const World& world = simulation().world();
+    FoodStats stats{};
+    std::uint64_t freshness_sum = 0;
+    std::uint32_t freshness_min = 1000;
+    for (std::uint32_t slot = 0; slot < world.item_capacity(); ++slot) {
+        ItemId id{};
+        if (!world.item_id_at_slot(slot, id)) {
+            continue;
+        }
+        const Item* item = world.item(id);
+        if (item == nullptr || item->value.category != ItemCategory::Food) {
+            continue;
+        }
+        ++stats.count;
+        const std::uint32_t freshness = item->value.freshness;
+        freshness_sum += freshness;
+        if (freshness < freshness_min) {
+            freshness_min = freshness;
+        }
+        if (freshness == 0) {
+            ++stats.spoiled;
+        }
+    }
+    if (stats.count == 0) {
+        return stats;
+    }
+    stats.freshness_min = freshness_min;
+    stats.freshness_avg = static_cast<std::uint32_t>(
+        freshness_sum / static_cast<std::uint64_t>(stats.count));
+    return stats;
+}
+
+std::int64_t SimulationRunner::predicted_move_energy_cost(
+    OrganismId organism) const {
+    const Organism* self = simulation().organism(organism);
+    if (self == nullptr || !self->phys.alive) {
+        return 0;
+    }
+    const std::int64_t mass = simulation().inventory_mass(organism);
+    const Milli carried = static_cast<Milli>(std::min<std::int64_t>(
+        mass, static_cast<std::int64_t>(kMaxPhysiologyMilli)));
+    return nw::movement_energy_cost(self->phys, simulation().physiology_tuning(),
+                                    carried);
 }
 
 bool SimulationRunner::organism_at_cell(int x, int y, OrganismId& out) const {

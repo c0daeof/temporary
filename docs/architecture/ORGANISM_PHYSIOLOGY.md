@@ -94,11 +94,12 @@ kMaxPhysiologyMilli = 1000000; // 1000.0, provisional cap
 | `move_cost_per_tick` | milli/tick | 0..1 000 000 | стоимость успешного movement step | оплачивается только при moved=1; blocked/None — нет |
 
 Значения по умолчанию: `100000, 100000, 80000, 100000, 10, 50, 10, 20`.
-Extended-поля (Stage 04.2/04.4): `max_fatigue=100000`, `initial_fatigue=0`,
-`fatigue_per_move=0`, `fatigue_per_carried_mass=10`,
+Extended-поля (Stage 04.2/04.4/04.5): `max_fatigue=100000`, `initial_fatigue=0`,
+`fatigue_per_move=100`, `fatigue_per_carried_mass=10`,
 `fatigue_recovery_per_tick=10`, `carry_cost_per_mass=10`,
 `eat_action_cost=0`, `base_carry_mass=2000`, `pickup_action_cost=5`,
-`drop_action_cost=5`.
+`drop_action_cost=5`, `fatigue_cost_at_max=100`,
+`rest_energy_cost_per_tick=10`, `rest_recovery_per_tick=1000`.
 Все значения **provisional** и не являются экспериментально подтверждёнными
 биологическими константами. Валидация: неотрицательность, `max > 0`,
 `max <= kMaxPhysiologyMilli`, `initial_* <= max_*`, `initial_health > 0`,
@@ -107,30 +108,39 @@ Extended-поля (Stage 04.2/04.4): `max_fatigue=100000`, `initial_fatigue=0`,
 ## 5. Физиология: формулы и порядок
 
 `advance_physiology(phys, tuning, activity_cost_milli = 0,
-carried_mass_milli = 0, moved = false)` для живого организма:
+carried_mass_milli = 0, moved = false, resting = false)` для живого организма:
 
 1. `cost = basal_cost_per_tick + max(0, activity_cost_milli)`;
-   при `moved && carried_mass > 0` добавляется
-   `milli_mul_div(carried_mass, carry_cost_per_mass, kMilliPerUnit)`;
+   при `moved` добавляется полный Move-component
+   `movement_energy_cost(phys, tuning, carried_mass)`:
+   `move_cost_per_tick + carry_cost_per_mass * carried_mass / 1000 +
+   fatigue_cost_at_max * fatigue_before / max_fatigue` (integer truncation,
+   fatigue_before — до прироста этого tick);
 2. `energy = clamp(energy - cost, 0, max_energy)`;
 3. `damage = (energy == 0) ? starvation_damage_per_tick : 0`;
    `regen = (energy > 0) ? regeneration_per_tick : 0`;
    `health = clamp(health - damage + regen, 0, max_health)`;
    (регенерация и starvation взаимоисключающие; если энергия стала нулём из-за
    расхода, starvation применяется в этом же тике);
-4. `moved`: `fatigue += fatigue_per_move +
-   milli_mul_div(carried_mass, fatigue_per_carried_mass, kMilliPerUnit)`
-   (кламп по max_fatigue); иначе `fatigue -= fatigue_recovery_per_tick`
-   (кламп по 0);
+4. fatigue:
+   - `moved`: `fatigue += fatigue_per_move +
+     milli_mul_div(carried_mass, fatigue_per_carried_mass, kMilliPerUnit)`
+     (кламп по max_fatigue);
+   - `resting`: `fatigue -= rest_recovery_per_tick` (кламп по 0), **заменяет**
+     пассивное восстановление;
+   - иначе: `fatigue -= fatigue_recovery_per_tick` (кламп по 0);
 5. `age_ticks++` с насыщением на `UINT64_MAX`;
 6. если `health == 0`: `alive = false`.
 
-- `activity_cost_milli` — явный параметр. Полный tick передаёт
-  `move_cost_per_tick` при успешном Move, `eat_action_cost`/`pickup_action_cost`/
-  `drop_action_cost` при успешном Eat/Pickup/Drop, иначе 0. Неудачные действия
+- `activity_cost_milli` — явный параметр action cost. Полный tick передаёт
+  `eat_action_cost`/`pickup_action_cost`/`drop_action_cost`/
+  `rest_energy_cost_per_tick` при успешном действии и 0 для Move/no-op; Move
+  cost (base + carry + fatigue) считается внутри physiology. Неудачные действия
   не начисляют action cost; basal применяется всегда.
-- Load energy/fatigue начисляются только при успешном Move; Pickup/Drop не
-  считаются перемещением.
+- Rest успешен только при `fatigue > 0`; при нулевой fatigue это no-op без
+  `rest_energy_cost_per_tick`.
+- Load energy/fatigue и fatigue-dependent cost начисляются только при успешном
+  Move; Pickup/Drop/Rest не считаются перемещением.
 - Отрицательное `activity_cost_milli` трактуется как 0.
 - Basal cost списывается каждый living tick.
 - Мёртвый организм не обновляется: энергия, здоровье и возраст не меняются.
@@ -195,3 +205,17 @@ Sense → Decide → Move → Physiology → Death marking → Removal → tick 
 при health=0, intent сбрасывается, тело удаляется после всех physiology
 обновлений. RNG/шум/нейросети/генетика/размножение/среда не реализованы.
 `World` physics не изменялась.
+
+## 10. Состояние после Stage 04.5
+
+- Fatigue растёт только от успешного Move (`fatigue_per_move` + carried mass) и
+  увеличивает стоимость следующего успешного Move через `fatigue_cost_at_max`.
+- Active Rest (`ActionKind::Rest`) при `fatigue > 0` восстанавливает
+  `rest_recovery_per_tick`, платит `rest_energy_cost_per_tick` сверх basal и
+  заменяет пассивное `fatigue_recovery_per_tick`; при `fatigue == 0` — no-op.
+- Food Decay (`freshness = max(0, freshness - decay_per_tick)`) выполняется в
+  Simulation после interactions, до physiology; ground и carried Food
+  обрабатываются одинаково.
+- Starvation/regeneration/age/death и Death Inventory не изменены.
+- Новые расчётные helper'ы (`carry_energy_cost`, `fatigue_energy_cost`,
+  `movement_energy_cost`) используются и Core physiology, и PC Viewer.

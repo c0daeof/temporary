@@ -937,3 +937,26 @@ TEST(snapshot_noexcept_contract) {
                   "snapshot_write must be noexcept");
     CHECK(true);
 }
+
+TEST(snapshot_v1_rejects_non_default_stage04_5_tuning) {
+    const auto rejects = [](const nw::PhysiologyTuning& tuning) {
+        SimulationSessionConfig config = make_session_config();
+        config.tuning = tuning;
+        SimulationSession session;
+        CHECK(SimulationSession::create(config, session).ok());
+        std::uint64_t size = 4321;
+        CHECK(nw::snapshot_measure(session, size) ==
+              SnapshotError::UnsupportedVersion);
+        CHECK_EQ(size, 4321ULL);
+    };
+
+    nw::PhysiologyTuning t = nw::kDefaultPhysiologyTuning;
+    t.fatigue_cost_at_max += 1;
+    rejects(t);
+    t = nw::kDefaultPhysiologyTuning;
+    t.rest_energy_cost_per_tick += 1;
+    rejects(t);
+    t = nw::kDefaultPhysiologyTuning;
+    t.rest_recovery_per_tick += 1;
+    rejects(t);
+}

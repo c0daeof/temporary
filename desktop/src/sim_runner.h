@@ -70,6 +70,20 @@ public:
     std::uint64_t ground_food_total_quantity() const;
     std::size_t inventory_item_count() const;
     std::int64_t total_carried_mass() const;
+
+    // Stage 04.5 read-only Food freshness statistics over all active Food
+    // (ground and carried). `freshness_min`/`freshness_avg` are 0 when there is
+    // no Food; `spoiled` counts Food with freshness == 0.
+    struct FoodStats {
+        std::size_t count = 0;
+        std::uint32_t freshness_min = 0;
+        std::uint32_t freshness_avg = 0;
+        std::size_t spoiled = 0;
+    };
+    FoodStats food_stats() const;
+    // Full predicted successful-Move energy component (move + carry + fatigue)
+    // for a living organism, using the Core formula. 0 for invalid ids.
+    std::int64_t predicted_move_energy_cost(OrganismId organism) const;
     // Read-only: bound network for the organism, or nullptr. Never binds.
     const Network* network(OrganismId organism) const {
         return session_.network(organism);

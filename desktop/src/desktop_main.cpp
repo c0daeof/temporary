@@ -109,7 +109,8 @@ constexpr std::array<nw::MoveDir, 8> kManualDirections{
     nw::MoveDir::S, nw::MoveDir::SW, nw::MoveDir::W, nw::MoveDir::NW};
 constexpr std::array<const char*, 8> kManualDirectionNames{
     "N", "NE", "E", "SE", "S", "SW", "W", "NW"};
-constexpr std::array<const char*, 2> kManualActionNames{"Pickup", "Drop"};
+constexpr std::array<const char*, 3> kManualActionNames{"Pickup", "Drop",
+                                                         "Rest"};
 constexpr std::array<std::pair<int, int>, 8> kManualVectors{
     std::pair<int, int>{0, -1},  std::pair<int, int>{1, -1},
     std::pair<int, int>{1, 0},   std::pair<int, int>{1, 1},
@@ -335,6 +336,17 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
     draw_status_row("Ground food", std::to_string(runner.ground_food_count()));
     draw_status_row("Ground food units",
                     std::to_string(runner.ground_food_total_quantity()));
+    const nw::desktop::SimulationRunner::FoodStats food_stats =
+        runner.food_stats();
+    draw_status_row("Food items", std::to_string(food_stats.count));
+    if (food_stats.count == 0) {
+        draw_status_row("Food freshness", "none");
+    } else {
+        draw_status_row("Food freshness",
+                        std::to_string(food_stats.freshness_min) + " min / " +
+                            std::to_string(food_stats.freshness_avg) + " avg");
+    }
+    draw_status_row("Spoiled food", std::to_string(food_stats.spoiled));
     draw_status_row("Carried items",
                     std::to_string(runner.inventory_item_count()));
     draw_status_row("Carried mass",
@@ -392,38 +404,6 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                             static_cast<long long>(capacity));
                 ImGui::Text("Remaining: %lld",
                             static_cast<long long>(remaining));
-                for (std::size_t i = 0; i < organism->inventory.capacity();
-                     ++i) {
-                    const nw::ItemId item_id = organism->inventory.at(i);
-                    if (!item_id.is_valid()) {
-                        continue;
-                    }
-                    const nw::Item* item = simulation.item(item_id);
-                    if (item == nullptr) {
-                        ImGui::BulletText("%zu: missing item", i);
-                        continue;
-                    }
-                    std::int64_t item_mass = 0;
-                    (void)nw::item_total_mass(item->value, item_mass);
-                    ImGui::BulletText(
-                        "%zu: id=%u/%u %s/%s qty=%u mass=%lld", i,
-                        item_id.slot, item_id.generation,
-                        item_category_name(item->value.category),
-                        item_kind_name(item->value.kind),
-                        item->value.quantity,
-                        static_cast<long long>(item_mass));
-                }
-                ImGui::Spacing();
-                draw_network_section(runner.network(selected),
-                                     runner.demo_movement_enabled());
-                ImGui::Spacing();
-                if (ImGui::Button("Focus Selection", ImVec2(136.0F, 0.0F))) {
-                    world_view.focus_on_cell(body->x + 1, body->y + 1, 16.0);
-                }
-                ImGui::SameLine();
-                if (ImGui::Button("Clear", ImVec2(136.0F, 0.0F))) {
-                    has_selection = false;
-                }
 
                 ImGui::Spacing();
                 ImGui::TextDisabled("MANUAL TEST CONTROL");
@@ -450,15 +430,20 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                     if (ImGui::Button("Execute test action (1 tick)",
                                       ImVec2(284.0F, 0.0F))) {
                         const int action_index =
-                            std::clamp(manual_action, 0, 1);
+                            std::clamp(manual_action, 0, 2);
                         const int direction_index =
                             std::clamp(manual_direction, 0, 7);
                         nw::ActionCommand command{};
-                        command.move = kManualDirections[static_cast<std::size_t>(
-                            direction_index)];
-                        command.action =
-                            action_index == 1 ? nw::ActionKind::Drop
-                                              : nw::ActionKind::Pickup;
+                        if (action_index == 2) {
+                            command.move = nw::MoveDir::None;
+                            command.action = nw::ActionKind::Rest;
+                        } else {
+                            command.move = kManualDirections[
+                                static_cast<std::size_t>(direction_index)];
+                            command.action =
+                                action_index == 1 ? nw::ActionKind::Drop
+                                                  : nw::ActionKind::Pickup;
+                        }
                         if (!runner.queue_manual_command(selected, command)) {
                             action_error =
                                 "Manual command was not queued.";
@@ -475,8 +460,96 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                     ImGui::TextWrapped(
                         "Test control only: the command goes through Controller "
                         "-> Simulation. Other organisms continue with "
-                        "WanderController; invalid targets are no-ops.");
+                        "WanderController; invalid targets are no-ops. Rest "
+                        "ignores the direction and is a no-op at zero fatigue.");
                 }
+                for (std::size_t i = 0; i < organism->inventory.capacity();
+                     ++i) {
+                    const nw::ItemId item_id = organism->inventory.at(i);
+                    if (!item_id.is_valid()) {
+                        continue;
+                    }
+                    const nw::Item* item = simulation.item(item_id);
+                    if (item == nullptr) {
+                        ImGui::BulletText("%zu: missing item", i);
+                        continue;
+                    }
+                    std::int64_t item_mass = 0;
+                    (void)nw::item_total_mass(item->value, item_mass);
+                    const std::int64_t nutrition =
+                        static_cast<std::int64_t>(
+                            item->value.unit_nutrition) *
+                        static_cast<std::int64_t>(
+                            item->value.freshness) /
+                        1000;
+                    ImGui::BulletText(
+                        "%zu: id=%u/%u %s/%s qty=%u mass=%lld fresh=%u/%u "
+                        "nutrition=%lld",
+                        i, item_id.slot, item_id.generation,
+                        item_category_name(item->value.category),
+                        item_kind_name(item->value.kind),
+                        item->value.quantity,
+                        static_cast<long long>(item_mass),
+                        item->value.freshness, item->value.decay_per_tick,
+                        static_cast<long long>(nutrition));
+                }
+                ImGui::Spacing();
+                ImGui::TextDisabled("FATIGUE / MOVE COST");
+                const nw::PhysiologyTuning& tuning =
+                    simulation.physiology_tuning();
+                const nw::Milli carried_milli =
+                    static_cast<nw::Milli>(std::min<std::int64_t>(
+                        carried_mass,
+                        static_cast<std::int64_t>(
+                            nw::kMaxPhysiologyMilli)));
+                const std::int64_t move_base = tuning.move_cost_per_tick;
+                const std::int64_t move_carry =
+                    nw::carry_energy_cost(tuning, carried_milli);
+                const std::int64_t move_fatigue =
+                    nw::fatigue_energy_cost(organism->phys, tuning);
+                const std::int64_t move_total =
+                    nw::movement_energy_cost(organism->phys, tuning,
+                                             carried_milli);
+                ImGui::Text("Fatigue: %d / %d", organism->phys.fatigue,
+                            organism->phys.max_fatigue);
+                ImGui::Text("Move base: %lld",
+                            static_cast<long long>(move_base));
+                ImGui::Text("Move carry: %lld",
+                            static_cast<long long>(move_carry));
+                ImGui::Text("Move fatigue: %lld",
+                            static_cast<long long>(move_fatigue));
+                ImGui::Text("Move total: %lld",
+                            static_cast<long long>(move_total));
+                ImGui::Spacing();
+                ImGui::TextDisabled("REST");
+                ImGui::Text("Rest recovery: %d / tick",
+                            tuning.rest_recovery_per_tick);
+                ImGui::Text("Rest energy: %d / tick",
+                            tuning.rest_energy_cost_per_tick);
+                ImGui::Text("Passive recovery: %d / tick",
+                            tuning.fatigue_recovery_per_tick);
+                std::int64_t rest_ticks = 0;
+                if (tuning.rest_recovery_per_tick > 0 &&
+                    organism->phys.fatigue > 0) {
+                    rest_ticks =
+                        (static_cast<std::int64_t>(organism->phys.fatigue) +
+                         tuning.rest_recovery_per_tick - 1) /
+                        tuning.rest_recovery_per_tick;
+                }
+                ImGui::Text("Rest ticks to 0: %lld",
+                            static_cast<long long>(rest_ticks));
+                ImGui::Spacing();
+                draw_network_section(runner.network(selected),
+                                     runner.demo_movement_enabled());
+                ImGui::Spacing();
+                if (ImGui::Button("Focus Selection", ImVec2(136.0F, 0.0F))) {
+                    world_view.focus_on_cell(body->x + 1, body->y + 1, 16.0);
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Clear", ImVec2(136.0F, 0.0F))) {
+                    has_selection = false;
+                }
+
             }
         }
     }
@@ -624,6 +697,7 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
 struct CaptureOptions {
     bool enabled = false;
     bool carry_scenario = false;
+    bool physiology_scenario = false;
     std::string directory;
 };
 
@@ -654,12 +728,21 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
         if (argument == "--capture" && i + 1 < argc) {
             out.capture.enabled = true;
             out.capture.carry_scenario = false;
+            out.capture.physiology_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
         if (argument == "--capture-carry" && i + 1 < argc) {
             out.capture.enabled = true;
             out.capture.carry_scenario = true;
+            out.capture.physiology_scenario = false;
+            out.capture.directory = argv[++i];
+            continue;
+        }
+        if (argument == "--capture-physiology" && i + 1 < argc) {
+            out.capture.enabled = true;
+            out.capture.carry_scenario = false;
+            out.capture.physiology_scenario = true;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -691,7 +774,8 @@ int main(int argc, char** argv) {
     if (!parse_arguments(argc, argv, command_line)) {
         std::fprintf(stderr,
                      "usage: neuralworld_desktop [--frames N] "
-                     "[--capture DIR] [--capture-carry DIR] [--help]\n");
+                     "[--capture DIR] [--capture-carry DIR] "
+                     "[--capture-physiology DIR] [--help]\n");
         return 2;
     }
     if (command_line.show_help) {
@@ -700,6 +784,8 @@ int main(int argc, char** argv) {
                     "  --frames N        exit after N rendered frames\n"
                     "  --capture D       Stage 04.3-W.1 capture sequence into D\n"
                     "  --capture-carry D Stage 04.4 pickup/drop capture into D\n"
+                    "  --capture-physiology D Stage 04.5 decay/fatigue/rest "
+                    "capture into D\n"
                     "  --help            show this help\n");
         return 0;
     }
@@ -955,6 +1041,237 @@ int main(int argc, char** argv) {
             }
             return 0;
         };
+
+        if (command_line.capture.enabled &&
+            command_line.capture.physiology_scenario) {
+            std::error_code directory_error;
+            std::filesystem::create_directories(
+                command_line.capture.directory, directory_error);
+            if (directory_error) {
+                std::fprintf(stderr, "cannot create capture directory: %s\n",
+                             directory_error.message().c_str());
+                return 1;
+            }
+            const std::string prefix = command_line.capture.directory + "/";
+            const nw::World::CellRect cave =
+                runner.simulation().world().start_cave();
+            world_view.focus_on_cell(cave.x + cave.width / 2,
+                                     cave.y + cave.height / 2, 16.0);
+
+            render_frame();
+            render_frame();
+            log_scene("initial");
+            {
+                const nw::desktop::SimulationRunner::FoodStats stats =
+                    runner.food_stats();
+                std::printf("freshness_initial count=%zu min=%u avg=%u "
+                            "spoiled=%zu\n",
+                            stats.count, stats.freshness_min,
+                            stats.freshness_avg, stats.spoiled);
+            }
+            if (!save_screenshot(renderer, prefix + "01_initial_world.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            // Decay after several biological ticks (paused Step).
+            for (int i = 0; i < 40; ++i) {
+                std::string error;
+                if (!runner.step(error)) {
+                    std::fprintf(stderr, "decay step failed: %s\n",
+                                 error.c_str());
+                    return 1;
+                }
+            }
+            render_frame();
+            render_frame();
+            log_scene("food_decayed");
+            {
+                const nw::desktop::SimulationRunner::FoodStats stats =
+                    runner.food_stats();
+                std::printf("freshness_decayed tick=%" PRIu64
+                            " count=%zu min=%u avg=%u spoiled=%zu\n",
+                            runner.simulation().tick_count(), stats.count,
+                            stats.freshness_min, stats.freshness_avg,
+                            stats.spoiled);
+            }
+            if (!save_screenshot(renderer, prefix + "02_food_decay.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            // Continue until some ground Food reaches freshness == 0.
+            for (int i = 0; i < 220 && runner.food_stats().spoiled == 0; ++i) {
+                std::string error;
+                if (!runner.step(error)) {
+                    std::fprintf(stderr, "spoilage step failed: %s\n",
+                                 error.c_str());
+                    return 1;
+                }
+            }
+            if (runner.food_stats().spoiled == 0) {
+                std::fprintf(stderr, "no Food reached freshness 0\n");
+                return 1;
+            }
+            render_frame();
+            render_frame();
+            log_scene("food_spoiled");
+            {
+                const nw::desktop::SimulationRunner::FoodStats stats =
+                    runner.food_stats();
+                std::printf("freshness_spoiled tick=%" PRIu64
+                            " count=%zu min=%u avg=%u spoiled=%zu\n",
+                            runner.simulation().tick_count(), stats.count,
+                            stats.freshness_min, stats.freshness_avg,
+                            stats.spoiled);
+            }
+            if (!save_screenshot(renderer, prefix + "03_food_spoiled.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            // Select the most-fatigued living organism to expose fatigue cost.
+            nw::OrganismId fatigued{};
+            nw::Milli best_fatigue = -1;
+            for (const nw::OrganismId id : runner.organism_ids()) {
+                const nw::Organism* organism =
+                    runner.simulation().organism(id);
+                if (organism == nullptr || !organism->phys.alive) {
+                    continue;
+                }
+                if (organism->phys.fatigue > best_fatigue) {
+                    best_fatigue = organism->phys.fatigue;
+                    fatigued = id;
+                }
+            }
+            if (fatigued.generation == 0) {
+                std::fprintf(stderr, "no living organism to select\n");
+                return 1;
+            }
+            const nw::Organism* selected_organism =
+                runner.simulation().organism(fatigued);
+            const nw::Body* selected_body =
+                selected_organism == nullptr
+                    ? nullptr
+                    : runner.simulation().world().body(
+                          selected_organism->body);
+            if (selected_body == nullptr) {
+                std::fprintf(stderr, "selected organism body missing\n");
+                return 1;
+            }
+            select_at_cell(selected_body->x + 1, selected_body->y + 1);
+            world_view.focus_on_cell(selected_body->x + 1,
+                                     selected_body->y + 1, 16.0);
+            manual_action = 0; // Pickup, to keep the Rest button unselected
+            render_frame();
+            render_frame();
+            log_scene("fatigue_move_cost");
+            std::printf("selected fatigue=%d predicted_move=%lld\n",
+                        selected_organism->phys.fatigue,
+                        static_cast<long long>(
+                            runner.predicted_move_energy_cost(fatigued)));
+            if (!save_screenshot(
+                    renderer, prefix + "04_fatigue_and_move_cost.bmp",
+                    render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            // Manual Rest pending, before the Step.
+            manual_action = 2;
+            render_frame();
+            render_frame();
+            log_scene("rest_pending");
+            std::printf("rest_before fatigue=%d energy=%d\n",
+                        selected_organism->phys.fatigue,
+                        selected_organism->phys.energy);
+            if (!save_screenshot(renderer, prefix + "05_rest_before_step.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            if (!execute_action(nw::ActionKind::Rest, nw::MoveDir::None)) {
+                std::fprintf(stderr, "manual rest failed: %s\n",
+                             action_error.c_str());
+                return 1;
+            }
+            const nw::Organism* rested =
+                runner.simulation().organism(selected);
+            render_frame();
+            render_frame();
+            log_scene("rest_result");
+            if (rested != nullptr) {
+                std::printf("rest_after fatigue=%d energy=%d\n",
+                            rested->phys.fatigue, rested->phys.energy);
+            }
+            if (!save_screenshot(renderer, prefix + "06_rest_after_step.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            // Optional: carry a ground Food to expose its freshness in the
+            // inventory panel. Reset first so the picked Food is still fresh.
+            std::string reset_error;
+            if (!runner.reset(reset_error)) {
+                std::fprintf(stderr, "reset before inventory capture failed: %s\n",
+                             reset_error.c_str());
+                return 1;
+            }
+            has_selection = false;
+            world_view.reset_camera();
+            world_ready = false;
+            rendered_tick = ~static_cast<std::uint64_t>(0);
+            nw::OrganismId carrier{};
+            nw::MoveDir pickup_dir = nw::MoveDir::None;
+            nw::ItemId item{};
+            int item_x = 0;
+            int item_y = 0;
+            if (advance_until_adjacent(carrier, pickup_dir, item,
+                                       item_x, item_y)) {
+                const nw::Organism* carrier_organism =
+                    runner.simulation().organism(carrier);
+                const nw::Body* carrier_body =
+                    carrier_organism == nullptr
+                        ? nullptr
+                        : runner.simulation().world().body(
+                              carrier_organism->body);
+                if (carrier_body != nullptr) {
+                    select_at_cell(carrier_body->x + 1,
+                                   carrier_body->y + 1);
+                    world_view.focus_on_cell(carrier_body->x + 1,
+                                             carrier_body->y + 1, 16.0);
+                    manual_action = 0;
+                    manual_direction = direction_index(pickup_dir);
+                    if (execute_action(nw::ActionKind::Pickup, pickup_dir)) {
+                        render_frame();
+                        render_frame();
+                        log_scene("food_in_inventory");
+                        const nw::Item* carried =
+                            runner.simulation().item(item);
+                        if (carried != nullptr) {
+                            std::printf(
+                                "inventory_food item=%u/%u fresh=%u\n",
+                                item.slot, item.generation,
+                                carried->value.freshness);
+                        }
+                        if (!save_screenshot(
+                                renderer,
+                                prefix + "07_food_in_inventory.bmp",
+                                render_error)) {
+                            std::fprintf(stderr, "%s\n",
+                                         render_error.c_str());
+                            return 1;
+                        }
+                    }
+                }
+            }
+            return 0;
+        }
 
         if (command_line.capture.enabled &&
             command_line.capture.carry_scenario) {

@@ -152,13 +152,10 @@ Preflight (без мутаций):
 Status tick(Controller& controller);
 ```
 
-> Stage 04.4 extension: после Decide выполняется validation всех ActionCommand,
-> затем Move только для ActionKind::Move, затем Interaction phase для
-> Eat/Pickup/Drop (ascending slot, first-wins), deferred removal + один
-> stabilize при изменении ground occupancy, затем physiology с action cost
-> успешных действий. Pickup/Drop сохраняют тот же ItemId/ItemValue; failed
-> действия — штатные no-op без начисления action cost. Подробности —
-> `STAGE_04_DESIGN.md` §5 и `STAGE_04_4.md`.
+> Stage 04.5 extension: after all interactions and deferred stabilization the
+> Food Decay phase runs once, then physiology applies fatigue-dependent Move
+> cost and Active Rest recovery. Rest is a full `ActionKind::Rest` action, not a
+> no-op. See `STAGE_04_5.md`.
 
 Controller инъектируется на каждый tick, не хранится в Simulation, не получает
 World/Simulation и должен быть детерминированным и `noexcept`. Все Sensors и
@@ -172,29 +169,41 @@ World/Simulation и должен быть детерминированным и 
    living, ascending slot; `present[slot]=1`.
 4. **ActionCommand validation** после Decide и до первой мутации.
 5. **Move**: `move_phase(commands, present, moved)` с полной validation.
-6. **Interaction**: Eat/Pickup/Drop ascending slot; первый успешный организм
-   получает предмет/клетку, последующие видят изменённое состояние и no-op.
-   Pickup: ground → carried в существующий Inventory. Drop: первый занятый
-   Inventory slot → соседняя клетка. Deferred removal + один `stabilize` при
-   изменении ground occupancy.
-7. **Physiology**: для Active living ascending slot:
-   basal + (`move_cost_per_tick` при moved) + (`eat/pickup/drop_action_cost`
-   при успешном действии) + load cost/load fatigue при moved;
-   `advance_physiology(phys, tuning_, activity_cost, carried_mass, moved)`.
-8. **Death marking**: для Active `!alive` → `intent = None`; удаления нет.
-9. **Removal**: для Active `!alive` ascending slot — `remove_organism(id)`.
+6. **Interaction**: Eat/Pickup/Drop/Rest ascending slot; первый успешный
+   организм получает предмет/клетку, последующие видят изменённое состояние и
+   no-op. Pickup: ground → carried в существующий Inventory. Drop: первый
+   занятый Inventory slot → соседняя клетка. Rest не трогает мир и при
+   `fatigue > 0` помечает успешный Rest; при `fatigue == 0` — no-op.
+   Deferred removal + один `stabilize` при изменении ground occupancy.
+7. **Food Decay**: ровно один шаг для каждого активного Food — ground ascending
+   world item slot, затем carried ascending organism slot и inventory order.
+   `freshness = max(0, freshness - decay_per_tick)`; Material не меняется;
+   полностью съеденные предметы уже удалены и пропускаются.
+8. **Physiology**: для Active living ascending slot:
+   basal + (`move_energy_cost` при moved: move + carry + fatigue) +
+   (`eat/pickup/drop_action_cost` или `rest_energy_cost_per_tick` при успешном
+   действии); fatigue: moved → increase, successful Rest → decrease на
+   `rest_recovery_per_tick`, иначе passive `fatigue_recovery_per_tick`;
+   `advance_physiology(phys, tuning_, activity_cost, carried_mass, moved,
+   resting)`.
+9. **Death marking**: для Active `!alive` → `intent = None`; удаления нет.
+10. **Removal**: для Active `!alive` ascending slot — `remove_organism(id)`.
    Carried items умершего возвращаются на землю детерминированно (см. §6) до
    освобождения слота; предметы без свободной клетки удаляются по явному правилу
    Stage 04. После Removal global ownership invariant снова выполняется, поэтому
    следующий tick проходит.
-10. **Tick counter**: increment с насыщением на `UINT64_MAX`.
+11. **Tick counter**: increment с насыщением на `UINT64_MAX`.
 
 - Basal cost списывается каждый living tick. Movement cost — только за
   фактический успешный шаг (`moved[slot]=1`); blocked и None не оплачиваются.
-- Action cost Pickup/Drop/Eat — только за успешное действие; no-op не
+  Movement cost включает move base, carried-mass cost и fatigue-dependent
+  component, рассчитанный по fatigue до прироста этого tick.
+- Action cost Pickup/Drop/Eat/Rest — только за успешное действие; no-op не
   оплачивается. Load energy/fatigue — только за успешный Move.
 - Dead-at-start валидируются preflight, но не Sense/Decide/Move/Physiology;
-  удаляются в Removal.
+  удаляются в Removal. Их carried Food всё равно один раз портится в Decay-фазе
+  (пока organism slot Active), затем возвращается на землю с уменьшенной
+  freshness.
 - Все живые завершают Physiology до первого Removal; несколько смертей
   удаляются ascending slot.
 - Staging (локальные fixed arrays): `Sensors[32]` 2048 B, `ActionCommand[32]`
@@ -221,7 +230,8 @@ World/Simulation и должен быть детерминированным и 
    extended-поля `max_fatigue`, `initial_fatigue`, `fatigue_per_move`,
    `fatigue_per_carried_mass`, `fatigue_recovery_per_tick`,
    `carry_cost_per_mass`, `eat_action_cost`, `base_carry_mass`,
-   `pickup_action_cost`, `drop_action_cost`.
+   `pickup_action_cost`, `drop_action_cost`, `fatigue_cost_at_max`,
+   `rest_energy_cost_per_tick`, `rest_recovery_per_tick`.
 4. Для каждого слота ascending: `state` (u8), `generation` (u32).
 5. Для Active: `organism.id.slot`, `id.generation`, `body.slot`,
    `body.generation`, `phys.energy/max_energy/health/max_health`, `age_ticks`
@@ -234,16 +244,17 @@ World/Simulation и должен быть детерминированным и 
 
 ## 8. Что не реализовано
 
-Eat, Pickup, Drop, fixed Inventory, грузоподъёмность и load costs
-реализованы в interaction/physiology фазах. Death handling возвращает carried
-items умершего на землю (transitional Stage 04). Не реализованы: RNG/шум сенсоров,
-обучение, генетика, размножение, среда, порча пищи, Rest и полноценное
-распределение inventory умершего (Stage 04.5).
-Полный tick, Sense/Decide, физиология, death marking и removal реализованы;
-Controller не хранится. Детали движения — [`MOVEMENT.md`](MOVEMENT.md),
-контроллера — [`CONTROLLER.md`](CONTROLLER.md), физиологии —
-[`ORGANISM_PHYSIOLOGY.md`](ORGANISM_PHYSIOLOGY.md), предметов и переноски —
-[`STAGE_04_4.md`](../stages/STAGE_04_4.md). RNG state не хэшируется
+Eat, Pickup, Drop, Rest, fixed Inventory, грузоподъёмность, load costs, Food
+Decay и fatigue-dependent Move cost реализованы. Death handling возвращает
+carried items умершего на землю (transitional Stage 04).
+Не реализованы: RNG/шум сенсоров, обучение, генетика, размножение, среда,
+полноценное распределение inventory умершего (Stage 04.5) и Snapshot v2 (Stage
+04.6). Полный tick, Sense/Decide, физиология, death marking и removal
+реализованы; Controller не хранится. Детали движения —
+[`MOVEMENT.md`](MOVEMENT.md), контроллера — [`CONTROLLER.md`](CONTROLLER.md),
+физиологии — [`ORGANISM_PHYSIOLOGY.md`](ORGANISM_PHYSIOLOGY.md), предметов и
+переноски — [`STAGE_04_4.md`](../stages/STAGE_04_4.md), порчи/fatigue/Rest —
+[`STAGE_04_5.md`](../stages/STAGE_04_5.md). RNG state не хэшируется
 (поля RNG нет).
 
 ## 9. Ошибки и MCU

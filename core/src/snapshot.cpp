@@ -295,7 +295,10 @@ bool same_tuning(const PhysiologyTuning& a, const PhysiologyTuning& b) {
            a.eat_action_cost == b.eat_action_cost &&
            a.base_carry_mass == b.base_carry_mass &&
            a.pickup_action_cost == b.pickup_action_cost &&
-           a.drop_action_cost == b.drop_action_cost;
+           a.drop_action_cost == b.drop_action_cost &&
+           a.fatigue_cost_at_max == b.fatigue_cost_at_max &&
+           a.rest_energy_cost_per_tick == b.rest_energy_cost_per_tick &&
+           a.rest_recovery_per_tick == b.rest_recovery_per_tick;
 }
 
 bool stage04_2_snapshot_compatible(const SimulationSession& session) {
@@ -313,7 +316,11 @@ bool stage04_2_snapshot_compatible(const SimulationSession& session) {
         tuning.eat_action_cost != defaults.eat_action_cost ||
         tuning.base_carry_mass != defaults.base_carry_mass ||
         tuning.pickup_action_cost != defaults.pickup_action_cost ||
-        tuning.drop_action_cost != defaults.drop_action_cost) {
+        tuning.drop_action_cost != defaults.drop_action_cost ||
+        tuning.fatigue_cost_at_max != defaults.fatigue_cost_at_max ||
+        tuning.rest_energy_cost_per_tick !=
+            defaults.rest_energy_cost_per_tick ||
+        tuning.rest_recovery_per_tick != defaults.rest_recovery_per_tick) {
         return false;
     }
     const NeuralController& controller = SnapshotAccess::controller(session);
@@ -1338,6 +1345,12 @@ SnapshotError parse_simulation(SourceReader& reader, const HeaderFields& h,
         static_cast<std::uint32_t>(parsed_tuning.pickup_action_cost));
     hash.update_u32(
         static_cast<std::uint32_t>(parsed_tuning.drop_action_cost));
+    hash.update_u32(
+        static_cast<std::uint32_t>(parsed_tuning.fatigue_cost_at_max));
+    hash.update_u32(
+        static_cast<std::uint32_t>(parsed_tuning.rest_energy_cost_per_tick));
+    hash.update_u32(
+        static_cast<std::uint32_t>(parsed_tuning.rest_recovery_per_tick));
     for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
         hash.update_u8(states[slot]);
         hash.update_u32(generations[slot]);

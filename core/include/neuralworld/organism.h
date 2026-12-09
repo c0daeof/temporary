@@ -67,23 +67,45 @@ Milli hunger_milli(const Physiology& phys);
 // sets the logical death state.
 void apply_damage(Physiology& phys, Milli amount);
 
+// Successful-Move energy components (excluding basal and action cost).
+// carry_energy_cost: extra energy for carried mass.
+// fatigue_energy_cost: extra energy for the current fatigue level.
+// movement_energy_cost: total move component = move_cost_per_tick + carry +
+// fatigue, using the current `phys.fatigue` before any this-tick increase.
+// All integer-only and overflow-safe; the PC Viewer uses the exact same
+// functions so displayed predictions cannot drift from Core.
+std::int64_t carry_energy_cost(const PhysiologyTuning& tuning,
+                               Milli carried_mass_milli) noexcept;
+std::int64_t fatigue_energy_cost(const Physiology& phys,
+                                 const PhysiologyTuning& tuning) noexcept;
+std::int64_t movement_energy_cost(const Physiology& phys,
+                                  const PhysiologyTuning& tuning,
+                                  Milli carried_mass_milli) noexcept;
+
 // Advances one biological tick for a living organism.
 //
 // Order:
-//   1. spend basal + max(0, activity_cost_milli) energy (clamped at 0);
+//   1. spend basal + max(0, activity_cost_milli) + movement_energy_cost (only
+//      when `moved`) energy (clamped at 0);
 //   2. if energy == 0: subtract starvation damage; else add regeneration;
 //   3. clamp health into [0, max_health];
-//   4. increment age (saturating at UINT64_MAX);
-//   5. health == 0 -> alive = false.
+//   4. update fatigue:
+//        moved      -> += fatigue_per_move + carried-mass fatigue;
+//        resting    -> -= rest_recovery_per_tick;
+//        otherwise  -> -= fatigue_recovery_per_tick;
+//      clamped into [0, max_fatigue];
+//   5. increment age (saturating at UINT64_MAX);
+//   6. health == 0 -> alive = false.
 //
 // Dead organisms are not updated. No random numbers or environmental inputs.
-// `activity_cost_milli` is an explicit cost injected by the Move phase
-// (tuning.move_cost_per_tick only for a successful displacement). Tuning is
-// expected to be valid.
+// `activity_cost_milli` is an explicit action cost injected by the interaction
+// phase (Eat/Pickup/Drop/Rest); movement cost is owned by this function.
+// `resting` must only be true for a successful Rest action. Tuning is expected
+// to be valid.
 void advance_physiology(Physiology& phys, const PhysiologyTuning& tuning,
                         Milli activity_cost_milli = 0,
                         Milli carried_mass_milli = 0,
-                        bool moved = false);
+                        bool moved = false, bool resting = false);
 
 } // namespace nw
 

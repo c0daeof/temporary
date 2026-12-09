@@ -632,8 +632,8 @@ TEST(carry_load_move_energy_and_fatigue) {
     if (a != nullptr && b != nullptr) {
         CHECK_EQ(a->phys.energy, 79964); // 10 basal + 20 move + 6 load
         CHECK_EQ(b->phys.energy, 79970); // 10 basal + 20 move
-        CHECK_EQ(a->phys.fatigue, 6);    // 600 mass * 10 / 1000
-        CHECK_EQ(b->phys.fatigue, 0);
+        CHECK_EQ(a->phys.fatigue, 106);  // 100 move + 600 mass * 10 / 1000
+        CHECK_EQ(b->phys.fatigue, 100);  // movement fatigue only
     }
 }
 

@@ -520,10 +520,10 @@ TEST(physiology_fatigue_carry_cost) {
     t.carry_cost_per_mass = 100; // extra 100 energy per 1000 mass
     Organism o;
     CHECK(nw::initialize_organism(o, OrganismId{}, nw::BodyId{}, t).ok());
-    nw::advance_physiology(o.phys, t, 20, 1000, true);
+    nw::advance_physiology(o.phys, t, 0, 1000, true);
     // basal 10 + movement 20 + carry 100 = 130
     CHECK_EQ(o.phys.energy, 49870);
-    CHECK_EQ(o.phys.fatigue, 10); // default fatigue_per_carried_mass=10
+    CHECK_EQ(o.phys.fatigue, 110); // 100 movement + 1000 mass * 10 / 1000
 }
 
 TEST(physiology_tuning_rejects_invalid_fatigue_fields) {

@@ -584,14 +584,13 @@ rest:
 `fatigue_per_move`, `fatigue_per_carried_mass`, `fatigue_recovery_per_tick` и
 `carry_cost_per_mass`.
 
-**Stage 04.4 actual defaults (provisional, согласованы владельцем):**
-`max_fatigue=100000`, `initial_fatigue=0`, `fatigue_per_move=0`,
-`fatigue_per_carried_mass=10`, `fatigue_recovery_per_tick=10`,
-`carry_cost_per_mass=10`, `eat_action_cost=0`, `base_carry_mass=2000`,
-`pickup_action_cost=5`, `drop_action_cost=5`. Pickup/Drop/Eat action cost
-начисляется только за успешное действие; no-op платит только basal. Load
-energy/fatigue начисляются только за успешный Move. `fatigue_cost_at_max`,
-Rest action, food decay и death inventory относятся к Stage 04.5.
+**Stage 04.5 actual defaults (provisional, согласованы владельцем):**
+`fatigue_per_move=100`, `fatigue_cost_at_max=100`,
+`rest_energy_cost_per_tick=10`, `rest_recovery_per_tick=1000`;
+`fatigue_recovery_per_tick=10`, `fatigue_per_carried_mass=10` сохранены.
+Food Decay реализован отдельной фазой после interactions; Active Rest заменяет
+пассивное восстановление и оплачивает `rest_energy_cost_per_tick` сверх basal.
+Fatigue-dependent Move cost использует fatigue до прироста текущего tick.
 
 ### 3.3 Новые параметры (provisional, не окончательные)
 

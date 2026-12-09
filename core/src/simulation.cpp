@@ -620,6 +620,63 @@ Status Simulation::move_phase(
     return Status::success();
 }
 
+Status Simulation::decay_items() {
+    auto decay_one = [this](ItemId id) -> Status {
+        const Item* item = world_.item(id);
+        if (item == nullptr) {
+            return Status::success();
+        }
+        const ItemValue& value = item->value;
+        if (value.category != ItemCategory::Food) {
+            return Status::success();
+        }
+        const std::uint16_t decay = value.decay_per_tick;
+        if (decay == 0 || value.freshness == 0) {
+            return Status::success();
+        }
+        ItemValue updated = value;
+        updated.freshness =
+            value.freshness > decay
+                ? static_cast<std::uint16_t>(value.freshness - decay)
+                : static_cast<std::uint16_t>(0);
+        return world_.update_item(id, updated);
+    };
+
+    // Ground items first, ascending world slot. Carried items are skipped here
+    // and handled once through their owner's inventory.
+    for (std::uint32_t slot = 0; slot < nw::kMaxItems; ++slot) {
+        ItemId id{};
+        if (!world_.item_id_at_slot(slot, id) || world_.item_is_carried(id)) {
+            continue;
+        }
+        const Status status = decay_one(id);
+        if (!status.ok()) {
+            return status;
+        }
+    }
+
+    // Carried items, ascending organism slot then inventory order.
+    for (std::uint32_t organism_slot = 0; organism_slot < nw::kMaxOrganisms;
+         ++organism_slot) {
+        const OrganismSlot& slot = organism_slots_[organism_slot];
+        if (slot.state != SlotState::Active) {
+            continue;
+        }
+        for (std::size_t index = 0; index < slot.organism.inventory.capacity();
+             ++index) {
+            const ItemId id = slot.organism.inventory.at(index);
+            if (!id.is_valid()) {
+                continue;
+            }
+            const Status status = decay_one(id);
+            if (!status.ok()) {
+                return status;
+            }
+        }
+    }
+    return Status::success();
+}
+
 Status Simulation::tick(Controller& controller) {
     if (world_.width() == 0) {
         return Status::error(ErrorCode::InvalidArgument,
@@ -719,6 +776,7 @@ Status Simulation::tick(Controller& controller) {
     std::array<std::uint8_t, nw::kMaxOrganisms> ate{};
     std::array<std::uint8_t, nw::kMaxOrganisms> picked{};
     std::array<std::uint8_t, nw::kMaxOrganisms> dropped{};
+    std::array<std::uint8_t, nw::kMaxOrganisms> rested{};
     bool ground_occupancy_changed = false;
     for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
         OrganismSlot& slot = organism_slots_[i];
@@ -726,6 +784,14 @@ Status Simulation::tick(Controller& controller) {
             continue;
         }
         const ActionKind action = commands[i].action;
+        if (action == ActionKind::Rest) {
+            // Rest is a successful action only when there is fatigue to recover;
+            // it never mutates the world. Physiology applies cost/recovery.
+            if (slot.organism.phys.fatigue > 0) {
+                rested[i] = 1;
+            }
+            continue;
+        }
         if (action != ActionKind::Eat && action != ActionKind::Pickup &&
             action != ActionKind::Drop) {
             continue;
@@ -881,6 +947,13 @@ Status Simulation::tick(Controller& controller) {
         }
     }
 
+    // Food Decay: one deterministic freshness step for every remaining Food,
+    // after all interactions and before physiology.
+    const Status decay_status = decay_items();
+    if (!decay_status.ok()) {
+        return decay_status;
+    }
+
     // Physiology: basal cost for every living organism; movement/action cost
     // only for an actual successful displacement or successful interaction.
     for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
@@ -889,20 +962,22 @@ Status Simulation::tick(Controller& controller) {
             continue;
         }
         Milli action_cost = 0;
-        if (moved[i] != 0) {
-            action_cost = tuning_.move_cost_per_tick;
-        } else if (ate[i] != 0) {
-            action_cost = tuning_.eat_action_cost;
-        } else if (picked[i] != 0) {
-            action_cost = tuning_.pickup_action_cost;
-        } else if (dropped[i] != 0) {
-            action_cost = tuning_.drop_action_cost;
+        if (moved[i] == 0) {
+            if (ate[i] != 0) {
+                action_cost = tuning_.eat_action_cost;
+            } else if (picked[i] != 0) {
+                action_cost = tuning_.pickup_action_cost;
+            } else if (dropped[i] != 0) {
+                action_cost = tuning_.drop_action_cost;
+            } else if (rested[i] != 0) {
+                action_cost = tuning_.rest_energy_cost_per_tick;
+            }
         }
         const std::int64_t mass = inventory_mass(slot.organism.id);
         const Milli carried_mass = static_cast<Milli>(std::min<std::int64_t>(
             mass, static_cast<std::int64_t>(kMaxPhysiologyMilli)));
         advance_physiology(slot.organism.phys, tuning_, action_cost,
-                           carried_mass, moved[i] != 0);
+                           carried_mass, moved[i] != 0, rested[i] != 0);
     }
 
     // Death marking: no removal in this pass.
@@ -958,6 +1033,10 @@ std::uint64_t Simulation::state_hash() const noexcept {
     mix_u32(hash, static_cast<std::uint32_t>(tuning_.base_carry_mass));
     mix_u32(hash, static_cast<std::uint32_t>(tuning_.pickup_action_cost));
     mix_u32(hash, static_cast<std::uint32_t>(tuning_.drop_action_cost));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.fatigue_cost_at_max));
+    mix_u32(hash,
+            static_cast<std::uint32_t>(tuning_.rest_energy_cost_per_tick));
+    mix_u32(hash, static_cast<std::uint32_t>(tuning_.rest_recovery_per_tick));
     for (const OrganismSlot& slot : organism_slots_) {
         mix_byte(hash, static_cast<std::uint8_t>(slot.state));
         mix_u32(hash, slot.generation);

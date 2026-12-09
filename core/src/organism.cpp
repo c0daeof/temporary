@@ -80,9 +80,37 @@ void apply_damage(Physiology& phys, Milli amount) {
     }
 }
 
+std::int64_t carry_energy_cost(const PhysiologyTuning& tuning,
+                               Milli carried_mass_milli) noexcept {
+    const Milli carried = carried_mass_milli > 0 ? carried_mass_milli : 0;
+    if (carried == 0 || tuning.carry_cost_per_mass <= 0) {
+        return 0;
+    }
+    return static_cast<std::int64_t>(milli_mul_div(
+        carried, tuning.carry_cost_per_mass, kMilliPerUnit));
+}
+
+std::int64_t fatigue_energy_cost(const Physiology& phys,
+                                 const PhysiologyTuning& tuning) noexcept {
+    if (phys.fatigue <= 0 || tuning.fatigue_cost_at_max <= 0 ||
+        tuning.max_fatigue <= 0) {
+        return 0;
+    }
+    return static_cast<std::int64_t>(milli_mul_div(
+        phys.fatigue, tuning.fatigue_cost_at_max, tuning.max_fatigue));
+}
+
+std::int64_t movement_energy_cost(const Physiology& phys,
+                                  const PhysiologyTuning& tuning,
+                                  Milli carried_mass_milli) noexcept {
+    return static_cast<std::int64_t>(tuning.move_cost_per_tick) +
+           carry_energy_cost(tuning, carried_mass_milli) +
+           fatigue_energy_cost(phys, tuning);
+}
+
 void advance_physiology(Physiology& phys, const PhysiologyTuning& tuning,
                         Milli activity_cost_milli,
-                        Milli carried_mass_milli, bool moved) {
+                        Milli carried_mass_milli, bool moved, bool resting) {
     if (!phys.alive) {
         return;
     }
@@ -93,9 +121,8 @@ void advance_physiology(Physiology& phys, const PhysiologyTuning& tuning,
     if (activity_cost_milli > 0) {
         cost += static_cast<std::int64_t>(activity_cost_milli);
     }
-    if (moved && carried_mass > 0 && tuning.carry_cost_per_mass > 0) {
-        cost += static_cast<std::int64_t>(milli_mul_div(
-            carried_mass, tuning.carry_cost_per_mass, kMilliPerUnit));
+    if (moved) {
+        cost += movement_energy_cost(phys, tuning, carried_mass);
     }
 
     std::int64_t energy = static_cast<std::int64_t>(phys.energy) - cost;
@@ -130,6 +157,11 @@ void advance_physiology(Physiology& phys, const PhysiologyTuning& tuning,
             static_cast<std::int64_t>(tuning.fatigue_per_move) + extra;
         phys.fatigue = static_cast<Milli>(std::min<std::int64_t>(
             increased, phys.max_fatigue));
+    } else if (resting) {
+        phys.fatigue = static_cast<Milli>(std::max<std::int64_t>(
+            static_cast<std::int64_t>(phys.fatigue) -
+                tuning.rest_recovery_per_tick,
+            0));
     } else {
         phys.fatigue = static_cast<Milli>(std::max<std::int64_t>(
             static_cast<std::int64_t>(phys.fatigue) -

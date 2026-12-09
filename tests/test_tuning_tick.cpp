@@ -142,6 +142,7 @@ TEST(simulation_valid_tuning_boundaries) {
     min.starvation_damage_per_tick = 0;
     min.regeneration_per_tick = 0;
     min.move_cost_per_tick = 0;
+    min.fatigue_cost_at_max = 0; // must not exceed default_max_energy == 1
     CHECK(nw::physiology_tuning_is_valid(min));
     Simulation min_sim;
     CHECK(Simulation::create(make_config(32, 32, 1), min, min_sim).ok());

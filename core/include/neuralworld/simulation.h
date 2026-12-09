@@ -102,6 +102,11 @@ private:
     // N, NE, E, SE, S, SW, W, NW order. False when no placeable cell exists.
     bool find_death_drop_cell(const Body& body, int& out_x, int& out_y) const;
 
+    // Stage 04.5 Food Decay phase. Applies exactly one freshness step to every
+    // active Food (ground ascending world slot, then carried ascending organism
+    // slot and inventory order). Read-only outside item values; no allocation.
+    Status decay_items();
+
     // Preflight only: validates physiology/capacity and fills `positions`
     // without changing World or the registry.
     Status preflight(const Physiology& initial, std::uint32_t count,
