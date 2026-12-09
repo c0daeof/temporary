@@ -417,6 +417,14 @@ Environment = f(seed_, tick_count_, EnvironmentTuning)
   `temperature_base_milli=18000`, `temperature_amplitude_milli=5000`,
   `humidity_base_milli=550`, `humidity_amplitude_milli=150`,
   `precipitation_period_ticks=9000`, `precipitation_intensity_milli=300`.
+- Output ranges: `day_phase 0..999`, `temperature_milli
+  −1,000,000..1,000,000`, `humidity_milli 0..1000`,
+  `precipitation_milli 0..1000`.
+- Integer-only: `int64_t v = base + triangle_delta`; затем clamp в output
+  range. Humidity base/amp валидируются 0..1000, но `base+amp` может быть
+  >1000 — итог clamp-ится. Temperature base/amp ≤1,000,000 по модулю; clamp.
+  Precipitation intensity clamp 0..1000; `period_ticks≥1`/`day_cycle_ticks≥1`;
+  при периоде 1 поведение детерминировано. Детали — §8.7.
 - `EnvironmentTuning` и `FloraTuning` сохраняются в Snapshot v3 (секция
   SIMULATION) и входят в state hash; Environment state — производное.
 - Влияние на биологию — через plant/fungus growth thresholds/rates; exact
@@ -428,21 +436,34 @@ Environment = f(seed_, tick_count_, EnvironmentTuning)
 |---|---|---|---|---|---|---|---|
 | Fruit | Food | >0 | 0..1000 | обычная Food Decay | да | да | нет |
 | Mushroom | Food | >0 | 0..1000 | обычная Food Decay | да | да | нет |
-| Seed | Material | 0 | viability 0..1000 | viability loss/tick 0..1000 | **нет** | **нет** | отдельное событие Flora phase |
-| Spore | Material | 0 | viability 0..1000 | viability loss/tick 0..1000 | **нет** | **нет** | отдельное событие Fungi phase (05-D) |
+| Seed | Material | 0 | viability 0..1000 | per-item viability loss/tick 0..1000 (creation default = FloraTuning) | **нет** | **нет** | отдельное событие Flora phase |
+| Spore | Material | 0 | viability 0..1000 | per-item viability loss/tick 0..1000 (creation default = FungiTuning) | **нет** | **нет** | отдельное событие Fungi phase (05-D) |
 
 Семантика Seed/Spore (окончательная):
 
 - `freshness` = текущая viability (0..1000), не питательность и не
-  универсальный таймер; `decay_per_tick` = потеря viability за один
-  biological tick.
+  универсальный таймер; `decay_per_tick` = **эффективная** потеря viability за
+  один biological tick для данного Item.
+- **Единственный runtime source эффективной потери viability — само поле
+  `ItemValue.decay_per_tick`.** Глобальные `FloraTuning.seed_viability_loss_
+  per_tick_milli` / `FungiTuning.spore_viability_loss_per_tick_milli` —
+  только **creation default**: при создании Seed/Spore в `decay_per_tick`
+  записывается текущее global-значение (0..1000). После создания runtime
+  использует per-item значение; global tuning его больше не переопределяет.
+- Snapshot v3 хранит `decay_per_tick` как обычное ItemValue-поле; restore
+  проверяет только диапазон 0..1000 и валидность kind/category, но **не
+  требует равенства** текущему tuning. Значение может отличаться от tuning
+  (например, Item создан при другом tuning); это допустимо и сохраняется.
+  Ненулевое значение не может появиться «само»; оно задаётся при создании или
+  валидным Snapshot-состоянием.
 - Viability обновляется **только** в соответствующей Flora (Seed) или Fungi
-  (Spore) phase; Food Decay к Seed/Spore не применяется.
-- Germination/spread — отдельное событие Flora/Fungi phase, определяемое
-  **глобальными** `FloraTuning`/`FungiTuning` и Environment, а не самим
-  `decay_per_tick`. `decay_per_tick` уменьшает viability, но не является
-  расписанием прорастания. Species tuning в 05-B не переопределяет
-  viability/germination/spread; effective value — единственное global поле.
+  (Spore) phase: `freshness -= decay_per_tick` (clamp 0). Food Decay к
+  Seed/Spore не применяется.
+- Germination/spread — **отдельное** событие Flora/Fungi phase, определяемое
+  global `FloraTuning`/`FungiTuning` и Environment, а не `decay_per_tick`.
+  `decay_per_tick` уменьшает viability; germination probability/event
+  вычисляется отдельно. Ненулевое `decay_per_tick` не задаёт расписание
+  прорастания.
 - Viability уменьшается только у ground Item (не carried) и только при
   выполнении условий среды/клетки; carried Items сохраняют viability
   (транспортировка организмом). Правило детерминировано.
@@ -645,10 +666,11 @@ remaining_tissue_milli u16 (8 B). `x=cell_index%world_width`,
   generation=0xFFFFFFFF. Both: species=0, flags=0, age=0, biomass=0,
   max_biomass=0, segment_count=0, все segment bytes = 0.
 - Active: gen 1..MAX-1, species<`FloraTuning.species_count`, flags=0,
-  max_biomass>0, `0 <= biomass <= max_biomass`, segment_count 1..8, сегменты
-  уникальны, `cell_index < cell_count` (x/y derived, `world_width>0`),
-  kind∈{0,1,2}, Root tissue=0, Stem/Leaf tissue>0,
-  `Σ tissue <= biomass`, есть ≥1 Root и ≥1 Stem. Каждый segment cell — базовая
+  `max_biomass_milli == species.max_biomass_milli` (и >0),
+  `0 <= biomass <= max_biomass`, segment_count 1..8, сегменты уникальны,
+  `cell_index < cell_count` (x/y derived, `world_width>0`), kind∈{0,1,2},
+  `remaining_tissue <= species.max_segment_tissue_milli`, Root tissue=0,
+  Stem/Leaf tissue>0, `Σ tissue <= biomass`, есть ≥1 Root и ≥1 Stem. Каждый segment cell — базовая
   Empty; нет body/ground Item на клетке; нет duplicate cells. `active_plants`
   == count. Stage/edible — derived; отдельного plant.health нет.
 
@@ -684,13 +706,21 @@ FloraTuning (60 B):
   +12 `regen_rate_milli` i32, +16 `nutrition_per_1000_biomass_milli` i32,
   +20 `flags` u32.
 
-Seed/Spore tuning precedence: **единый global source** — глобальные
-`seed_viability_loss_per_tick_milli` и `seed_germination_rate_q8` в
-FloraTuning (и соответствующие поля в FungiTuning) являются единственными;
-species tuning **не содержит** seed/spore viability/germination overrides в
-05-B. Effective value = global field; species определяет только biomass/
-tissue/growth/regen/nutrition/flags. Никаких duplicate species-полей и
-override flags нет.
+Seed/Spore tuning precedence (окончательно):
+- `FloraTuning.seed_viability_loss_per_tick_milli` и
+  `FungiTuning.spore_viability_loss_per_tick_milli` — **creation defaults**:
+  при создании Seed/Spore значение копируется в `ItemValue.decay_per_tick`
+  (0..1000).
+- После создания **единственный runtime source потери viability** —
+  `ItemValue.decay_per_tick`; global tuning его не переопределяет. Snapshot
+  хранит per-item значение и при restore проверяет только диапазон 0..1000,
+  без равенства tuning.
+- `FloraTuning.seed_germination_rate_q8` и Fungi
+  `spore_germination_rate_q8`/`spread_rate_q8` — global-параметры **события**
+  germination/spread; species tuning их не переопределяет в 05-B.
+- Species tuning не содержит seed/spore viability/germination overrides; нет
+  override flags/sentinel. Species задаёт только biomass/tissue/growth/regen/
+  nutrition/flags (Flora) и max_segments/growth/regen/max_vitality (Fungi).
 
 EnvironmentTuning (28 B): +0 `day_cycle_ticks` u32, +4 `temperature_base_milli`
 i32, +8 `temperature_amplitude_milli` i32, +12 `humidity_base_milli` i32,
@@ -744,12 +774,20 @@ Neuron (12 B, base `+29+n*12`): +0 id.slot u16, +2 id.generation u16,
 | 32 | 4 | active_fungi u32 |
 | 36 | 32×143 | colony slots |
 
-FungiTuning (32 B): +0 `spore_viability_loss_per_tick_milli` i32,
-+4 `spore_germination_rate_q8` u16, +6 `spread_rate_q8` u16,
-+8 `mycelium_growth_rate_milli` i32, +12 `mycelium_regen_rate_milli` i32,
+FungiTuning (32 B): +0 `spore_viability_loss_per_tick_milli` i32
+(creation default for Spore), +4 `spore_germination_rate_q8` u16,
++6 `spread_rate_q8` u16, +8 `mycelium_growth_rate_milli` i32 **reserved 0 in
+05-D**, +12 `mycelium_regen_rate_milli` i32 **reserved 0 in 05-D**,
 +16 `species_count` u8, +17 reserved[3]=0, +20 `species[1]` ×12:
 +0 `max_segments` u16, +2 `growth_rate_milli` i32, +6 `regen_rate_milli` i32,
 +10 `max_vitality_milli` u16.
+
+Fungi growth/regen precedence (окончательно): effective growth/regen —
+**species-level** `species[].growth_rate_milli` / `regen_rate_milli`; global
+`mycelium_growth_rate_milli`/`mycelium_regen_rate_milli` в 05-D **reserved и
+обязаны быть 0**, не используются. Snapshot restore отклоняет nonzero global
+fields; species fields валидируются по диапазонам §8.7. Нет duplicate
+effective source и нет override flags.
 
 Colony slot (143 B, base `36+slot*143`): +0 state u8, +1 generation u32,
 +5 species u8, +6 flags u8, +7 age_ticks u32, +11 segment_count u8,
@@ -760,9 +798,10 @@ Segment (8 B, base `+15+i*8`): +0 `cell_index u32`, +4 kind u8 (0=Mycelium),
 - Free: state0, generation<0xFFFFFFFF, payload zero (species0, flags0, age0,
   segment_count0, 16 segments zero); Retired: state2, generation=0xFFFFFFFF,
   same zero payload. Active: gen 1..MAX-1, species<species_count,
-  flags=0, segment_count 1..16, segments unique, `cell_index < cell_count`
-  (x/y derived, `world_width>0`), kind=0, flags=0, vitality>0, base Empty or
-  Soil, no Plant cell, duplicate cells invalid.
+  flags=0, `1 <= segment_count <= min(16, species.max_segments)`, segments
+  unique, `cell_index < cell_count` (x/y derived, `world_width>0`), kind=0,
+  flags=0, `1 <= vitality <= species.max_vitality_milli`, base Empty or Soil,
+  no Plant cell, duplicate cells invalid.
 - Mycelium не блокирует Bodies/Items/Soil; overlay refs 0x0100..0x02FF.
 - Section optional: absent = empty mycelium; добавляется в 05-D без изменения
   остальных секций и version.
@@ -867,8 +906,8 @@ Retired generation = 0xFFFFFFFF.
 | Body | state0, body `{0,0,1,1}` | state2, body `{0,0,1,1}` | state1, body in-bounds, no overlap, base Empty |
 | Item | state0, `Item{}`: id {0xFFFFFFFF,0}, value zeros, x=y=0, carried0 | state2, same `Item{}` | state1, id matches slot/gen, value valid, ground/carried rules |
 | Organism | state0, `Organism{}`: id{0,0}, body{0xFFFFFFFF,0}, energy/max/health/max/fatigue=0, max_fatigue=100000, age0, alive0, intent0, inventory 4×invalid | state2, same `Organism{}` | state1, id==slot/gen, body Active 3×3, phys valid+alive, inventory |
-| Plant | state0, species0, flags0, age0, biomass0, max_biomass0, segment_count0, 8 segments all zero (`cell_index0,kind0,flags0,tissue0`) | state2, same zero payload | state1, gen1..MAX-1, species<species_count, flags0, max_biomass>0, 0≤biomass≤max, segment_count1..8, valid unique segments, ≥1 Root+≥1 Stem |
-| Fungi | state0, species0, flags0, age0, segment_count0, 16 segments all zero | state2, same zero payload | state1, gen1..MAX-1, species<species_count, flags0, segment_count1..16, valid unique mycelium segments |
+| Plant | state0, species0, flags0, age0, biomass0, max_biomass0, segment_count0, 8 segments all zero (`cell_index0,kind0,flags0,tissue0`) | state2, same zero payload | state1, gen1..MAX-1, species<species_count, flags0, max_biomass == species.max_biomass >0, 0≤biomass≤max, segment_count1..8, valid unique segments, ≥1 Root+≥1 Stem |
+| Fungi | state0, species0, flags0, age0, segment_count0, 16 segments all zero | state2, same zero payload | state1, gen1..MAX-1, species<species_count, flags0, 1≤segment_count≤min(16,species.max_segments), valid unique mycelium segments, vitality≤species.max_vitality |
 | Controller | Empty: organism{0,0}, counters/rev0, schema(1,1), canonical 128/192 arrays | — (no Retired) | Bound: organism.slot==slot/gen≥1, schema(3,3), validate, counters match; Failed=2: organism.slot==slot/gen≥1, counters/rev0, schema(1,1) |
 
 - Plant/Fungi entity ID = `{slot, generation}` (нет отдельного id-поля);
@@ -890,33 +929,46 @@ Retired generation = 0xFFFFFFFF.
 | Plant flags | u8 | 0 |
 | Plant age_ticks | u32 | 0..UINT32_MAX, saturating |
 | Plant biomass_milli | i32 | 0..kMaxPhysiologyMilli (1,000,000) |
-| Plant max_biomass_milli | i32 | 1..kMaxPhysiologyMilli; biomass≤max |
+| Plant max_biomass_milli | i32 | 1..kMaxPhysiologyMilli; biomass≤max; **max == species.max_biomass_milli** |
 | Plant segment_count | u8 | 1..8 |
 | Plant segment cell_index | u32 | < cell_count |
 | Plant segment kind | u8 | 0..2 |
 | Plant segment flags | u8 | 0 |
-| Plant remaining_tissue_milli | u16 | 0..65535; ≤ max_segment_tissue; Root=0; Stem/Leaf>0; Σ tissues≤biomass (u64) |
+| Plant remaining_tissue_milli | u16 | 0..65535; ≤ **species.max_segment_tissue_milli**; Root=0; Stem/Leaf>0; Σ tissues≤biomass (u64) |
 | Fungi species | u8 | < FungiTuning.species_count (=1) |
 | Fungi flags | u8 | 0 |
 | Fungi age_ticks | u32 | 0..UINT32_MAX, saturating |
-| Fungi segment_count | u8 | 1..16 |
+| Fungi segment_count | u8 | 1..16; ≤ **species.max_segments** |
 | Fungi segment cell_index | u32 | < cell_count |
 | Fungi segment kind | u8 | 0 (Mycelium) |
 | Fungi segment flags | u8 | 0 |
-| Fungi vitality_milli | u16 | 1..65535 |
+| Fungi vitality_milli | u16 | 1..65535; ≤ **species.max_vitality_milli** |
 | Item quantity | u16 | 1..65535 |
 | Item unit_mass | Milli i32 | 1..kMaxPhysiologyMilli |
 | Item unit_nutrition | Milli i32 | Food>0; Material/Seed/Spore=0; ≤kMax |
 | Item freshness | u16 | 0..1000 |
-| Item decay_per_tick | u16 | 0..1000 |
+| Item decay_per_tick | u16 | 0..1000; для Seed/Spore — effective per-item viability loss (creation default from global tuning; Snapshot stores/validates range, not equality) |
 | Item x/y | i32 | in-bounds for ground; carried in-bounds |
+
+Межполевые инварианты (Active и Snapshot restore):
+- Plant: `max_biomass_milli` **равен** `FloraTuning.species[species].
+  max_biomass_milli`; `0 ≤ biomass ≤ max_biomass`; каждый `remaining_tissue ≤
+  species.max_segment_tissue_milli`; `Σ tissues ≤ biomass`; Root=0,
+  Stem/Leaf>0.
+- Fungi: `species < FungiTuning.species_count`; `1 ≤ segment_count ≤
+  min(16, species.max_segments)`; `1 ≤ vitality ≤
+  species.max_vitality_milli`.
+- Free/Retired slots: все поля нулевые (кроме state/generation), инварианты не
+  применяются. Нарушение Active-инвариантов → `InvalidSnapshot`/`InvalidFlora`;
+  несовместимых «допустимо в tuning, но недопустимо в state» нет: tuning caps
+  задают границы, persistent max_biomass обязан совпадать с species cap.
 
 #### Tuning ranges
 
 | Field | Type | Range / default |
 |---|---|---|
 | Flora `bite_biomass_milli` | i32 | 1..65535 (provisional 500) |
-| Flora `seed_viability_loss_per_tick_milli` | i32 | 0..1000 (provisional balance) |
+| Flora `seed_viability_loss_per_tick_milli` | i32 | 0..1000 (creation default; per-item effective stored in ItemValue.decay_per_tick) |
 | Flora `seed_germination_rate_q8` | u16 | 0..256 (Q8.8 probability) |
 | Flora `species_count` | u8 | =2 |
 | Flora species `max_biomass_milli` | i32 | 1..kMaxPhysiologyMilli |
@@ -930,17 +982,40 @@ Retired generation = 0xFFFFFFFF.
 | Environment `humidity_base/amplitude_milli` | i32 | 0..1000 |
 | Environment `precipitation_period_ticks` | u32 | ≥1 |
 | Environment `precipitation_intensity_milli` | u16 | 0..1000 |
-| Fungi `spore_viability_loss_per_tick_milli` | i32 | 0..1000 |
+| Fungi `spore_viability_loss_per_tick_milli` | i32 | 0..1000 (creation default; per-item effective stored in ItemValue.decay_per_tick) |
 | Fungi `spore_germination_rate_q8` / `spread_rate_q8` | u16 | 0..256 |
-| Fungi `mycelium_growth/regen_rate_milli` | i32 | 0..65535 |
+| Fungi `mycelium_growth/regen_rate_milli` | i32 | **=0 (reserved in 05-D)** |
 | Fungi `species_count` | u8 | =1 |
 | Fungi species `max_segments` | u16 | 1..16 |
-| Fungi species `growth/regen_rate_milli` | i32 | 0..65535 |
+| Fungi species `growth/regen_rate_milli` | i32 | 0..65535 (effective source) |
 | Fungi species `max_vitality_milli` | u16 | 1..65535 |
 
 Все tuning-значения валидируются до использования/сериализации; out-of-range →
 `InvalidArgument`/`InvalidSnapshot` без частичного применения. Численные
 biological values в этих диапазонах — tunable; диапазоны — технические.
+
+Environment output ranges/arithmetic (integer-only, no FP):
+- Output: `day_phase ∈ 0..999`, `temperature_milli ∈ −1,000,000..1,000,000`,
+  `humidity_milli ∈ 0..1000`, `precipitation_milli ∈ 0..1000`.
+- `day_phase = (day_cycle_ticks == 1) ? 0 : (tick_count % day_cycle_ticks)
+  * 1000 / day_cycle_ticks` with `u64` arithmetic; `day_cycle_ticks ≥1`.
+- Temperature/humidity: integer triangle wave over `cycle` (`u64 p =
+  tick_count % cycle`; `half = cycle/2`; `cycle==1 → delta=0`; иначе
+  `p<=half ? delta = -amp + (2*amp*p)/half : delta = amp -
+  (2*amp*(p-half))/(cycle-half)`; все промежутки `int64_t`).
+  `int64_t v = (int64_t)base + delta`; затем clamp:
+  humidity `0..1000`, temperature `-1,000,000..1,000,000`. Validation:
+  base/amp в declared ranges; `base+amp` может выйти за output range — это
+  безопасно, итог **clamp-ится** (не reject). Никакого signed overflow:
+  |base|,amp ≤1,000,000, сумма в int64.
+- Precipitation: `precipitation_milli = clamp(derived_intensity,0,1000)`;
+  `precipitation_period_ticks ≥1`; при периоде 1 событие детерминировано;
+  intensity/intensity tuning в 0..1000; arithmetic в int64.
+- `humidity_base + humidity_amplitude` **не обязан** быть ≤1000 при
+  валидации; итоговое значение clamp-ится. Граничные base=0/amp=0 и
+  base=1000/amp>0 детерминированы.
+- Environment derived from `seed_`, `tick_count_`, tuning; Snapshot не хранит
+  output state.
 
 #### Integer arithmetic
 
@@ -950,6 +1025,9 @@ biological values в этих диапазонах — tunable; диапазон
   (uint64_t)remaining_tissue); bite=min(kBite, available)`; уменьшения
   выполняются с проверкой/clamp; nutrition — `int64_t`, clamp energy.
 - `Σ remaining_tissue`: `uint64_t` sum; сравнение с biomass.
+- Seed/Spore viability: `uint64_t next = freshness > decay_per_tick ?
+  (uint64_t)freshness - decay_per_tick : 0; freshness=(u16)next`; per-item
+  `decay_per_tick` 0..1000; clamp 0; нет underflow.
 - growth/regen: `int64_t` intermediate; clamp к max до cast; overflow →
   clamp/reject по документированному правилу, без UB.
 - Sensor normalization: `uint64_t` (см. §4); деление только после проверки
@@ -1022,9 +1100,10 @@ change; (3) один Flora stabilize после Flora update при overlay chan
   event_index, cell)`; без persistent RNG state.
 - Overflow capacity — deterministic no-op/documented; новые объекты в первый
   Free slot ascending; нет слота — нет создания.
-- Seed/Spore viability: ascending ItemId; loss then germination/spread event
-  (stateless hash `(seed_, tick, ItemId, cell)`); same seed/tick/config →
-  same result. Carried Items не теряют viability.
+- Seed/Spore viability: ascending ItemId; loss = `ItemValue.decay_per_tick`
+  (per-item effective; global tuning only creation default), then separate
+  germination/spread event (stateless hash `(seed_, tick, ItemId, cell)`);
+  same seed/tick/config → same result. Carried Items не теряют viability.
 - Environment — чистая derived функция; RNG state не сохраняется.
 
 ## 11. Лимиты и память
@@ -1066,7 +1145,7 @@ change; (3) один Flora stabilize после Flora update при overlay chan
 
 ### 05-B — Minimal Plant System
 
-- Результат: 1–2 вида растений, стадии, биомасса/ткань, рост/конкуренция,
+- Результат: два вида растений (species_count=2 fixed), стадии, биомасса/ткань, рост/конкуренция,
   direct Eat/regen/death, plant sensors, derived Environment, Snapshot v3.
 - Core: PlantRegistry/Segment, overlay uint16, growth/regen, Eat tissue,
   Simulation seed_, Flora/Environment tuning, Sensors schema3.
@@ -1112,10 +1191,13 @@ change; (3) один Flora stabilize после Flora update при overlay chan
 - per-species `max_biomass_milli`, `max_segment_tissue_milli`,
   `nutrition_per_1000_biomass_milli`;
 - `bite_biomass_milli` (global);
-- growth/regen rates, leaf/stem thresholds;
-- global seed/spore `viability_loss` и germination/spread rates (единый
-  global source; species overrides отсутствуют);
-- environment amplitudes/periods/intensity/thresholds;
+- plant growth/regen rates, leaf/stem thresholds;
+- seed/spore **creation-default** viability loss (после создания effective
+  value — ItemValue.decay_per_tick; global не переопределяет существующие
+  Items) и global germination/spread rates (species overrides отсутствуют);
+- fungi species `growth/regen_rate_milli` (effective source); global
+  `mycelium_growth/regen_rate_milli` reserved 0 — не tunable;
+- environment amplitudes/periods/intensity/thresholds (output clamp в §8.7);
 - вероятностные пороги spread (в рамках stateless hash);
 - demo initial plant counts/распределение (если не меняет capacity/format).
 
@@ -1136,9 +1218,10 @@ segment rules.
 Открытыми остаются только численные значения tuning из §14:
 1. Species stats: `max_biomass_milli`, `max_segment_tissue_milli`;
 2. `kPlantBiteBiomassMilli`, `nutrition_per_1000_biomass`;
-3. growth/regen rates, leaf/stem thresholds; global seed/spore
-   viability/germination (single global source, no species override);
-4. environment amplitudes/periods/intensity/thresholds;
+3. plant growth/regen rates, leaf/stem thresholds; fungi species
+   growth/regen rates; seed/spore creation-default viability loss and
+   germination/spread rates (global; species overrides absent);
+4. environment amplitudes/periods/intensity/thresholds (output clamped);
 5. demo-распределение растений (в пределах capacity, без изменения формата).
 
 Windows-сценарии/screenshots — планирование доказательств, не архитектурные
