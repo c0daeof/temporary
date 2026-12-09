@@ -1199,9 +1199,13 @@ else          event = draw < p
 
 #### Examples (boundary/regression vectors)
 
-FNV-1a vectors (seed=0; unless noted, item slot=0, generation=1, cell=0,
-event_index=0; precipitation uses sentinels; SPRD has
-`event_index == cell_index`, so the sample cell0 uses 0):
+FNV-1a vectors use `seed_=0` and the tick values in the table. Exact inputs:
+- `PREP`: global sentinel `entity.slot=0xFFFFFFFF`, `entity.generation=0`,
+  `cell_index=0xFFFFFFFF`, `event_index=0` (as in §8.8).
+- `SEED`: `ItemId {slot=0, generation=1}`, `cell_index=0`, `event_index=0`.
+- `SPOR`: `ItemId {slot=0, generation=1}`, `cell_index=0`, `event_index=0`.
+- `SPRD`: `FungiId {slot=0, generation=1}`, `cell_index=0`,
+  `event_index=0` (`event_index == cell_index`).
 
 | Event | tick | Hash | draw | Outcome |
 |---|---:|---|---:|---|
