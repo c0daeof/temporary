@@ -121,7 +121,9 @@ Stage 04.4 (Pickup/Drop, грузоподъёмность и стоимость 
 Stage 04.5 (Food Decay, fatigue-dependent Move cost и Active Rest) реализован,
 прошёл независимый аудит и проверку Windows Runtime, принят. Stage 04.6
 (Snapshot v2) — design frozen в
-[`STAGE_04_6_DESIGN.md`](stages/STAGE_04_6_DESIGN.md); реализация ещё не начата.
+[`STAGE_04_6_DESIGN.md`](stages/STAGE_04_6_DESIGN.md); Restore полностью
+заменяет target (любое прежнее содержимое; при ошибке target неизменен),
+реализация ещё не начата.
 
 ### Stage 05. Растения и грибы
 Рост растений, плоды, семена, распространение, частичное поедание и восстановление; грибница, споры, новые колонии, конкуренция за ресурсы.

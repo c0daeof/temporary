@@ -63,4 +63,6 @@ Viewer. Реализован, прошёл независимый аудит и 
 
 Stage 04.6: [`STAGE_04_6_DESIGN.md`](STAGE_04_6_DESIGN.md) — Snapshot v2
 (design freeze): единственный формат v2, полный item/inventory/fatigue/tuning/
-controller state, atomic restore, v1 только отклоняется. Реализация не начата.
+controller state, atomic restore с полной заменой target (любое прежнее
+содержимое; при ошибке target неизменен), v1 только отклоняется. Реализация не
+начата.

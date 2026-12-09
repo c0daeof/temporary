@@ -1073,6 +1073,8 @@ reader/writer/миграция/конвертер не реализуются.
 - hash after restore;
 - corrupted item/inventory/freshness;
 - source mutation и atomicity;
+- restore в любой target (default/initialized/populated/different dims):
+  полная замена; при ошибке target unchanged;
 - snapshot replay tests обновляются для v2.
 
 ### 6.6 Desktop read-only access
@@ -1323,7 +1325,8 @@ world access.
 - v2 roundtrip empty/full;
 - v1 rejection; no legacy reader/writer;
 - corruption/truncation/CRC/hash;
-- restore target rules;
+- restore target contract: full replacement of any target (default/
+  initialized/populated/different dims), target unchanged on error;
 - per-tick replay after snapshot with food/carry/decay;
 - determinism repeated runs;
 - old tests updated for schema/hash/capacity without weakening.

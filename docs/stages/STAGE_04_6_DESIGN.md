@@ -74,7 +74,7 @@ v1 footer: CRC32/ISO-HDLC над header+секциями; в header есть о�
 |---|---|---|---|---|
 | `config_.seed` | `Config` | u64 | да | входит в session hash; восстанавливается |
 | `config_.log_level` | `Config` | enum u8 (0..4) | да | не входит в hash; восстанавливается для полноты |
-| `config_.world_width/height` | `Config` | u32×2 | да | world hash (dims); target должен совпадать |
+| `config_.world_width/height` | `Config` | u32×2 | да | world hash (dims); snapshot заменяет target-значения |
 | `tuning_` | `SimulationSession` | `PhysiologyTuning` 21×i32 | да | входит в sim hash через `Simulation::tuning_`; при restore копируется в session |
 | `initialized_` | `SimulationSession` | bool u8 | да | входит в session hash (u8=1) |
 
@@ -369,21 +369,30 @@ section sizes хранятся u32 и проверяются на точное �
 
 ## 3. Restore и atomicity
 
-### 3.1 Target readiness (read-only предусловие)
+### 3.1 Restore contract (final)
 
-`out_session` должен быть инициализированной pristine-сессией:
+Успешный Restore **полностью заменяет** состояние `out_session` состоянием из
+snapshot. Предыдущее содержимое target не имеет значения и не проверяется:
 
-- `initialized_ == true`, default factory;
-- session tuning == simulation tuning;
-- world width/height/cell_count совпадают с header (World cells уже нужного
-  размера);
-- `tick_count == 0`, нет Active organism/body/item, `item_registry_is_pristine`,
-  все controller slots Empty (active/syn/rev = 0);
-- Retired/Free slots с generation history допускаются.
+- допускается default-constructed session (`initialized_ == false`);
+- допускается initialized-empty session;
+- допускается populated session (любые organisms/bodies/items/inventory/
+  controller bindings, любой tick_count);
+- допускается несовпадение world dims/cell_count, tuning, `config.seed`,
+  `config.log_level` и `factory.seed` target и snapshot.
 
-Tuning, `config.seed`, `log_level`, `factory.seed` target могут отличаться — они
-перезаписываются из snapshot. При несоответствии — `TargetMismatch`, target не
-меняется.
+После успеха target содержит ровно восстановленное состояние: `config` (seed,
+log_level, width, height), `tuning`, World (cells/cave/body slots/item slots,
+active counts), Simulation (tick, organism slots, physiology/fatigue/intent/
+inventory), NeuralController (factory seed и все slots/networks),
+`initialized_ = true`. Никакие прежние target-данные не сохраняются.
+
+При любой ошибке `out_session` остаётся полностью неизменным (байт-в-байт и по
+`state_hash`) и продолжает работать — в том числе populated target после
+неудачного Restore.
+
+Никаких target-pristine, target-dims или target-binding проверок нет.
+`TargetMismatch` в Restore v2 не используется (см. §3.5).
 
 ### 3.2 Atomicity: staging session + swap
 
@@ -393,14 +402,13 @@ Tuning, `config.seed`, `log_level`, `factory.seed` target могут отлич�
 
 1. Выделить staging `SimulationSession` через `new (std::nothrow)` (PC-only
    snapshot path). При неудаче — `IoError`, target не меняется.
-2. Полностью распарсить и провалидировать snapshot в staging, включая
-   `World::cells_` (resize `cell_count`), body/item/organism/controller,
-   все cross-reference проверки и финальные hashes.
+2. Полностью и **независимо от target** сформировать и провалидировать
+   snapshot в staging: установить config/tuning/world dims, `resize(cell_count)`,
+   распарсить World → Items → Simulation → Controller, выполнить все
+   cross-reference проверки и вычислить/сверить все hashes.
 3. Только после полного успеха атомарно заменить содержимое `out_session`
-   через новый private `SnapshotAccess::swap_sessions(a,b) noexcept`
-   (поэлементный `std::swap` членов `config_`, `tuning_`, `simulation_`,
-   `controller_`, `initialized_`). `std::vector` move/swap с
-   `std::allocator` — noexcept; это проверяется `static_assert`.
+   через новый private `SnapshotAccess::swap_sessions(out_session, *staging)
+   noexcept`.
 4. Удалить staging.
 
 Реализация добавляет в `SnapshotAccess` private read-only item accessors
@@ -411,11 +419,41 @@ Snapshot API при этом не меняется.
 
 Любая ошибка на шагах 1–2 → staging удаляется, `out_session` не тронут. Это
 гарантирует атомарность при truncation, CRC/hash ошибках, invalid данных,
-source mutation и I/O ошибке. Game-сессия в target остаётся рабочей.
+source mutation и I/O ошибке. Target-сессия (в т.ч. populated) остаётся рабочей.
+
+#### 3.2.1 Swap safety (проверено по исходникам)
+
+`swap_sessions` меняет ровно пять value-членов `SimulationSession`
+(`core/include/neuralworld/simulation_session.h`, строки 75–79):
+
+- `Config config_` — seed u64, log_level enum, width/height u32; значение, без
+  указателей;
+- `PhysiologyTuning tuning_` — 21×i32; значение;
+- `Simulation simulation_` — World (включая `std::vector<CellType> cells_`),
+  fixed arrays, `tuning_`, `tick_count_`; владеет своими данными, обратных
+  указателей на Session нет;
+- `NeuralController controller_` — `NetworkFactory factory_` (function pointer
+  + u64 seed) и `slots_[32]` (Network arrays + OrganismId + state); pointer
+  `factory_.build` указывает на статическую free-функцию `build_default_network`,
+  а не в память Session;
+- `bool initialized_`.
+
+`SnapshotAccess` — stateless friend-структура со static-функциями
+(`core/src/snapshot.cpp`, строки 25–265); собственных указателей/ссылок на
+session нет. `World`, `Simulation`, `NeuralController`, `Network` не содержат
+ссылок или указателей на другие члены Session. Поэтому поэлементный
+`std::swap` этих пяти членов заменяет всё состояние и не оставляет ссылок на
+прежнее содержимое; staging после swap можно безопасно удалить. `std::swap`
+для членов использует их default move assignment (`std::vector` с
+`std::allocator` — noexcept); реализация добавит
+`static_assert(noexcept(...))`. Явно удалённые copy/move есть только у
+`SimulationSession` (строки 29–33), но не у его членов, поэтому member-wise
+swap компилируется. Технических препятствий для атомарной замены нет.
 
 ### 3.3 Порядок чтения/валидации (restore)
 
-1. `target_is_ready_v2(out_session)` (без записи).
+1. Не выполнять никаких проверок target: допустим любой `out_session`
+   (default-constructed, initialized-empty, populated, другие dims).
 2. Проверить source callbacks (`read`, `size`, `rewind`), получить size,
    `rewind`.
 3. Прочитать header (128 B), проверить magic/version/header_size/flags/
@@ -470,7 +508,7 @@ TOCTOU между validate и apply отсутствует. `snapshot_validate` 
 | invalid controller binding | `InvalidBinding` |
 | invalid network/neuron/synapse | `InvalidNetwork` |
 | computed hash mismatch | `HashMismatch` |
-| target not pristine/dims mismatch | `TargetMismatch` |
+| target checks | Restore v2 не проверяет target; `TargetMismatch` остаётся в enum для API-совместимости, но не эмитится Snapshot-операциями |
 | allocation/I/O | `IoError` |
 | uninitialized session for measure/write | `InvalidSession` |
 
@@ -516,7 +554,7 @@ TOCTOU между validate и apply отсутствует. `snapshot_validate` 
 
 | # | Категория | Сценарий | Ожидание |
 |---:|---|---|---|
-| 1 | Roundtrip | empty/pristine session | bytes identical, hash match |
+| 1 | Roundtrip | empty source session | bytes identical, hash match |
 | 2 | Roundtrip | populated world (bodies, tick) | identical bytes/hash |
 | 3 | Items | ground items разных категорий | ItemId/value/pos/hash preserved |
 | 4 | Items | carried items + Inventory | ownership, Inventory preserved |
@@ -551,11 +589,15 @@ TOCTOU между validate и apply отсутствует. `snapshot_validate` 
 | 33 | Atomicity | любая ошибка restore | target bytes/hash не изменились |
 | 34 | Atomicity | source mutation во время restore | ошибка, target не изменён |
 | 35 | Atomicity | allocation/IO error | target не изменён |
-| 36 | Target | non-pristine/dims mismatch | `TargetMismatch`, target unchanged |
-| 37 | Fallback | после failed restore target снова принимает good snapshot | успех |
-| 38 | API | empty/overflow sizing | корректные ошибки |
-| 39 | Viewer | snapshot_measure/status read-only | state hash не меняется |
-| 40 | Viewer | measure на реальной Stage 04.5 сцене | v2 size, no error |
+| 36 | Restore target | Restore в default-constructed session | success; полное состояние восстановлено |
+| 37 | Restore target | Restore в initialized-empty session | success |
+| 38 | Restore target | Restore поверх populated session | target полностью заменён, прежних данных нет |
+| 39 | Restore target | target с другими world dims/cell_count | success; dims/cells заменены snapshot |
+| 40 | Atomicity | ошибка Restore поверх populated target | target bytes/hash не изменены, target работает |
+| 41 | Fallback | успешный Restore после предыдущей ошибки | success |
+| 42 | API | empty/overflow sizing | корректные ошибки |
+| 43 | Viewer | snapshot_measure/status read-only | state hash не меняется |
+| 44 | Viewer | measure на реальной Stage 04.5 сцене | v2 size, no error |
 
 Существующие тесты, требующие обновления (не ослабления):
 `snapshot_measure_sizes_and_errors`, `snapshot_write_header_crc_and_footer`,
@@ -577,7 +619,7 @@ Save/Load UI в Stage 04.6 не добавляется. Минимально:
   Реализация вызывает только `nw::snapshot_measure(session_, size)`.
 - В control panel добавить секцию `SNAPSHOT`: `Format: v2`, `Size: N bytes`
   либо `unavailable: <error>`; статический текст, что Save/Load UI не входит в
-  этап и restore требует pristine target.
+  этап, а Restore полностью заменяет target и не требует pristine target.
 - Никаких фиктивных данных и дублирования Core-логики; вызов read-only,
   `state_hash` не меняется (тест).
 - `snapshot.h` добавить `inline constexpr std::uint16_t
@@ -597,37 +639,52 @@ Save/Load UI в Stage 04.6 не добавляется. Минимально:
   появятся расхождения (Viewer snapshot panel).
 - Stage 04.6 не помечать принятым до независимого аудита и Windows Runtime.
 
-## 8. Риски и открытые решения
+## 8. Окончательные решения и риски
 
-1. **Atomicity vs non-movable session.** Staging `SimulationSession` (146728 B)
-   + heap allocation — единственный чистый способ атомарного restore. Требуется
-   private `swap_sessions` и `static_assert` на noexcept member swaps. Это
-   осознанное исключение для PC-only snapshot path; hot path не затрагивается.
-2. **Large snapshot size.** Max 1.14 MiB (cells доминируют) плюс staging.
-   Snapshot намеренно не для MCU; Core не получает OS/filesystem зависимостей.
-3. **Динамическая память.** `new`/`std::vector` в restore/validate. Это
-   необходимо для atomicity; альтернатива (запись в target + rollback) не
-   гарантирует атомарность. Решение требует явного подтверждения владельцем.
-4. **Тесты, фиксирующие старую atomicity-ошибку.** Ряд v1-тестов ожидает
-   `initialized_=false` после ошибки; их нужно обновить под новое требование
-   «target unchanged». Это не ослабление, а изменение контракта.
-5. **v1 rejection detection.** Нужно отличать v1 magic (NWS5) от мусора;
-   v1 → `UnsupportedVersion`, мусор → `InvalidMagic`.
-6. **Empty controller slot generations.** `Network::clear()` сохраняет
-   generation; нельзя требовать нулевые generation у empty neurons/synapses,
-   иначе реальные сессии не пройдут restore.
+### 8.1 Окончательные решения (не открытые вопросы)
+
+1. **Restore contract.** Успешный Restore полностью заменяет `out_session`;
+   target может быть default-constructed, initialized-empty, populated или иметь
+   другие world dims. Никаких target-pristine/dims/binding проверок нет.
+   `TargetMismatch` сохраняется в публичном enum для API-совместимости, но
+   Snapshot-операциями v2 не эмитится.
+2. **Atomicity.** Staging `SimulationSession` (146728 B) + member-wise
+   `swap_sessions noexcept`; swap заменяет все пять value-членов Session и не
+   оставляет ссылок на прежнее состояние (доказательство в §3.2.1).
+3. **Ошибка Restore.** При любой ошибке `out_session` остаётся полностью
+   неизменным (bytes/hash) и рабочим, включая populated target.
+4. **Динамическая память.** Staging выделяется через `new (std::nothrow)`;
+   это осознанное исключение для PC-only snapshot path. Hot path, measure и
+   write остаются без новых аллокаций; Core не получает OS/filesystem deps.
+5. **v1 policy.** v1 отклоняется с `UnsupportedVersion`; reader/writer/
+   migration/converter/диагностическое чтение v1 отсутствуют.
+6. **Empty controller slots.** Generation у empty neuron/synapse сохраняется
+   (`Network::clear()`); canonical payload проверяется без требования нулевой
+   generation.
 7. **Stale controller bindings.** Bound slots могут ссылаться на удалённый
-   организм; cross-check с Active organism запрещён.
-8. **Item ownership cross-section.** Требует staged items+organisms до коммита;
-   реализуется в staging.
-9. **`log_level` не входит в hash.** Восстанавливается для полноты; тесты hash
-   не зависят от него.
-10. **Future schema 3+.** Header жёстко требует schema 2; при появлении новой
-    схемы потребуется v3, а не расширение v2. Это осознанно.
-11. **SnapshotInfo default.** Предлагается поднять `format_version` default до 2;
-    API-сигнатуры не меняются.
-12. **Windows Runtime.** v2 должен быть проверен владельцем на Windows; MinGW
-    cross-build не является runtime-проверкой.
+   организм; cross-check с Active organism не выполняется.
+8. **Item ownership.** Полная cross-section проверка items↔Inventory↔organisms
+   выполняется в staging до swap.
+9. **`log_level`.** Восстанавливается для полноты, но не входит в hash.
+10. **SnapshotInfo.** `format_version` default = 2; публичные сигнатуры API не
+    меняются.
+11. **Future schema 3+.** Header требует schema 2; новая схема потребует новый
+    format version, а не расширение v2.
+12. **Viewer.** Показывает format v2 и read-only measure size/status; Save/Load
+    UI в Stage 04.6 не добавляется.
+
+### 8.2 Остающиеся риски
+
+- **Large snapshot/staging.** До 1 193 916 B snapshot + 146728 B staging +
+  `cells_`. Snapshot намеренно не для MCU; измерение памяти/размера .o
+  выполняется при реализации.
+- **v1 detection.** Нужно отличать v1 magic (NWS5) от мусора: NWS5 →
+  `UnsupportedVersion`, иной magic → `InvalidMagic`.
+- **Test rewrites.** Ряд существующих v1-тестов фиксирует старую
+  target-invalidation-on-failure семантику; их нужно обновить под «target
+  unchanged». Это изменение контракта, а не ослабление.
+- **Windows Runtime.** v2 должен быть проверен владельцем на Windows; MinGW
+  cross-build не является runtime-проверкой.
 
 ## 9. Критерии приёмки Stage 04.6
 
@@ -639,14 +696,18 @@ Save/Load UI в Stage 04.6 не добавляется. Минимально:
 4. `SimulationSession::state_hash()` после restore совпадает с исходным.
 5. Исходная и восстановленная сессии дают одинаковые per-tick hashes.
 6. Повторная запись одного состояния даёт байт-в-байт одинаковый файл.
-7. Любая ошибка restore оставляет `out_session` неизменной и рабочей.
-8. Truncation/corruption/extra data/hash mismatch/source mutation корректно
+7. Restore успешно работает в default-constructed, initialized-empty,
+   populated и target с другими world dims; предыдущее содержимое полностью
+   заменяется.
+8. Любая ошибка restore оставляет `out_session` неизменной (bytes/hash) и
+   рабочей, включая populated target.
+9. Truncation/corruption/extra data/hash mismatch/source mutation корректно
    отклоняются.
-9. Snapshot v1 binary format не менялся; v2 использует новый magic/version.
-10. Core/Desktop hot path не получает dynamic allocation/OS deps; snapshot
+10. Snapshot v1 binary format не менялся; v2 использует новый magic/version.
+11. Core/Desktop hot path не получает dynamic allocation/OS deps; snapshot
     остаётся PC-only.
-11. Viewer показывает format version v2 и read-only measure size/status без
+12. Viewer показывает format version v2 и read-only measure size/status без
     изменения state hash.
-12. Core tests, Desktop tests, Clang, ASan/UBSan, MinGW, Windows package и
+13. Core tests, Desktop tests, Clang, ASan/UBSan, MinGW, Windows package и
     `git diff --check` проходят; Windows Runtime проверен владельцем.
-13. Документация обновлена; Stage 04.6 не помечен принятым до аудита.
+14. Документация обновлена; Stage 04.6 не помечен принятым до аудита.
