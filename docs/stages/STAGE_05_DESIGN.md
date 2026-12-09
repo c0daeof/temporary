@@ -186,16 +186,36 @@ std::array<std::uint8_t, 8> plant_edible;  // 0..255
 - `plant_present[dir] = 1`, если в probe-клетке живой plant segment, независимо
   от съедобности; иначе 0.
 - `available = min(plant.biomass, segment.remaining_tissue)`.
-- `plant_edible[dir] = (available * 255 + max_available/2) / max_available`,
-  clamp 0..255; 0 если нет plant/сегмент несъедобен (Root)/tissue=0/biomass=0.
-  `max_available = species.max_segment_tissue_milli` (>0).
-- Отсутствие/мёртвое растение: `present=0`, `edible=0`.
+- `plant_edible[dir]` (Sensors, uint8 0..255):
+```cpp
+if (!plant_alive || !segment_edible || available == 0 ||
+    max_available == 0) {
+    plant_edible = 0;
+} else {
+    uint64_t num = (uint64_t)available * 255ULL +
+                   (uint64_t)max_available / 2ULL;
+    uint64_t val = num / (uint64_t)max_available;
+    plant_edible = (uint8_t)(val > 255ULL ? 255ULL : val);
+}
+```
+- `max_available = species.max_segment_tissue_milli`; `max_available == 0`
+  проверяется **до** деления и даёт 0.
+- Все промежуточные умножения/сложения (`available*255`,
+  `edible*256`) — `uint64_t`; результат клампится.
+- Отсутствие/мёртвое растение, Root/неedible, `tissue==0`, `biomass==0` →
+  `plant_present` независимо (1 если живой segment есть), `plant_edible=0`.
 
 ### 4.2 Neural encoding
 
 - Schema3 channels: **64–71 = plant_present**, **72–79 = plant_edible**.
 - `present`: `0→0`, `1→256`.
-- `edible`: `value ∈ 0..255 → (value*256 + 127)/255`, clamp 256.
+- `edible` Q8.8 (0..256) с uint64-промежутком:
+```cpp
+uint64_t q = (uint64_t)plant_edible * 256ULL + 127ULL;
+q /= 255ULL;
+neural_value = (NeuralValue)(q > 256ULL ? 256ULL : q);
+```
+- Округление: +127 (round-to-nearest) для 0..255→0..256; clamp 256.
 - Направление/относительное положение — индекс канала (существующий порядок
   `kSensorDirections`); отдельный канал не нужен.
 - Стоимость: 8 O(1) lookup по overlay ref → segment; без аллокаций.
@@ -312,6 +332,54 @@ ref; duplicate cell/ref → invalid. Проверки:
   stabilize (пункт 5).
 - Slot reuse внутри Flora update допускается только после очистки refs.
 
+### 5.5 World API contract (overlay-aware)
+
+World stores overlay internally (`uint16_t` per cell); Flora registries живут в
+Simulation. Добавляются read-only/mutating overlay методы; все mutating
+проверяют preconditions до записи и при отказе не меняют World.
+
+| Метод | Overlay/Plant/Mycelium поведение |
+|---|---|
+| `create` | overlay инициализируется `0xFFFF` (None) |
+| `width/height/cell_count/in_bounds/try_index/index_of/coords_of` | overlay не участвует |
+| `cell(x,y)` | возвращает только базовый `CellType` (Empty/Soil); overlay отдельно |
+| `is_empty(x,y)` | только базовый terrain Empty; overlay отдельно (историческая семантика) |
+| `is_solid(x,y)` | только Soil/OOB; Plant/Mycelium не считаются Soil |
+| `dig(x,y)` | разрешён только для Soil; Plant не бывает на Soil; Mycelium overlay не блокирует и сохраняется |
+| `move_soil(from,to)` | source Soil; target базовый Empty и **не Plant**; body/Item checks; Mycelium в target разрешён; overlay не меняется; при отказе без мутаций |
+| `stabilize()` | использует `unstable`/`blocks_soil`; Plant блокирует Soil, Mycelium — нет; Soil никогда не перемещается в Plant; overlay не меняется |
+| `start_cave` | overlay не участвует |
+| `body_capacity/body_count/body/body_at` | overlay не участвует |
+| `can_place_body(b, ignore)` | каждая клетка должна быть базовый Empty, без ground Item, без **Plant**; Mycelium не блокирует; bodies не пересекаются |
+| `add_body(b,out)` | preconditions = `can_place_body`; Plant блокирует |
+| `move_body(id,x,y)` | preconditions = adjacent + `can_place_body(candidate,id)`; Plant блокирует; **внутренний `stabilize()` сохраняется** |
+| `remove_body/remove_body_deferred` | overlay не меняется; существующая stabilize semantics сохраняется |
+| `item_capacity/item_count/item/item_id_at_slot/item_at/item_is_carried/item_registry_is_pristine` | overlay не участвует |
+| `can_place_item(x,y)` | базовый Empty, без body, без ground Item, без **Plant**; Mycelium не блокирует |
+| `add_item(value,x,y,out)` | preconditions = `can_place_item`; Plant блокирует; Mycelium разрешён |
+| `place_item(id,x,y)` | preconditions = `can_place_item`; Plant блокирует; Mycelium разрешён |
+| `set_item_carried/update_item/remove_item/remove_item_deferred` | overlay не участвует (stabilize semantics существующие) |
+| `state_hash()` | включает overlay refs в фиксированном cell order (derived/rebuild before hash) |
+| **new** `flora_type(x,y)` | read-only: None/Plant/Mycelium (out-of-bounds = None/error) |
+| **new** `flora_ref(x,y)` | read-only: uint16 ref или `0xFFFF` |
+| **new** `set_flora_ref(x,y,ref)` | validate range/type; Plant только base Empty, не Mycelium/Plant; Mycelium Empty/Soil; reject duplicate/overlap; no partial |
+| **new** `clear_flora_ref(x,y)` | очищает ref; idempotent; no partial |
+
+- `blocks_soil` (private) returns true for Plant overlay; Mycelium ignored.
+- `unstable` (private): below uses `blocks_soil`; above/left/right «empty»
+  трактуется как базовый Empty **и не Plant** (Plant — занятая клетка для
+  поддержки/overhang); Mycelium не влияет.
+- Overlay ref cleanup/rebuild/lifecycle — §5.1/§5.2; Plant cell cannot be
+  overwritten обычными World API; только `clear_flora_ref` после корректного
+  удаления сегмента/растения.
+- Precondition failures → `Status::error`/`false`, World unchanged; никаких
+  частичных мутаций.
+- Private helpers: `body_at_internal`/`bodies_overlap`/`find_slot`/
+  `find_item_slot` overlay не читают; `remove_body_impl`/`remove_item_impl`
+  overlay не меняют (stabilize по существующему флагу); `blocks_soil`/`unstable`
+  ведут себя как описано выше. `state_hash` включает overlay в фиксированном
+  cell order.
+
 ## 6. Seed и Environment
 
 ### 6.1 Seed внутри Simulation
@@ -424,7 +492,10 @@ Little-endian; все поля packed, без неявного padding. Header *
 | 76 | 8 | `simulation_hash` | u64 |
 | 84 | 8 | `controller_hash` | u64 |
 | 92 | 8 | `state_hash` | u64 |
-| 100 | 24 | `reserved2` | 24 bytes = 0 |
+| 100 | 4 | `world_width` | u32 |
+| 104 | 4 | `world_height` | u32 |
+| 108 | 4 | `cell_count` | u32 |
+| 112 | 12 | `reserved2` | 12 bytes = 0 |
 | 124 | 4 | `header_crc32` | u32 CRC32 над `[0,124)` |
 
 Directory entry **28 B**, packed (без padding):
@@ -478,22 +549,221 @@ CRC32 — ISO-HDLC (poly `0xEDB88320`, init `0xFFFFFFFF`, final xor
   отклоняется; отсутствующая обязательная секция отклоняется; `FUNGI`
   optional. Required: WORLD, ITEMS, PLANTS, SIMULATION, CONTROLLER.
 - `total_size == header_end + Σ section.size + 8`.
-- Любое нарушение → `UnsupportedVersion`/`SchemaMismatch`/`InvalidFlora` по
-  категории; частичное принятие запрещено.
+- WORLD dimensions: `world_width > 0`, `world_height > 0`;
+  `cell_count == (u64)world_width * world_height` (multiplication в u64 с
+  overflow-check до приведения к u32); `cell_count > 0`, `<= kMaxWorldCells`;
+  `world_width`, `world_height` в пределах Core (`World::create` limits).
+  WORLD section обязана иметь `cells.size() == cell_count` и те же dims;
+  несоответствие → `InvalidWorld`/`InvalidSnapshot`.
+- Любое нарушение → `UnsupportedVersion`/`SchemaMismatch`/`InvalidFlora`/
+  `InvalidWorld` по категории; частичное принятие запрещено.
 
-### 8.3 Секции
+### 8.3 Полные payload всех секций
 
-- `WORLD`: cells u8 (Empty/Soil), body slots/active bodies (как v2). Overlay не
-  сериализуется.
-- `ITEMS`: item slots (layout как v2, 38 B/slot) + active_items; новые kinds
-  через те же поля. `kMaxItems = 256` — фиксированный технический лимит Snapshot v3.
-- `PLANTS`: plant slots (см. §3), tuning в SIMULATION.
-- `SIMULATION`: tick u64, PhysiologyTuning (84 B), **FloraTuning**,
-  **EnvironmentTuning**, active_organisms u32, 32 organism slots (как v2).
-  Точные размеры tuning-блоков фиксируются при реализации; они сохраняются и
-  хэшируются.
-- `CONTROLLER`: 32 slots × 4637 B = 148384 B; schema 3.
-- `FUNGI`: **не создаётся в 05-B**.
+Общие правила: little-endian; fields packed, без padding/alignment; signed —
+two's complement; enum/bool u8, bool строго 0/1; reserved bytes = 0; slot
+counts фиксированы; никаких «как в v2». Section payload начинается с offset 0
+относительно секции.
+
+#### 8.3.1 WORLD (size `1364 + cell_count`)
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 4 | `cave.x` i32 |
+| 4 | 4 | `cave.y` i32 |
+| 8 | 4 | `cave.width` i32 |
+| 12 | 4 | `cave.height` i32 |
+| 16 | `cell_count` | `cells` u8 (0=Empty, 1=Soil) |
+| `16+cell_count` | 64×21 | body slots |
+| `16+cell_count+1344` | 4 | `active_bodies` u32 |
+
+Body slot (base `16+cell_count+slot*21`): state u8, generation u32,
+x i32, y i32, width i32, height i32 (21 B).
+- Active: gen 1..MAX-1, body width/height>0, in-bounds, no overlap, base
+  cells Empty; Free: gen<MAX, body `{0,0,1,1}`; Retired: gen=MAX, body
+  canonical. `active_bodies` == count.
+- WORLD dims/cells must equal Header `world_width/world_height/cell_count`.
+- Overlay не сериализуется; Plant-only Empty cross-check выполняется после
+  rebuild overlay.
+
+#### 8.3.2 ITEMS (size 9732)
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 4 | `active_items` u32 |
+| 4 | 256×38 | item slots |
+
+Item slot (base `4+slot*38`):
+state u8, generation u32, `item.id.slot` u32, `item.id.generation` u32,
+category u8, kind u8, quantity u16, unit_mass i32, unit_nutrition i32,
+freshness u16, decay_per_tick u16, x i32, y i32, carried u8.
+- Active: gen 1..MAX-1, `item.id.slot==slot`, id.gen==generation,
+  `item_value_is_valid` (Food/Material + new kinds §7), carried 0/1, x/y
+  in-bounds; ground: base Empty, no Plant cell, no body, no other ground
+  item at cell; carried: coordinates in-bounds.
+- Free/Retired: canonical `Item{}` (id slot=0xFFFFFFFF, gen=0, value zeros,
+  x=y=0), carried=0; Free gen<MAX, Retired gen=MAX. `active_items` == count.
+- `kMaxItems=256` фиксирован.
+
+#### 8.3.3 PLANTS (size 2692)
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 4 | `active_plants` u32 |
+| 4 | 32×84 | plant slots |
+
+Plant slot (base `4+slot*84`):
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 1 | state u8 |
+| 1 | 4 | generation u32 |
+| 5 | 1 | species u8 |
+| 6 | 1 | flags u8 |
+| 7 | 4 | age_ticks u32 |
+| 11 | 4 | biomass_milli i32 |
+| 15 | 4 | max_biomass_milli i32 |
+| 19 | 1 | segment_count u8 |
+| 20 | 8×8 | segments (64 B) |
+
+Segment (base `20+index*8`): x i16, y i16, kind u8, flags u8,
+remaining_tissue_milli u16 (8 B).
+- `kind`: 0=Root, 1=Stem, 2=Leaf. `flags=0` в 05-B.
+- Free/Retired canonical: state/gen rules как body; species=0, flags=0,
+  age=0, biomass=0, max_biomass=0, segment_count=0, все segment bytes = 0.
+- Active: gen 1..MAX-1, species<`FloraTuning.species_count`, flags=0,
+  max_biomass>0, `0 <= biomass <= max_biomass`, segment_count 1..8, сегменты
+  уникальны/in-bounds, kind∈{0,1,2}, Root tissue=0, Stem/Leaf tissue>0,
+  `Σ tissue <= biomass`, есть ≥1 Root и ≥1 Stem. Каждый segment cell — базовая
+  Empty; нет body/ground Item на клетке; нет duplicate cells. `active_plants`
+  == count. Stage/edible — derived; отдельного plant.health нет.
+
+#### 8.3.4 SIMULATION (size 2984)
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 8 | tick_count u64 |
+| 8 | 8 | seed u64 |
+| 16 | 84 | PhysiologyTuning: 21×i32 |
+| 100 | 68 | FloraTuning |
+| 168 | 28 | EnvironmentTuning |
+| 196 | 4 | active_organisms u32 |
+| 200 | 32×87 | organism slots |
+
+PhysiologyTuning order (21 i32): `default_max_energy`, `default_max_health`,
+`initial_energy`, `initial_health`, `basal_cost_per_tick`,
+`starvation_damage_per_tick`, `regeneration_per_tick`, `move_cost_per_tick`,
+`max_fatigue`, `initial_fatigue`, `fatigue_per_move`,
+`fatigue_per_carried_mass`, `fatigue_recovery_per_tick`,
+`carry_cost_per_mass`, `eat_action_cost`, `base_carry_mass`,
+`pickup_action_cost`, `drop_action_cost`, `fatigue_cost_at_max`,
+`rest_energy_cost_per_tick`, `rest_recovery_per_tick`.
+
+FloraTuning (68 B):
+- 0 `bite_biomass_milli` i32
+- 4 `seed_viability_loss_per_tick_milli` i32
+- 8 `seed_germination_rate_q8` u16
+- 10 `species_count` u8
+- 11 reserved u8 = 0
+- 12 `species[2]` ×28:
+  max_biomass_milli i32, max_segment_tissue_milli i32, growth_rate_milli i32,
+  regen_rate_milli i32, nutrition_per_1000_biomass_milli i32,
+  seed_viability_loss_per_tick_milli i32, seed_germination_rate_q8 u16,
+  flags u16.
+
+EnvironmentTuning (28 B): `day_cycle_ticks` u32, `temperature_base_milli`
+i32, `temperature_amplitude_milli` i32, `humidity_base_milli` i32,
+`humidity_amplitude_milli` i32, `precipitation_period_ticks` u32,
+`precipitation_intensity_milli` u16, reserved u16 = 0.
+
+Organism slot (87 B, base `200+slot*87`): state u8, generation u32,
+id.slot u32, id.generation u32, body.slot u32, body.generation u32,
+energy i32, max_energy i32, health i32, max_health i32, fatigue i32,
+max_fatigue i32, age_ticks u64, alive u8, intent u8, inventory[4] ×
+(ItemId.slot u32, ItemId.generation u32).
+- tick == Header.tick_count; seed == Header.config_seed.
+- Tuning valid/consistent; species_count=2; flags/reserved=0.
+- Organism active/free/retired canonical и inventory ownership — как Stage 04,
+  но ItemIds ссылаются на ITEMS с kMaxItems=256.
+
+#### 8.3.5 CONTROLLER (size 148384)
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 32×4637 | controller slots |
+
+Slot base `slot*4637`: state u8, organism.slot u32, organism.generation u32,
+active_neurons u16, active_synapses u16, topology_revision u64,
+input_schema u32, output_schema u32, neurons[128] ×12, synapses[192] ×16.
+Neuron: id.slot u16, id.generation u16, bias i16, output i16, kind u8,
+activation u8, channel u8, flags u8. Synapse: id.slot u16, id.generation u16,
+from.slot u16, from.generation u16, to.slot u16, to.generation u16,
+weight i16, flags u8, reserved u8.
+- Empty: organism {0,0}, counters/rev=0, schema (1,1); neurons id.slot=0xFFFF
+  with canonical payload (bias/output/kind/activation/channel/flags zero or
+  Hidden/Identity), id.generation any; synapses id.slot=0xFFFF with from/to
+  0xFFFF/gen0, weight0, flags0, reserved0, id.generation any.
+- Failed: state2, organism.slot==slot, gen≥1, counters/rev=0, schema (1,1),
+  same canonical arrays.
+- Bound: state1, organism.slot==slot, gen≥1, schema (3,3),
+  `network.validate()` and counters match. Stale organism bindings allowed
+  (no cross-check with Active organisms).
+- Neutral schema-specific counts 1:40/9, 2:64/14, 3:80/14; Bound uses 3.
+- 128 neurons (34 spare), 192 synapses.
+
+#### 8.3.6 FUNGI (optional, size 4612; 05-D)
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 32 | FungiTuning |
+| 32 | 4 | active_fungi u32 |
+| 36 | 32×143 | colony slots |
+
+FungiTuning: `spore_viability_loss_per_tick_milli` i32,
+`spore_germination_rate_q8` u16, `spread_rate_q8` u16,
+`mycelium_growth_rate_milli` i32, `mycelium_regen_rate_milli` i32,
+`species_count` u8, reserved[3]=0, `species[1]` ×12:
+`max_segments` u16, `growth_rate_milli` i32, `regen_rate_milli` i32,
+`max_vitality_milli` u16.
+
+Colony slot (143 B, base `36+slot*143`): state u8, generation u32, species u8,
+flags u8, age_ticks u32, segment_count u8, reserved[3]=0,
+segments[16] ×8. Segment: x i16, y i16, kind u8 (0=Mycelium), flags u8,
+vitality_milli u16.
+- Free/Retired canonical (zero); Active: gen 1..MAX-1, species<species_count,
+  flags=0, segment_count 1..16, segments unique/in-bounds, kind=0, flags=0,
+  vitality>0, base Empty or Soil, no Plant cell, duplicate cells invalid.
+- Mycelium не блокирует Bodies/Items/Soil; overlay refs 0x0100..0x02FF.
+- Section optional: absent = empty mycelium; добавляется в 05-D без изменения
+  остальных секций и version.
+
+#### 8.3.7 Общий размер и offsets
+
+`D = section_count * 28` (5 или 6). `cell_count` из Header.
+
+```text
+WORLD      = 1364 + cell_count
+ITEMS      = 9732
+PLANTS     = 2692
+SIMULATION = 2984
+CONTROLLER = 148384
+FUNGI      = 4612 (optional)
+total_size = 128 + D + WORLD + ITEMS + PLANTS + SIMULATION + CONTROLLER
+           + (FUNGI if present) + 8
+```
+
+Без FUNGI: `total_size = 165432 + cell_count`.
+С FUNGI: `total_size = 170072 + cell_count`.
+
+Пример 256×128 (`cell_count=32768`): no-FUNGI total **198200 B**,
+directory 140 B, first section offset 268; with-FUNGI total **202840 B**,
+directory 168 B, first section offset 296.
+
+Offsets (от начала файла): `WORLD=128+D`; `ITEMS=WORLD+1364+cell_count`;
+`PLANTS=ITEMS+9732`; `SIMULATION=PLANTS+2692`;
+`CONTROLLER=SIMULATION+2984`; `FUNGI=CONTROLLER+148384` (если есть);
+`footer=FUNGI_end или CONTROLLER_end`; `total=footer+8`. Секции packed,
+contiguous, без gaps/overlap (см. §8.2).
 
 ### 8.4 FUNGI policy (окончательная)
 
@@ -523,7 +793,10 @@ CRC32 — ISO-HDLC (poly `0xEDB88320`, init `0xFFFFFFFF`, final xor
 3. **Sense** (Flora-overload; plant channels).
 4. **Decide.**
 5. **Validate ActionCommand.**
-6. **Move** (Plant blocks; Mycelium does not).
+6. **Move** (Plant blocks; Mycelium does not). Существующий
+   `World::move_body()` выполняет внутренний `stabilize()` после успешного
+   перемещения — это поведение **сохраняется**; отдельная deferred
+   стабилизация Move не добавляется.
 7. **Interaction** Eat/Pickup/Drop/Rest:
    - Eat Item-food (приоритет) или plant tissue; biomass/tissue уменьшаются
      немедленно; `tissue=0` сразу недоступно следующему Eat; Registry/overlay
@@ -545,7 +818,8 @@ CRC32 — ISO-HDLC (poly `0xEDB88320`, init `0xFFFFFFFF`, final xor
       клетки; body/Items на Plant-клетках невозможны по validation/growth).
 11. **Physiology.**
 12. **Death marking.**
-13. **Removal** (death inventory).
+13. **Removal** (death inventory): существующий `remove_organism`/
+    `remove_body_deferred` + один stabilize сохраняется.
 14. **Tick counter.**
 
 Свойства: Controller видит только pre-mutation состояние; Interaction
@@ -553,6 +827,9 @@ CRC32 — ISO-HDLC (poly `0xEDB88320`, init `0xFFFFFFFF`, final xor
 update; plant death/overlay clear завершаются до Free/reuse; Flora stabilize
 происходит после overlay update; новые Items не портятся в tick создания;
 wall-clock/FPS не влияют. Конфликты — ascending id first-wins.
+`move_body` internal stabilize (Move) и существующий deferred stabilize после
+Interaction сохраняются; Flora stabilize добавляется только при фактическом
+изменении overlay/физической занятости, без двойного stabilize в одной фазе.
 
 ## 10. Детерминизм и RNG
 
