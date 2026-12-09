@@ -934,6 +934,62 @@ TEST(snapshot_validate_carried_item_out_of_bounds) {
     CHECK(validate_bytes(bytes) == SnapshotError::InvalidWorld);
 }
 
+TEST(snapshot_validate_free_item_carried_rejected) {
+    SimulationSession session;
+    create_session(session);
+    const auto base = snapshot_bytes(session);
+    const std::size_t off = item_offset(0);
+    CHECK_EQ(static_cast<std::uint8_t>(base[off]), 0U);
+    CHECK_EQ(static_cast<std::uint8_t>(base[off + 37]), 0U);
+
+    auto bytes = base;
+    bytes[off + 37] = 1;
+    fix_footer_crc(bytes);
+    CHECK(validate_bytes(bytes) == SnapshotError::InvalidWorld);
+
+    SimulationSession target;
+    create_session(target, 256, 128, 42);
+    OrganismId id{};
+    CHECK(target.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(target.tick().ok());
+    const std::uint64_t before_hash = target.state_hash();
+    const auto before_bytes = snapshot_bytes(target);
+    CHECK(restore_bytes(bytes, target) == SnapshotError::InvalidWorld);
+    CHECK_EQ(target.state_hash(), before_hash);
+    CHECK(snapshot_bytes(target) == before_bytes);
+    CHECK(target.tick().ok());
+}
+
+TEST(snapshot_validate_retired_item_carried_rejected) {
+    SimulationSession session;
+    create_session(session);
+    Simulation& simulation = nw::SimulationSessionTestAccess::simulation(session);
+    World& world = nw::SimulationTestAccess::world_mut(simulation);
+    nw::WorldTestAccess::set_item_state(world, 0, 2);
+    nw::WorldTestAccess::set_item_generation(world, 0, 0xFFFFFFFFU);
+    const auto base = snapshot_bytes(session);
+    const std::size_t off = item_offset(0);
+    CHECK_EQ(static_cast<std::uint8_t>(base[off]), 2U);
+    CHECK_EQ(static_cast<std::uint8_t>(base[off + 37]), 0U);
+
+    auto bytes = base;
+    bytes[off + 37] = 1;
+    fix_footer_crc(bytes);
+    CHECK(validate_bytes(bytes) == SnapshotError::InvalidWorld);
+
+    SimulationSession target;
+    create_session(target, 256, 128, 43);
+    OrganismId id{};
+    CHECK(target.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(target.tick().ok());
+    const std::uint64_t before_hash = target.state_hash();
+    const auto before_bytes = snapshot_bytes(target);
+    CHECK(restore_bytes(bytes, target) == SnapshotError::InvalidWorld);
+    CHECK_EQ(target.state_hash(), before_hash);
+    CHECK(snapshot_bytes(target) == before_bytes);
+    CHECK(target.tick().ok());
+}
+
 TEST(snapshot_validate_duplicate_inventory_claim) {
     SimulationSession session;
     create_session(session);

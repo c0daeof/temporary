@@ -14,7 +14,9 @@
 | `STAGE_04.md` | Питание и физиология | Дизайн принят |
 | `STAGE_04_3_W.md` | Desktop World Viewer | Реализован, проверен и принят |
 | `STAGE_04_3_W_1.md` | Live Simulation Visualization | Реализован, проверен и принят |
-| `STAGE_04_4.md` | Pickup/Drop and carrying costs | Реализован, ожидает проверки |
+| `STAGE_04_4.md` | Pickup/Drop and carrying costs | Реализован, проверен и принят |
+| `STAGE_04_5.md` | Food Decay, Fatigue and Rest | Реализован, проверен и принят |
+| `STAGE_04_6_DESIGN.md` | Snapshot v2 | Реализован, ожидает независимого аудита |
 | `STAGE_05.md` | Растения и грибы | Не подготовлен |
 | `STAGE_06.md` | Генетика и размножение | Не подготовлен |
 | `STAGE_07.md` | Индивидуальное обучение и память | Не подготовлен |

@@ -1064,7 +1064,7 @@ SnapshotError parse_items(SourceReader& reader, const HeaderFields& h,
             }
             ++active_count;
         } else {
-            if (!item_is_canonical(item)) {
+            if (!item_is_canonical(item) || is_carried) {
                 return SnapshotError::InvalidWorld;
             }
             if (state == kItemRetired &&
