@@ -1,8 +1,8 @@
 # Stage 04.4 — Pickup/Drop, Carry Capacity and Load Costs
 
 **Статус:** реализован с корректирующим проходом после независимого аудита,
-ожидает независимой проверки владельцем проекта. Commit не создавался. Stage 04.5
-не начат.
+прошёл проверку Windows Runtime, принят; commit
+`a6abbc169be3bde19e5d0a8751d1b2fa6ca6dd78`.
 
 ## Цель
 

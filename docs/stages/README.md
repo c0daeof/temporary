@@ -16,7 +16,8 @@
 | `STAGE_04_3_W_1.md` | Live Simulation Visualization | Реализован, проверен и принят |
 | `STAGE_04_4.md` | Pickup/Drop and carrying costs | Реализован, проверен и принят |
 | `STAGE_04_5.md` | Food Decay, Fatigue and Rest | Реализован, проверен и принят |
-| `STAGE_04_6_DESIGN.md` | Snapshot v2 | Реализован, ожидает независимого аудита |
+| `STAGE_04_6_DESIGN.md` | Snapshot v2 | Реализован, проверен и принят |
+| `STAGE_05_DESIGN.md` | Plants, Fungi and Environment | Дизайн подготовлен |
 | `STAGE_05.md` | Растения и грибы | Не подготовлен |
 | `STAGE_06.md` | Генетика и размножение | Не подготовлен |
 | `STAGE_07.md` | Индивидуальное обучение и память | Не подготовлен |
@@ -66,5 +67,11 @@ Viewer. Реализован, прошёл независимый аудит и 
 Stage 04.6: [`STAGE_04_6_DESIGN.md`](STAGE_04_6_DESIGN.md) — Snapshot v2:
 единственный формат v2, полный item/inventory/fatigue/tuning/controller state,
 atomic restore с полной заменой target (любое прежнее содержимое; при ошибке
-target неизменен), v1 только отклоняется. Реализован, ожидает независимого
-аудита и проверки владельцем; commit не создавался.
+target неизменен), v1 только отклоняется. Реализован, прошёл независимый аудит
+и проверку Windows Runtime, принят; commit
+`c39caee069882e0f6847419a4316281f23c627e3`.
+
+Stage 05: [`STAGE_05_DESIGN.md`](STAGE_05_DESIGN.md) — Plants, Fungi and
+Environment: аудит, модель роста/распространения, ресурсы как Items,
+environment, лимиты, субэтапы и Viewer. Дизайн подготовлен, реализация не
+начата; открытые решения требуют согласования владельца.

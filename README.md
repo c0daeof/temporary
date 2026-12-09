@@ -11,17 +11,18 @@ NeuralWorld — автономная эволюционирующая экоси
 План этапов — [`docs/PROJECT_ROADMAP.md`](docs/PROJECT_ROADMAP.md).
 Правила работы агента — [`docs/AGENT_RULES.md`](docs/AGENT_RULES.md).
 
-**Текущий статус: Stage 04.1–04.4, 04.3-W и 04.3-W.1 приняты; Stage 04.5
-реализован и ожидает независимого аудита и проверки владельцем; Stage 04.6 ещё
-не начат.**
+**Текущий статус: Stage 04.1–04.6, 04.3-W и 04.3-W.1 приняты (Stage 04.6 —
+commit `c39caee069882e0f6847419a4316281f23c627e3`); Stage 05 (Plants, Fungi and
+Environment) — подготовлен архитектурный дизайн, реализация не начата.**
 Реализованы платформенно-независимое ядро, конфигурация, детерминированный RNG,
 тесты, клеточный мир, stable `BodyId`, организм и fixed-point физиология,
 `Simulation` с реестром организмов, cave-first спавном и state hashing,
 read-only сенсоры, Controller interface, movement helper, нейросеть с
 `NeuralController` и `SimulationSession` (Stage 03), предметы, инвентарь,
 усталость, нейронные действия и поедание (Stage 04.1–04.3), Pickup/Drop,
-грузоподъёмность и стоимость переноски (Stage 04.4), а также порча Food,
-fatigue-dependent стоимость движения и Active Rest (Stage 04.5). Корректирующий
+грузоподъёмность и стоимость переноски (Stage 04.4), порча Food,
+fatigue-dependent стоимость движения и Active Rest (Stage 04.5), а также
+Snapshot v2 как единственный формат сохранения (Stage 04.6). Корректирующий
 проход Stage 04.4 после аудита возвращает carried items умершего организма на
 землю, запрещает удаление carried item через `remove_item` и разрешает ручные
 команды только на паузе. Stage 04.3-W
