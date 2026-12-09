@@ -761,3 +761,184 @@ TEST(carry_world_transfer_api) {
         CHECK_EQ(placed->y, 9);
     }
 }
+
+namespace {
+
+ItemId give_carried_item(Simulation& simulation, OrganismId organism_id,
+                         const ItemValue& value, int x, int y) {
+    ItemId item{};
+    CHECK(simulation.spawn_item(value, x, y, item).ok());
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    CHECK(world.set_item_carried(item).ok());
+    Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, organism_id.slot);
+    CHECK(organism != nullptr);
+    if (organism != nullptr) {
+        CHECK(organism->inventory.add(item));
+    }
+    return item;
+}
+
+} // namespace
+
+TEST(carry_remove_item_rejects_carried_and_preserves_state) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(), simulation).ok());
+    clear_world(simulation);
+    const OrganismId id = install(simulation, 0, 5, 5);
+    const ItemId item =
+        give_carried_item(simulation, id, make_material(), 20, 20);
+    CHECK(simulation.inventory_ownership_is_consistent());
+    const Organism* organism = simulation.organism(id);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return;
+    }
+    const std::size_t inventory_before = organism->inventory.size();
+    const std::uint64_t hash_before = simulation.state_hash();
+    const std::uint64_t world_hash_before = simulation.world().state_hash();
+
+    CHECK(!simulation.remove_item(item).ok());
+    CHECK(simulation.item(item) != nullptr);
+    CHECK(simulation.world().item_is_carried(item));
+    CHECK_EQ(organism->inventory.size(), inventory_before);
+    CHECK(organism->inventory.contains(item));
+    CHECK_EQ(simulation.state_hash(), hash_before);
+    CHECK_EQ(simulation.world().state_hash(), world_hash_before);
+    CHECK(simulation.inventory_ownership_is_consistent());
+
+    // A ground item can still be removed through the same public API.
+    ItemId ground{};
+    CHECK(simulation.spawn_item(make_food(), 22, 20, ground).ok());
+    const std::size_t ground_count = simulation.world().item_count();
+    CHECK(simulation.remove_item(ground).ok());
+    CHECK(simulation.item(ground) == nullptr);
+    CHECK_EQ(simulation.world().item_count(), ground_count - 1);
+    CHECK(simulation.inventory_ownership_is_consistent());
+
+    // The next tick succeeds after both the rejected and successful removals.
+    CHECK(run_tick(simulation, make_command(MoveDir::None, ActionKind::Move))
+              .ok());
+    CHECK(simulation.inventory_ownership_is_consistent());
+}
+
+TEST(death_with_empty_inventory_keeps_ownership_and_ticks) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(), simulation).ok());
+    clear_world(simulation);
+    const OrganismId id = install(simulation, 0, 5, 5);
+    Organism* organism = nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return;
+    }
+    const BodyId body = organism->body;
+    organism->phys.energy = 0;
+    organism->phys.health = 50;
+
+    CHECK(run_tick(simulation, make_command(MoveDir::None, ActionKind::Move))
+              .ok());
+    CHECK_EQ(simulation.organism_count(), std::size_t{0});
+    CHECK(simulation.organism(id) == nullptr);
+    CHECK(simulation.world().body(body) == nullptr);
+    CHECK(simulation.inventory_ownership_is_consistent());
+    CHECK(run_tick(simulation, make_command(MoveDir::None, ActionKind::Move))
+              .ok());
+    CHECK_EQ(simulation.tick_count(), std::uint64_t{2});
+}
+
+TEST(death_with_inventory_drops_items_on_ground) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(), simulation).ok());
+    clear_world(simulation);
+    const OrganismId id = install(simulation, 0, 5, 5);
+    const ItemId food = give_carried_item(simulation, id, make_food(3, 120), 20, 20);
+    const ItemId material =
+        give_carried_item(simulation, id, make_material(1, 300), 22, 20);
+    CHECK(simulation.inventory_ownership_is_consistent());
+    const std::size_t item_count_before = simulation.world().item_count();
+
+    Organism* organism = nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return;
+    }
+    const BodyId body = organism->body;
+    organism->phys.energy = 0;
+    organism->phys.health = 50;
+
+    CHECK(run_tick(simulation, make_command(MoveDir::None, ActionKind::Move))
+              .ok());
+
+    CHECK_EQ(simulation.organism_count(), std::size_t{0});
+    CHECK(simulation.organism(id) == nullptr);
+    CHECK(simulation.world().body(body) == nullptr);
+    // Both items remain in the world, now on the ground, with the same IDs.
+    CHECK_EQ(simulation.world().item_count(), item_count_before);
+    CHECK(simulation.item(food) != nullptr);
+    CHECK(simulation.item(material) != nullptr);
+    CHECK(!simulation.world().item_is_carried(food));
+    CHECK(!simulation.world().item_is_carried(material));
+    CHECK(simulation.world().item_at(5, 5, nullptr)); // footprint row-major
+    CHECK(simulation.world().item_at(6, 5, nullptr));
+    CHECK(simulation.inventory_ownership_is_consistent());
+
+    // No stale ItemId and no orphan carried item remain after the next tick.
+    CHECK(run_tick(simulation, make_command(MoveDir::None, ActionKind::Move))
+              .ok());
+    CHECK(simulation.inventory_ownership_is_consistent());
+    CHECK(simulation.item(food) != nullptr);
+    CHECK(simulation.item(material) != nullptr);
+}
+
+TEST(death_inventory_drop_is_deterministic) {
+    const auto setup = [](Simulation& simulation) {
+        clear_world(simulation);
+        const OrganismId id = install(simulation, 0, 5, 5);
+        (void)give_carried_item(simulation, id, make_food(3, 120), 20, 20);
+        (void)give_carried_item(simulation, id, make_material(1, 300), 22, 20);
+        Organism* organism =
+            nw::SimulationTestAccess::organism_slot(simulation, 0);
+        CHECK(organism != nullptr);
+        if (organism != nullptr) {
+            organism->phys.energy = 0;
+            organism->phys.health = 50;
+        }
+    };
+
+    Simulation first;
+    Simulation second;
+    CHECK(Simulation::create(make_config(), first).ok());
+    CHECK(Simulation::create(make_config(), second).ok());
+    setup(first);
+    setup(second);
+    CHECK_EQ(first.state_hash(), second.state_hash());
+    CHECK(run_tick(first, make_command(MoveDir::None, ActionKind::Move)).ok());
+    CHECK(run_tick(second, make_command(MoveDir::None, ActionKind::Move)).ok());
+    CHECK_EQ(first.state_hash(), second.state_hash());
+    CHECK_EQ(first.world().state_hash(), second.world().state_hash());
+    CHECK(first.inventory_ownership_is_consistent());
+    CHECK(second.inventory_ownership_is_consistent());
+}
+
+TEST(remove_organism_returns_carried_items_to_ground) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(), simulation).ok());
+    clear_world(simulation);
+    const OrganismId id = install(simulation, 0, 5, 5);
+    const ItemId item =
+        give_carried_item(simulation, id, make_food(2, 150), 20, 20);
+    CHECK(simulation.inventory_ownership_is_consistent());
+    const std::size_t item_count_before = simulation.world().item_count();
+
+    CHECK(simulation.remove_organism(id).ok());
+    CHECK_EQ(simulation.organism_count(), std::size_t{0});
+    CHECK(simulation.organism(id) == nullptr);
+    CHECK_EQ(simulation.world().item_count(), item_count_before);
+    CHECK(simulation.item(item) != nullptr);
+    CHECK(!simulation.world().item_is_carried(item));
+    CHECK(simulation.inventory_ownership_is_consistent());
+    CHECK(run_tick(simulation, make_command(MoveDir::None, ActionKind::Move))
+              .ok());
+    CHECK(simulation.inventory_ownership_is_consistent());
+}

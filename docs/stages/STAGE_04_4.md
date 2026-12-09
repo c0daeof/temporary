@@ -1,7 +1,8 @@
 # Stage 04.4 — Pickup/Drop, Carry Capacity and Load Costs
 
-**Статус:** реализован, ожидает независимой проверки владельцем проекта. Commit
-не создавался. Stage 04.5 не начат.
+**Статус:** реализован с корректирующим проходом после независимого аудита,
+ожидает независимой проверки владельцем проекта. Commit не создавался. Stage 04.5
+не начат.
 
 ## Цель
 
@@ -103,28 +104,78 @@ restore-hash. Non-default `base_carry_mass`/`pickup_action_cost`/
 - `--capture-carry DIR` создаёт реальные снимки через framebuffer.
 - Постоянное требование PC Viewer сохранено без оговорок.
 
+## Корректирующий проход после независимого аудита
+
+Аудит выявил три дефекта; исправления минимальны и не меняют уже принятую
+механику Pickup/Drop/carry.
+
+### Death и carried items
+
+Причина: `Simulation::remove_organism()` удалял тело и слот, но не обрабатывал
+Inventory, оставляя carried items без владельца; следующий `tick()` отклонялся
+по ownership invariant.
+
+Решение (transitional Stage 04, совместимо с Stage 04.5): тело освобождается
+через новый `World::remove_body_deferred` (без промежуточной стабилизации), затем
+каждый carried item по возрастанию inventory slot возвращается на землю тем же
+`ItemId`/`ItemValue` — сначала старый 3×3 footprint row-major, затем кольцо
+`N, NE, E, SE, S, SW, W, NW`; после раскладки выполняется один `stabilize()`.
+Если свободной клетки нет, предмет удаляется по явному документированному
+правилу Stage 04 (не скрытая потеря). Полное распределение inventory умершего
+остаётся за Stage 04.5. Public `remove_organism` использует тот же путь; tick
+removal — ascending slot, как раньше.
+
+### Удаление carried item
+
+Причина: `Simulation::remove_item()` вызывал `World::remove_item` без проверки
+carried, удаляя предмет, на который ещё ссылается Inventory.
+
+Решение: public `Simulation::remove_item` отклоняет carried item с
+`InvalidArgument` до любой мутации; ground item удаляется как раньше. Состояние и
+state hash при отказе не меняются.
+
+### Ручное управление во время Run
+
+Причина: `queue_manual_command()` принимал команду при `running_ == true`, но
+`step()` её не исполнял; команда оставалась в очереди и могла выполниться на
+следующем автоматическом тике.
+
+Решение: `queue_manual_command` отклоняет команду при running и ничего не
+оставляет в очереди; `start()` очищает pending-команду; UI отключает ручные
+элементы во время Run и явно сообщает, что нужна пауза. WanderController и
+автоматические тики не изменены.
+
 ## Проверки
 
 | Проверка | Результат |
 |---|---|
-| `./build/linux-native/tests/nw_tests` | **496 test(s) passed** |
+| `./build/linux-native/tests/nw_tests` | **501 test(s) passed** |
 | `ctest --test-dir build/linux-native` | 2/2 passed |
-| `ctest --test-dir build/linux-native-desktop-deps` | 3/3 passed |
-| `ctest --test-dir build-clang` | 2/2 passed |
-| `ctest --test-dir build-san` | 2/2 passed |
+| `ctest --test-dir build/linux-native-desktop-deps` | 3/3 passed (включая `desktop_runner_tests`) |
+| `ctest --test-dir build-clang` | 2/2 passed (501 tests) |
+| `ctest --test-dir build-san` | 2/2 passed (ASan+UBSan, 501 tests) |
 | MinGW Core cross-build | OK |
 | MinGW Desktop cross-build | OK |
 | `package-windows` | OK |
+| `git diff --check` | OK |
 
 Core-тесты покрывают: Pickup Food/Material, отсутствие предмета, None-направление,
 полный Inventory, перегруз и точную границу, Drop success, Drop в Soil/границу/
 тело/предмет, пустой Inventory, первый занятый slot, сохранение ItemId/ItemValue,
 конфликты Pickup и Drop, ownership, success/no-op costs, load energy/fatigue,
 overflow-safe mass, Sensors/neural input 37, детерминизм/state hash,
-отсутствие мутаций при invalid commands, World transfer API.
+отсутствие мутаций при invalid commands, World transfer API. Корректирующий
+проход добавляет: death с пустым и непустым Inventory, раскладку предметов на
+ground с сохранением ItemId, последующий tick и ownership invariant,
+детерминизм death-drop, public `remove_organism` с Inventory, отказ
+`remove_item` для carried item с неизменным state hash, успешное удаление ground
+item.
 Desktop-тесты: ручной Pickup и Drop через Core, изменение Inventory/ItemId,
 запрет ручных команд при выключенном временном источнике, read-only статистика и
-отсутствие изменения state hash при визуализации/инспекции.
+отсутствие изменения state hash при визуализации/инспекции. Корректирующий
+проход добавляет: отказ ручной команды во время Run, пустую очередь после
+отказа, отсутствие ручного действия на автоматическом тике, успешный ручной
+Pickup после Pause, очистку pending-команды при Start.
 
 ### Windows runtime
 
@@ -168,8 +219,10 @@ mass_and_costs dir=S mass=600 energy=79945->79909 fatigue=0->6
 
 ## Ограничения
 
-- Rest, порча пищи, death inventory, охота, генетика, размножение, обучение и
-  Snapshot v2 не реализованы (Stage 04.5/04.6 и позже).
+- Rest, порча пищи, полноценное распределение inventory умершего (Stage 04.5),
+  охота, генетика, размножение, обучение и Snapshot v2 не реализованы
+  (Stage 04.5/04.6 и позже). Death handling возвращает carried items на землю
+  как transitional правило Stage 04 (см. корректирующий проход выше).
 - Стандартная сеть всё ещё без синапсов; Pickup/Drop в Viewer — ручное test
   control, не автономное поведение.
 - Новые neural channels/schema не добавлялись.
@@ -181,8 +234,9 @@ mass_and_costs dir=S mass=600 energy=79945->79909 fatigue=0->6
 Core: `core/include/neuralworld/{item.h,physiology_tuning.h,sensors.h,world.h}`,
 `core/src/{item.cpp,sensors.cpp,world.cpp,simulation.cpp,snapshot.cpp}`.
 Tests: `tests/CMakeLists.txt`, новый `tests/test_carry.cpp`,
-`tests/test_sensors.cpp`. Desktop: `desktop/src/{sim_runner.h,sim_runner.cpp,
-desktop_main.cpp}`, `desktop/tests/test_sim_runner.cpp`. Docs/evidence:
+`tests/test_simulation.cpp`, `tests/test_sensors.cpp`. Desktop:
+`desktop/src/{sim_runner.h,sim_runner.cpp,desktop_main.cpp}`,
+`desktop/tests/test_sim_runner.cpp`. Docs/evidence:
 `README.md`, `docs/PROJECT_ROADMAP.md`, `docs/stages/README.md`,
 `docs/stages/STAGE_04_DESIGN.md`, `docs/stages/STAGE_04_4.md`,
 `docs/architecture/{SIMULATION.md,SENSORS.md,ORGANISM_PHYSIOLOGY.md,

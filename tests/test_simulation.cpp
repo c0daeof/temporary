@@ -712,9 +712,17 @@ TEST(simulation_inventory_consistency_rejects_ground_and_stale_ids) {
 
     nw::WorldTestAccess::set_item_carried(world, item, true);
     CHECK(simulation.inventory_is_consistent(organism->id));
-    CHECK(simulation.remove_item(item).ok());
-    CHECK(!simulation.inventory_is_consistent(organism->id));
-    CHECK(!simulation.tick(idle).ok());
+    const std::uint64_t hash_before_reject = simulation.state_hash();
+    // A carried item cannot be deleted through the public item API; the
+    // rejected call must not mutate anything.
+    CHECK(!simulation.remove_item(item).ok());
+    CHECK(simulation.item(item) != nullptr);
+    CHECK(simulation.world().item_is_carried(item));
+    CHECK(simulation.inventory_is_consistent(organism->id));
+    CHECK_EQ(simulation.state_hash(), hash_before_reject);
+    // The next tick still succeeds and keeps the inventory consistent.
+    CHECK(simulation.tick(idle).ok());
+    CHECK(simulation.inventory_is_consistent(organism->id));
 }
 
 
@@ -765,9 +773,14 @@ TEST(simulation_inventory_ownership_rejects_duplicates_and_ownerless_items) {
     CHECK(!simulation.inventory_ownership_is_consistent());
     CHECK(first->inventory.remove(ground));
 
-    // A carried item referenced by a stale ID is rejected after removal.
-    CHECK(simulation.remove_item(carried).ok());
-    CHECK(!simulation.inventory_ownership_is_consistent());
+    // A carried item cannot be removed through the public item API; the
+    // ownership invariant must survive the rejected operation.
+    const std::uint64_t hash_before_reject = simulation.state_hash();
+    CHECK(!simulation.remove_item(carried).ok());
+    CHECK(simulation.item(carried) != nullptr);
+    CHECK(simulation.world().item_is_carried(carried));
+    CHECK(simulation.inventory_ownership_is_consistent());
+    CHECK_EQ(simulation.state_hash(), hash_before_reject);
 }
 
 TEST(simulation_inventory_ownership_rejects_duplicate_in_one_inventory) {

@@ -296,6 +296,11 @@ void SimulationRunner::start() {
     if (!initialized_ || has_error()) {
         return;
     }
+    // A manual command is a one-shot paused test control; never let a queued
+    // command survive into the automatic Run loop.
+    manual_pending_ = false;
+    manual_target_ = OrganismId{};
+    manual_command_ = ActionCommand{};
     running_ = true;
     accumulator_ticks_ = 0.0;
 }
@@ -394,7 +399,10 @@ Status SimulationRunner::next_tick() {
 
 bool SimulationRunner::queue_manual_command(OrganismId target,
                                             ActionCommand command) {
-    if (!initialized_ || has_error() || !demo_movement_enabled_) {
+    // Manual control is a paused-only test tool. While the simulation is
+    // running, reject the command without leaving anything queued; otherwise it
+    // could be executed by a later automatic tick.
+    if (!initialized_ || has_error() || running_ || !demo_movement_enabled_) {
         return false;
     }
     const Organism* organism = simulation().organism(target);

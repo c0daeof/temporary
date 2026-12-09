@@ -87,6 +87,10 @@ public:
     bool can_place_body(const Body& body, BodyId ignore = BodyId{}) const;
     Status move_body(BodyId id, int new_x, int new_y);
     Status remove_body(BodyId id);
+    // Removes without running World::stabilize(); caller must run one pass
+    // after a batch of removals. Used by death processing so that the body is
+    // freed before carried items are returned to the ground.
+    Status remove_body_deferred(BodyId id);
 
     const Body* body(BodyId id) const; // nullptr for invalid or stale id
     bool body_at(int x, int y, BodyId* out = nullptr) const;
@@ -161,6 +165,7 @@ private:
     const ItemSlot* find_item_slot(ItemId id) const;
     ItemSlot* find_item_slot(ItemId id);
     Status remove_item_impl(ItemId id, bool stabilize_after);
+    Status remove_body_impl(BodyId id, bool stabilize_after);
 
     // True if (x, y) is covered by an active body, optionally ignoring one id.
     bool body_at_internal(int x, int y, BodyId ignore, BodyId* out) const;

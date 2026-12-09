@@ -779,6 +779,100 @@ void test_manual_pickup_and_drop_through_core() {
           "dropped item is still carried");
 }
 
+void test_manual_command_rejected_while_running() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+
+    nw::OrganismId id{};
+    nw::MoveDir dir = nw::MoveDir::None;
+    nw::ItemId item{};
+    int item_x = 0;
+    int item_y = 0;
+    check(advance_until_adjacent(runner, id, dir, item, item_x, item_y),
+          "no organism became adjacent to a ground item");
+    if (id.generation == 0) {
+        return;
+    }
+    const nw::Organism* before = runner.simulation().organism(id);
+    check(before != nullptr, "selected organism missing before running test");
+    if (before == nullptr) {
+        return;
+    }
+    const std::size_t inventory_before = before->inventory.size();
+
+    nw::ActionCommand pickup{};
+    pickup.move = dir;
+    pickup.action = nw::ActionKind::Pickup;
+
+    runner.set_max_ticks_per_frame(1);
+    runner.start();
+    check(!runner.queue_manual_command(id, pickup),
+          "manual command was accepted while the simulation is running");
+    check(!runner.manual_command_pending(),
+          "rejected manual command left the queue non-empty");
+    const std::uint64_t before_tick = runner.simulation().tick_count();
+    runner.update(1.0);
+    check(runner.simulation().tick_count() == before_tick + 1,
+          "automatic update did not execute exactly one tick");
+    check(!runner.manual_command_pending(),
+          "manual command appeared after an automatic tick");
+    check(!runner.simulation().world().item_is_carried(item),
+          "rejected manual pickup executed on an automatic tick");
+    const nw::Organism* after_auto = runner.simulation().organism(id);
+    check(after_auto != nullptr, "selected organism missing after auto tick");
+    if (after_auto != nullptr) {
+        check(after_auto->inventory.size() == inventory_before,
+              "inventory changed without a manual command");
+    }
+
+    runner.pause();
+    // The automatic tick may have moved organisms, so find an adjacent item
+    // again before issuing the manual command.
+    nw::OrganismId paused_id{};
+    nw::MoveDir paused_dir = nw::MoveDir::None;
+    nw::ItemId paused_item{};
+    int paused_x = 0;
+    int paused_y = 0;
+    check(advance_until_adjacent(runner, paused_id, paused_dir, paused_item,
+                                 paused_x, paused_y),
+          "no adjacent ground item after pause");
+    if (paused_id.generation == 0) {
+        return;
+    }
+    nw::ActionCommand paused_pickup{};
+    paused_pickup.move = paused_dir;
+    paused_pickup.action = nw::ActionKind::Pickup;
+    check(runner.queue_manual_command(paused_id, paused_pickup),
+          "manual command was rejected after pause");
+    check(runner.manual_command_pending(),
+          "manual command was not queued after pause");
+    std::string error;
+    check(runner.step(error), "manual step after pause failed");
+    check(!runner.manual_command_pending(),
+          "manual command was not consumed by one paused step");
+    check(runner.simulation().world().item_is_carried(paused_item),
+          "manual pickup after pause did not execute");
+}
+
+void test_start_clears_pending_manual_command() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::OrganismId id = runner.organism_ids().front();
+    nw::ActionCommand command{};
+    command.move = nw::MoveDir::E;
+    command.action = nw::ActionKind::Pickup;
+    check(runner.queue_manual_command(id, command),
+          "manual command was rejected while paused");
+    check(runner.manual_command_pending(),
+          "manual command was not queued while paused");
+    runner.start();
+    check(!runner.manual_command_pending(),
+          "start did not clear a pending manual command");
+    runner.update(0.25);
+    check(!runner.manual_command_pending(),
+          "pending manual command survived into the automatic run");
+}
+
 void test_manual_command_requires_temporary_source() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
@@ -826,6 +920,8 @@ int main() {
     test_neural_network_data_is_read_only();
     test_manual_pickup_and_drop_through_core();
     test_manual_command_requires_temporary_source();
+    test_manual_command_rejected_while_running();
+    test_start_clears_pending_manual_command();
     if (failures != 0) {
         std::fprintf(stderr, "%d desktop runner check(s) failed\n", failures);
         return 1;

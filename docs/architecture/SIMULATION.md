@@ -124,11 +124,27 @@ Preflight (без мутаций):
 
 ## 6. Удаление
 
-`remove_organism(id)`:
+`remove_organism(id)` (public и tick removal используют один путь):
 1. Валидировать `OrganismId`; stale/invalid → `InvalidArgument`, без изменений.
-2. `World::remove_body(organism.body)` (запускает стабилизацию грунта).
-3. Если World-удаление не удалось — слот организма **не** освобождается.
-4. Иначе слот → `Free`, payload очищается, generation не меняется.
+2. Проверить `organism.body`; stale body → `InvalidArgument`, без изменений.
+3. `World::remove_body_deferred(organism.body)` — тело освобождается **без**
+   промежуточной стабилизации, чтобы старый footprint оставался доступен для
+   раскладки предметов.
+4. Обработать carried Inventory (Stage 04 transitional death handling, см.
+   `STAGE_04_DESIGN.md` §5.1): обход ascending inventory slot; для каждого
+   `ItemId` поиск клетки в фиксированном порядке — старый 3×3 footprint
+   row-major, затем кольцо `N, NE, E, SE, S, SW, W, NW`. Клетка должна быть
+   `Empty`, без Soil, тела и другого ground item. `World::place_item` возвращает
+   тот же `ItemId`/`ItemValue` на землю. Если свободной клетки нет — предмет
+   удаляется из item registry; это явное документированное правило Stage 04, а не
+   скрытая потеря.
+5. Один `World::stabilize()` после удаления тела и раскладки предметов.
+6. Слот → `Free`, payload очищается, generation не меняется.
+
+Публичный `Simulation::remove_item(id)` **не** удаляет carried item: это
+нарушило бы global ownership invariant (stale ссылка в Inventory). Такой вызов
+возвращает `InvalidArgument` без изменения состояния; удалять carried item можно
+только через Drop/Eat (Inventory) путь. Ground item удаляется как раньше.
 
 ## 6.1. Полный tick
 
@@ -167,6 +183,10 @@ World/Simulation и должен быть детерминированным и 
    `advance_physiology(phys, tuning_, activity_cost, carried_mass, moved)`.
 8. **Death marking**: для Active `!alive` → `intent = None`; удаления нет.
 9. **Removal**: для Active `!alive` ascending slot — `remove_organism(id)`.
+   Carried items умершего возвращаются на землю детерминированно (см. §6) до
+   освобождения слота; предметы без свободной клетки удаляются по явному правилу
+   Stage 04. После Removal global ownership invariant снова выполняется, поэтому
+   следующий tick проходит.
 10. **Tick counter**: increment с насыщением на `UINT64_MAX`.
 
 - Basal cost списывается каждый living tick. Movement cost — только за
@@ -215,8 +235,10 @@ World/Simulation и должен быть детерминированным и 
 ## 8. Что не реализовано
 
 Eat, Pickup, Drop, fixed Inventory, грузоподъёмность и load costs
-реализованы в interaction/physiology фазах. Не реализованы: RNG/шум сенсоров,
-обучение, генетика, размножение, среда, порча пищи, Rest и death inventory.
+реализованы в interaction/physiology фазах. Death handling возвращает carried
+items умершего на землю (transitional Stage 04). Не реализованы: RNG/шум сенсоров,
+обучение, генетика, размножение, среда, порча пищи, Rest и полноценное
+распределение inventory умершего (Stage 04.5).
 Полный tick, Sense/Decide, физиология, death marking и removal реализованы;
 Controller не хранится. Детали движения — [`MOVEMENT.md`](MOVEMENT.md),
 контроллера — [`CONTROLLER.md`](CONTROLLER.md), физиологии —

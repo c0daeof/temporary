@@ -97,6 +97,11 @@ private:
 
     static bool rects_overlap(const Body& a, const Body& b);
 
+    // Returns the deterministic ground cell for a carried item dropped when an
+    // organism dies: old body footprint row-major, then the surrounding ring in
+    // N, NE, E, SE, S, SW, W, NW order. False when no placeable cell exists.
+    bool find_death_drop_cell(const Body& body, int& out_x, int& out_y) const;
+
     // Preflight only: validates physiology/capacity and fills `positions`
     // without changing World or the registry.
     Status preflight(const Physiology& initial, std::uint32_t count,

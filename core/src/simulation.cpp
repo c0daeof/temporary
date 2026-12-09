@@ -279,16 +279,118 @@ Status Simulation::spawn_initial_group(const Physiology& initial,
     return Status::success();
 }
 
+bool Simulation::find_death_drop_cell(const Body& body, int& out_x,
+                                      int& out_y) const {
+    auto try_cell = [&](int x, int y) -> bool {
+        if (world_.can_place_item(x, y)) {
+            out_x = x;
+            out_y = y;
+            return true;
+        }
+        return false;
+    };
+
+    // 1. Old 3x3 (or actual body) footprint row-major. The body has already
+    // been freed, so these cells are empty before stabilization.
+    for (int y = body.y; y < body.y + body.height; ++y) {
+        for (int x = body.x; x < body.x + body.width; ++x) {
+            if (try_cell(x, y)) {
+                return true;
+            }
+        }
+    }
+
+    // 2. Surrounding ring in fixed N, NE, E, SE, S, SW, W, NW order.
+    const int x0 = body.x;
+    const int y0 = body.y;
+    const int x1 = body.x + body.width - 1;
+    const int y1 = body.y + body.height - 1;
+    for (int x = x0; x <= x1; ++x) {
+        if (try_cell(x, y0 - 1)) { // N
+            return true;
+        }
+    }
+    if (try_cell(x1 + 1, y0 - 1)) { // NE
+        return true;
+    }
+    for (int y = y0; y <= y1; ++y) {
+        if (try_cell(x1 + 1, y)) { // E
+            return true;
+        }
+    }
+    if (try_cell(x1 + 1, y1 + 1)) { // SE
+        return true;
+    }
+    for (int x = x0; x <= x1; ++x) {
+        if (try_cell(x, y1 + 1)) { // S
+            return true;
+        }
+    }
+    if (try_cell(x0 - 1, y1 + 1)) { // SW
+        return true;
+    }
+    for (int y = y0; y <= y1; ++y) {
+        if (try_cell(x0 - 1, y)) { // W
+            return true;
+        }
+    }
+    if (try_cell(x0 - 1, y0 - 1)) { // NW
+        return true;
+    }
+    return false;
+}
+
 Status Simulation::remove_organism(OrganismId id) {
     OrganismSlot* slot = find_slot(id);
     if (slot == nullptr) {
         return Status::error(ErrorCode::InvalidArgument,
                              "invalid or stale organism id");
     }
-    const BodyId body = slot->organism.body;
-    const Status status = world_.remove_body(body);
+    const BodyId body_id = slot->organism.body;
+    const Body* body_ptr = world_.body(body_id);
+    if (body_ptr == nullptr) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid or stale organism body id");
+    }
+    const Body body = *body_ptr;
+
+    // Stage 04 transitional death handling (see STAGE_04_DESIGN.md §5.1):
+    // free the body without an intermediate stabilization, return every carried
+    // item to the ground deterministically, then run one stabilization. Items
+    // with no placeable cell are removed explicitly (documented Stage 04 rule).
+    std::array<ItemId, nw::kInventoryCapacity> items{};
+    std::size_t item_count = 0;
+    for (std::size_t i = 0; i < slot->organism.inventory.capacity(); ++i) {
+        const ItemId item_id = slot->organism.inventory.at(i);
+        if (item_id.is_valid()) {
+            items[item_count] = item_id;
+            ++item_count;
+        }
+    }
+
+    const Status status = world_.remove_body_deferred(body_id);
     if (!status.ok()) {
         return status; // keep the organism slot if the body cannot be removed
+    }
+    for (std::size_t i = 0; i < item_count; ++i) {
+        const ItemId item_id = items[i];
+        int drop_x = 0;
+        int drop_y = 0;
+        bool placed = false;
+        if (world_.item(item_id) != nullptr &&
+            find_death_drop_cell(body, drop_x, drop_y)) {
+            placed = world_.place_item(item_id, drop_x, drop_y).ok();
+        }
+        if (!placed) {
+            // No free cell (or an unexpected placement failure): the item is
+            // lost. This is the explicit, documented Stage 04 rule.
+            (void)world_.remove_item_deferred(item_id);
+        }
+        (void)slot->organism.inventory.remove(item_id);
+    }
+    const Status stabilize_status = world_.stabilize();
+    if (!stabilize_status.ok()) {
+        return stabilize_status;
     }
     slot->state = SlotState::Free;
     slot->organism = Organism{};
@@ -310,6 +412,13 @@ Status Simulation::remove_item(ItemId id) {
     if (world_.width() == 0) {
         return Status::error(ErrorCode::InvalidArgument,
                              "simulation is not initialized");
+    }
+    // A carried item is owned by an inventory; deleting it here would leave a
+    // stale reference and break the global ownership invariant. Removal must go
+    // through the Inventory/Drop path.
+    if (world_.item_is_carried(id)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "cannot remove a carried item");
     }
     return world_.remove_item(id);
 }

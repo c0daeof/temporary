@@ -19,7 +19,10 @@ NeuralWorld — автономная эволюционирующая экоси
 read-only сенсоры, Controller interface, movement helper, нейросеть с
 `NeuralController` и `SimulationSession` (Stage 03), предметы, инвентарь,
 усталость, нейронные действия и поедание (Stage 04.1–04.3), а также Pickup/Drop,
-грузоподъёмность и стоимость переноски (Stage 04.4). Stage 04.3-W
+грузоподъёмность и стоимость переноски (Stage 04.4). Корректирующий проход Stage
+04.4 после аудита возвращает carried items умершего организма на землю,
+запрещает удаление carried item через `remove_item` и разрешает ручные команды
+только на паузе. Stage 04.3-W
 добавляет Desktop World Viewer на SDL3 + Dear ImGui; Stage 04.3-W.1 делает мир
 живым через временный детерминированный Move-источник, проходящий через реальный
 Core. Core остаётся независимым от Desktop; Desktop использует

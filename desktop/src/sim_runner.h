@@ -44,8 +44,9 @@ public:
 
     // One-shot manual test control. The command is delivered through the real
     // Controller -> Simulation tick pipeline on the next executed tick; it is
-    // not applied directly to Core. Only available while the temporary Move
-    // source is enabled (other organisms keep using WanderController).
+    // not applied directly to Core. Only available while paused and while the
+    // temporary Move source is enabled (other organisms keep using
+    // WanderController). While running it is rejected and nothing is queued.
     bool queue_manual_command(OrganismId target, ActionCommand command);
     bool manual_command_pending() const { return manual_pending_; }
 

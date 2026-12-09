@@ -431,6 +431,12 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                     ImGui::TextDisabled(
                         "Enable the temporary Move source to use test actions.");
                 } else {
+                    const bool manual_locked = runner.running();
+                    if (manual_locked) {
+                        ImGui::TextDisabled(
+                            "Pause the simulation to use manual test actions.");
+                    }
+                    ImGui::BeginDisabled(manual_locked);
                     ImGui::SetNextItemWidth(136.0F);
                     ImGui::Combo("##manual_action", &manual_action,
                                  kManualActionNames.data(),
@@ -465,6 +471,7 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                             }
                         }
                     }
+                    ImGui::EndDisabled();
                     ImGui::TextWrapped(
                         "Test control only: the command goes through Controller "
                         "-> Simulation. Other organisms continue with "

@@ -550,7 +550,7 @@ Status World::add_body(const Body& b, BodyId& out) {
     return Status::error(ErrorCode::CapacityExhausted, "body capacity exhausted");
 }
 
-Status World::remove_body(BodyId id) {
+Status World::remove_body_impl(BodyId id, bool stabilize_after) {
     BodySlot* slot = find_slot(id);
     if (slot == nullptr) {
         return Status::error(ErrorCode::InvalidArgument, "invalid or stale body id");
@@ -558,9 +558,20 @@ Status World::remove_body(BodyId id) {
     slot->state = SlotState::Free;
     slot->body = Body{};
     --active_bodies_;
-    // Freed cells may remove support from soil above; settle via the
-    // full-map stability pass.
-    return stabilize();
+    if (stabilize_after) {
+        // Freed cells may remove support from soil above; settle via the
+        // full-map stability pass.
+        return stabilize();
+    }
+    return Status::success();
+}
+
+Status World::remove_body(BodyId id) {
+    return remove_body_impl(id, true);
+}
+
+Status World::remove_body_deferred(BodyId id) {
+    return remove_body_impl(id, false);
 }
 
 Status World::move_body(BodyId id, int new_x, int new_y) {
