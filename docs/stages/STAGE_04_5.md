@@ -171,9 +171,14 @@ inventory_food item=3/1 fresh=895
 - Новые tuning-поля добавлены в `Simulation::state_hash`, `same_tuning`,
   `stage04_2_snapshot_compatible` и validation-hash `parse_simulation` в том же
   порядке.
-- Бинарный Snapshot v1 не менялся; новые поля берутся из defaults при чтении;
-  v1 guard отклоняет non-default extended tuning; pristine v1 roundtrip/hash
-  сохранён. Snapshot v2 — Stage 04.6.
+- Бинарная структура Snapshot v1 не менялась.
+- Extended tuning-поля не входят в v1 payload и при чтении получают текущие
+  значения по умолчанию (default-member-initializers).
+- Так как `fatigue_per_move` изменился с 0 на 100, совместимость с файлами
+  Snapshot v1, созданными до Stage 04.5, **не гарантируется**.
+- Миграция, конвертер и поддержка старых файлов не реализуются — согласно
+  решению владельца проекта; бинарный формат и Snapshot implementation не
+  менялись. Snapshot v2 — Stage 04.6.
 
 ## Проверки
 

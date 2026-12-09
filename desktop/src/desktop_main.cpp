@@ -319,8 +319,8 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
     const nw::Simulation& simulation = runner.simulation();
     ImGui::TextColored(ImVec4(0.86F, 0.90F, 0.96F, 1.0F), "NeuralWorld");
     ImGui::SameLine();
-    ImGui::TextDisabled("Stage 04.4");
-    ImGui::TextDisabled("Pickup / Drop / Carry");
+    ImGui::TextDisabled("Stage 04.5");
+    ImGui::TextDisabled("Food Decay / Fatigue / Rest");
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -824,7 +824,7 @@ int main(int argc, char** argv) {
         shutdown();
         return 1;
     }
-    window = SDL_CreateWindow("NeuralWorld - Stage 04.4", kWindowWidth,
+    window = SDL_CreateWindow("NeuralWorld - Stage 04.5", kWindowWidth,
                               kWindowHeight, SDL_WINDOW_RESIZABLE);
     if (window == nullptr) {
         std::fprintf(stderr, "Window creation failed: %s\n", SDL_GetError());
