@@ -411,8 +411,8 @@ Environment = f(seed_, tick_count_, EnvironmentTuning)
   wall-clock/runtime RNG/per-cell climate grid.
 - `Environment` fields: `day_phase u16` (0..999), `temperature_milli i32`
   (milli-°C), `humidity_milli i32` (0..1000), `precipitation_milli u16`
-  (0..1000). Integer triangle/periodic functions + stateless hash от
-  `(seed, tick)` для осадков; без FP.
+  (0..1000). Integer triangle/periodic functions + stateless event hash
+  (§8.8) для осадков; без FP.
 - Provisional `EnvironmentTuning` (tunable): `day_cycle_ticks=6000`,
   `temperature_base_milli=18000`, `temperature_amplitude_milli=5000`,
   `humidity_base_milli=550`, `humidity_amplitude_milli=150`,
@@ -420,11 +420,24 @@ Environment = f(seed_, tick_count_, EnvironmentTuning)
 - Output ranges: `day_phase 0..999`, `temperature_milli
   −1,000,000..1,000,000`, `humidity_milli 0..1000`,
   `precipitation_milli 0..1000`.
-- Integer-only: `int64_t v = base + triangle_delta`; затем clamp в output
-  range. Humidity base/amp валидируются 0..1000, но `base+amp` может быть
-  >1000 — итог clamp-ится. Temperature base/amp ≤1,000,000 по модулю; clamp.
-  Precipitation intensity clamp 0..1000; `period_ticks≥1`/`day_cycle_ticks≥1`;
-  при периоде 1 поведение детерминировано. Детали — §8.7.
+- **Cycle:** `cycle = EnvironmentTuning.day_cycle_ticks`; один и тот же
+  cycle используется для temperature и humidity. `tick_count_` начинается с 0.
+  `p = tick_count_ % cycle`; `half = cycle/2`; при `cycle==1` `delta=0`;
+  иначе `p<=half` → `delta=-amp+(2*amp*p)/half`, `p>half` →
+  `delta=amp-(2*amp*(p-half))/(cycle-half)`. Деление целочисленное
+  (truncation; числители неотрицательны). `v = (int64)base + delta`, затем
+  clamp в output range. При tick=0: `p=0`, `cycle=1` → `delta=0`,
+  `cycle>1` → `delta=-amp`; `cycle=2` даёт `-amp,+amp`; `cycle=3` даёт
+  `-amp,+amp,0`; нечётные циклы используют ту же формулу.
+- Humidity base/amp валидируются 0..1000, но `base+amp` может быть >1000 —
+  итог clamp-ится. Temperature base/amp ≤1,000,000 по модулю; итог clamp-ится.
+- **Precipitation:** `period=precipitation_period_ticks≥1`;
+  `phase=tick_count_ % period`. При `phase!=0` `precipitation_milli=0`. При
+  `phase==0` — один event hash (domain `PREP`, §8.8), `draw = hash & 0xFF`,
+  `base=precipitation_intensity_milli`; `derived_intensity = clamp((base *
+  (128+draw)) / 256, 0, 1000)` в `u64`. `period=1` → событие каждый tick;
+  `tick=0` всегда phase0; `tick=period-1` →0; `tick=period` →phase0.
+  Детали — §8.7/§8.8.
 - `EnvironmentTuning` и `FloraTuning` сохраняются в Snapshot v3 (секция
   SIMULATION) и входят в state hash; Environment state — производное.
 - Влияние на биологию — через plant/fungus growth thresholds/rates; exact
@@ -462,15 +475,18 @@ Environment = f(seed_, tick_count_, EnvironmentTuning)
 - Germination/spread — **отдельное** событие Flora/Fungi phase, определяемое
   global `FloraTuning`/`FungiTuning` и Environment, а не `decay_per_tick`.
   `decay_per_tick` уменьшает viability; germination probability/event
-  вычисляется отдельно. Ненулевое `decay_per_tick` не задаёт расписание
-  прорастания.
+  вычисляется отдельно по §8.8 (`SEED`/`SPOR`; spread — `SPRD`).
+  Ненулевое `decay_per_tick` не задаёт расписание прорастания.
 - Viability уменьшается только у ground Item (не carried) и только при
   выполнении условий среды/клетки; carried Items сохраняют viability
   (транспортировка организмом). Правило детерминировано.
 - Порядок в phase: ascending ItemId; сначала применить потерю viability, затем
-  отдельную germination/spread попытку (stateless hash от
-  `(seed_, tick_count_, ItemId, cell)` + tuning/Environment). Одинаковые
-  seed/tick/config дают одинаковый результат.
+  отдельную germination/spread попытку по контракту §8.8:
+  Seed — domain `SEED`, entity = ItemId, `cell_index` = текущая клетка,
+  `event_index=0`; Spore — domain `SPOR`, те же поля; `p =
+  seed_germination_rate_q8` / `spore_germination_rate_q8`. Событие:
+  `p=0` → false, `p=256` → true, иначе `draw=(hash & 0xFF) < p`.
+  Одинаковые seed/tick/entity/cell/config дают одинаковый результат.
 - Если viability становится 0: germination/spread невозможны; Item становится
   инертным и **удаляется** в той же phase (документированная потеря), plant/
   fungus не создаётся. Item не остаётся бесконечным мусором.
@@ -715,9 +731,9 @@ Seed/Spore tuning precedence (окончательно):
   `ItemValue.decay_per_tick`; global tuning его не переопределяет. Snapshot
   хранит per-item значение и при restore проверяет только диапазон 0..1000,
   без равенства tuning.
-- `FloraTuning.seed_germination_rate_q8` и Fungi
-  `spore_germination_rate_q8`/`spread_rate_q8` — global-параметры **события**
-  germination/spread; species tuning их не переопределяет в 05-B.
+- `FloraTuning.seed_germination_rate_q8` — Q8.8 threshold для `SEED` event
+  (§8.8); Fungi `spore_germination_rate_q8`/`spread_rate_q8` — Q8.8 thresholds
+  для `SPOR`/`SPRD` events. Species tuning их не переопределяет в 05-B.
 - Species tuning не содержит seed/spore viability/germination overrides; нет
   override flags/sentinel. Species задаёт только biomass/tissue/growth/regen/
   nutrition/flags (Flora) и max_segments/growth/regen/max_vitality (Fungi).
@@ -781,6 +797,9 @@ FungiTuning (32 B): +0 `spore_viability_loss_per_tick_milli` i32
 +16 `species_count` u8, +17 reserved[3]=0, +20 `species[1]` ×12:
 +0 `max_segments` u16, +2 `growth_rate_milli` i32, +6 `regen_rate_milli` i32,
 +10 `max_vitality_milli` u16.
+
+`spore_germination_rate_q8` используется событием `SPOR`, `spread_rate_q8` —
+событием `SPRD` (hash/Q8.8 contract §8.8).
 
 Fungi growth/regen precedence (окончательно): effective growth/regen —
 **species-level** `species[].growth_rate_milli` / `regen_rate_milli`; global
@@ -997,25 +1016,54 @@ biological values в этих диапазонах — tunable; диапазон
 Environment output ranges/arithmetic (integer-only, no FP):
 - Output: `day_phase ∈ 0..999`, `temperature_milli ∈ −1,000,000..1,000,000`,
   `humidity_milli ∈ 0..1000`, `precipitation_milli ∈ 0..1000`.
-- `day_phase = (day_cycle_ticks == 1) ? 0 : (tick_count % day_cycle_ticks)
-  * 1000 / day_cycle_ticks` with `u64` arithmetic; `day_cycle_ticks ≥1`.
-- Temperature/humidity: integer triangle wave over `cycle` (`u64 p =
-  tick_count % cycle`; `half = cycle/2`; `cycle==1 → delta=0`; иначе
-  `p<=half ? delta = -amp + (2*amp*p)/half : delta = amp -
-  (2*amp*(p-half))/(cycle-half)`; все промежутки `int64_t`).
-  `int64_t v = (int64_t)base + delta`; затем clamp:
-  humidity `0..1000`, temperature `-1,000,000..1,000,000`. Validation:
-  base/amp в declared ranges; `base+amp` может выйти за output range — это
-  безопасно, итог **clamp-ится** (не reject). Никакого signed overflow:
-  |base|,amp ≤1,000,000, сумма в int64.
-- Precipitation: `precipitation_milli = clamp(derived_intensity,0,1000)`;
-  `precipitation_period_ticks ≥1`; при периоде 1 событие детерминировано;
-  intensity/intensity tuning в 0..1000; arithmetic в int64.
-- `humidity_base + humidity_amplitude` **не обязан** быть ≤1000 при
-  валидации; итоговое значение clamp-ится. Граничные base=0/amp=0 и
-  base=1000/amp>0 детерминированы.
+- **Cycle:** `cycle = EnvironmentTuning.day_cycle_ticks` (≥1); **один и тот
+  же cycle** для temperature и humidity. `tick_count_` 0-based.
+  `day_phase = (cycle==1) ? 0 : ((tick_count_ % cycle) * 1000u) / cycle`
+  в `u64`; при tick=0 `day_phase=0`.
+- Temperature/humidity triangle:
+  `P = (int64_t)(tick_count_ % cycle)`, `half = (int64_t)(cycle/2)`.
+  `cycle==1` → `delta=0`.
+  Иначе `P<=half` → `delta = -amp + (2*amp*P)/half`,
+  `P>half` → `delta = amp - (2*amp*(P-half))/(cycle-half)`.
+  Все величины `int64_t`; деление целочисленное с truncation toward zero
+  (числители неотрицательны, поэтому = floor). Проверка диапазона:
+  `2*amp*P <= 2*1,000,000*4,294,967,295 = 8.59e15 < INT64_MAX`; signed
+  overflow нет.
+  `v = (int64_t)base + delta`.
+  **Порядок:** сначала вычислить `delta`, затем `v`, затем clamp:
+  humidity `[0,1000]`, temperature `[-1,000,000,1,000,000]`.
+- `cycle` behavior:
+  - tick=0: `P=0`, `day_phase=0`; `cycle=1` → `delta=0`; `cycle>1` →
+    `delta=-amp`.
+  - `cycle=2`: tick 0 `-amp`, tick 1 `+amp`; затем повтор.
+  - `cycle=3`: tick 0 `-amp`, tick 1 `+amp`, tick 2 `0`; затем повтор.
+  - Нечётные cycle используют ту же формулу; `half=floor(cycle/2)`,
+    второй знаменатель `cycle-half`; при `cycle=1` ветка `half=0` не
+    вычисляется (delta=0).
+- Humidity: `base/amplitude` валидируются `0..1000`; `base+amp` **не обязан**
+  быть ≤1000 — итог **clamp-ится**. Temperature: base `−1,000,000..1,000,000`,
+  amplitude `0..1,000,000`; `base±amp` может выйти за output range — итог
+  clamp-ится, не reject. Граничные `base=0/amp=0`, `base=1000/amp>0`,
+  `cycle=1` детерминированы.
+- **Precipitation (точный алгоритм):**
+  `period = precipitation_period_ticks` (≥1), `phase = tick_count_ % period`.
+  - `phase != 0` → `precipitation_milli = 0` (hash не нужен).
+  - `phase == 0` → один event hash domain `PREP` (§8.8) с
+    `entity.slot=0xFFFFFFFF`, `entity.generation=0`,
+    `cell_index=0xFFFFFFFF`, `event_index=0`;
+    `draw = hash & 0xFF` (0..255);
+    `base = precipitation_intensity_milli` (0..1000);
+    `derived_intensity = clamp((base * (128u + draw)) / 256u, 0u, 1000u)`
+    в `u64`; `precipitation_milli = (u16)derived_intensity`.
+  - `period=1` → `phase=0` на каждом tick, событие каждый tick.
+  - Границы: `tick=0` → phase0; `tick=period-1` → 0; `tick=period` → phase0.
+  - `base=0` → 0 при любом draw; `base=1000,draw=0` → 500;
+    `base=1000,draw>=128` → 1000 (clamp); произведение
+    `1000*383=383000` не переполняет `u64`.
+  - Осадки — **детерминированная периодическая модель**, не probability gate;
+    hash используется только для jitter intensity.
 - Environment derived from `seed_`, `tick_count_`, tuning; Snapshot не хранит
-  output state.
+  output state. Event hash контракт — §8.8.
 
 #### Integer arithmetic
 
@@ -1038,10 +1086,139 @@ Environment output ranges/arithmetic (integer-only, no FP):
 - Все сужения типов выполняются после range-check; overflow не зависит от
   compiler/platform.
 
+### 8.8 Stateless event hash contract
+
+Все вероятностные/событийные вычисления Stage 05 используют **один и тот же
+stateless hash**; он не заменяет и не меняет существующий `state_hash`.
+Используется уже существующий primitive `nw::Fnv1a64`
+(`core/include/neuralworld/hash.h`): FNV-1a 64, byte-wise little-endian для
+u16/u32/u64, unsigned multiplication с wrap modulo 2^64. `state_hash` остаётся
+без изменений; event hash — отдельный контракт с собственным domain tag.
+
+#### Constants and algorithm
+
+```
+kFnv1a64OffsetBasis = 14695981039346656037 (0xCBF29CE484222325)
+kFnv1a64Prime       = 1099511628211        (0x00000100000001B3)
+kEventHashVersion   = 1 (u8)
+
+h = kFnv1a64OffsetBasis
+for each byte b in the canonical sequence below:   // in order
+    h = (h XOR b) * kFnv1a64Prime                  // uint64 wrap mod 2^64
+return h
+```
+
+Никаких `std::hash`, implementation-defined поведения, floating point или
+runtime RNG. Результат — pure function переданных полей; порядок вызовов,
+wall-clock, FPS и threading не влияют.
+
+#### Canonical sequence
+
+Поля смешиваются строго в этом порядке; все `u32/u64` — little-endian
+(младший байт первым), `u8` — один байт:
+
+| # | Field | Width | Encoding |
+|---:|---|---:|---|
+| 1 | `domain[4]` | 4 B | четыре ASCII-байта в указанном порядке (не u32!) |
+| 2 | `version` | 1 B | `kEventHashVersion = 1` |
+| 3 | `seed_` | 8 B | u64 LE |
+| 4 | `tick_count_` | 8 B | u64 LE |
+| 5 | `entity.slot` | 4 B | u32 LE |
+| 6 | `entity.generation` | 4 B | u32 LE |
+| 7 | `cell_index` | 4 B | u32 LE |
+| 8 | `event_index` | 4 B | u32 LE |
+
+`domain[4]` — литеральные байты, например `PREP` = `0x50,0x52,0x45,0x50` в
+этом порядке; нельзя интерпретировать как little-endian u32.
+
+#### Domain tags Stage 05
+
+| Event | Domain bytes | ASCII |
+|---|---|---|
+| Precipitation | `0x50 0x52 0x45 0x50` | `PREP` |
+| Seed germination | `0x53 0x45 0x45 0x44` | `SEED` |
+| Spore germination | `0x53 0x50 0x4F 0x52` | `SPOR` |
+| Fungi spread | `0x53 0x50 0x52 0x44` | `SPRD` |
+
+Любое новое вероятностное событие Stage 05 обязано использовать уникальный
+4-байтовый tag (не переиспользовать существующий) и тот же canonical sequence;
+при изменении набора/порядка полей — новый `kEventHashVersion`, а не изменение
+v3. Domain tag не входит в Snapshot и не меняет layout.
+
+#### Entity / cell / event-index semantics
+
+- **Seed germination:** domain `SEED`; `entity.slot/gen` = `ItemId` Seed
+  (u32/u32); `cell_index` = текущая клетка Item
+  (`y*world_width+x`, u32); `event_index=0` (одна попытка на Item за tick).
+- **Spore germination:** domain `SPOR`; entity = `ItemId` Spore; cell = текущая
+  клетка; `event_index=0`.
+- **Fungi spread:** domain `SPRD`; entity = `FungiId` colony (slot/generation);
+  `cell_index` = клетка-кандидат; `event_index` = 0-based порядковый номер
+  кандидата в детерминированном ascending cell order этого colony/tick.
+- **Precipitation:** domain `PREP`; `entity.slot=0xFFFFFFFF`,
+  `entity.generation=0`, `cell_index=0xFFFFFFFF` (global sentinel),
+  `event_index=0`; hash вычисляется только при `phase==0`.
+- **Other events:** та же структура; для global event — sentinel entity/cell;
+  для entity event — соответствующий registry ID; event_index — 0-based
+  детерминированный ordinal. Кандидаты/попытки перебираются ascending по
+  cell/slot; порядок не зависит от контейнера/платформы.
+
+#### Hash → Q8.8 outcome
+
+Для probability parameter `p ∈ 0..256` (Q8.8, где 256 = 100%):
+
+```
+draw = (uint8_t)(h & 0xFF)   // 0..255, low byte
+if (p == 0)   event = false
+else if (p == 256) event = true
+else          event = draw < p
+```
+
+- `draw` — 8-битное значение 0..255; `p` — порог 0..256.
+- `p=0` — событие никогда не происходит (hash можно не вычислять).
+- `p=256` — событие происходит всегда (hash можно не вычислять).
+- `p=1..255` — вероятность `p/256`; `draw=255` не проходит при `p<=255`.
+- Для precipitation Q8.8 не используется: `draw` — jitter; см. §8.7.
+- Seed/Spore germination `p = seed_germination_rate_q8` /
+  `spore_germination_rate_q8`; Fungi spread `p = spread_rate_q8`.
+  Дополнительное eligibility (viability>0, ground Item, cell constraints)
+  проверяется до hash; hash не отменяет эти проверки.
+
+#### Examples (boundary/regression vectors)
+
+FNV-1a vectors (seed=0; unless noted, item slot=0, generation=1, cell=0,
+event_index=0; precipitation uses sentinels):
+
+| Event | tick | Hash | draw | Outcome |
+|---|---:|---|---:|---|
+| PREP | 0 | `0x35a7dfb30fe64411` | 17 | base300 → `(300*145)/256=169` |
+| PREP | 1 | `0x20e660943e01b3b0` | 176 | base300 → `(300*304)/256=356` (period=1) |
+| SEED | 0 | `0x03db58601535d286` | 134 | p=134 → false; p=135 → true |
+| SPOR | 0 | `0x1cfd7b3afda2f40f` | 15 | p=15 → false; p=16 → true |
+| SPRD | 0 | `0xcc8aafbc17321cca` | 202 | p=202 → false; p=203 → true |
+
+Environment cycle examples (amp=100, base=550): `cycle=1` tick0 → delta0,
+day_phase0, v=550; `cycle=2` tick0 → 450, tick1 → 650, day_phase 0/500;
+`cycle=3` tick0/1/2 → 450/650/550, day_phase 0/333/666. Clamp example:
+base=980, cycle=2 tick1 → 1080 → **1000**; base=20 tick0 → −80 → **0**.
+`period=1` → precipitation event every tick; `period=9000` → event at ticks
+0,9000,...; ticks 1..8999 →0. `base=0` →0; `base=1000,draw=128` →1000;
+`base=1000,draw=255` →1496 →clamp **1000**.
+
+#### Cross-platform guarantee
+
+- Все поля фиксированной ширины (`uint8_t/uint32_t/uint64_t`), явный LE;
+  не используются `long`, `size_t`, host endianness, структуры с padding.
+- FNV multiplication выполняется в `uint64_t`; wrap modulo 2^64 определён
+  стандартом; signed overflow отсутствует.
+- Event hash state сбрасывается в offset basis на каждый вызов; persistent
+  RNG state нет; hash не зависит от порядка выполнения событий.
+- `state_hash` не меняется; event hash не входит в Snapshot layout.
+
 ## 9. Tick order (точный)
 
 1. **Preflight:** ownership/validity, flora registries, overlay rebuild/compare.
-2. **Environment derive** (`seed_`, `tick_count_`, tuning).
+2. **Environment derive** (`seed_`, `tick_count_`, tuning; cycle/precipitation по §8.7, event hash §8.8).
 3. **Sense** (Flora-overload; plant channels).
 4. **Decide.**
 5. **Validate ActionCommand.**
@@ -1064,7 +1241,8 @@ Environment output ranges/arithmetic (integer-only, no FP):
     - очистка всех overlay refs удалённых/умерших сегментов **до** перевода
       Plant slot в Free;
     - рост/регенерация/seed viability+germination; fungi phase (05-D:
-      mycelium/spore viability+spread); новые Items получают полную freshness;
+      mycelium/spore viability+spread); germination/spread — §8.8; новые
+      Items получают полную freshness;
     - если flora occupancy изменилась → один существующий `World::stabilize()`
       после overlay update и до Physiology (Soil падает в освобождённые Plant-
       клетки; body/Items на Plant-клетках невозможны по validation/growth).
@@ -1096,15 +1274,23 @@ change; (3) один Flora stabilize после Flora update при overlay chan
 ## 10. Детерминизм и RNG
 
 - Ascending slot order: plants, segments, fungi, Items, organisms.
-- Ветер/вероятности — stateless hash `(seed_, tick_count_, entity_id,
-  event_index, cell)`; без persistent RNG state.
+- **Все вероятностные события** (Seed germination, Spore germination, Fungi
+  spread; precipitation jitter) используют единый stateless event hash §8.8:
+  `Fnv1a64`, domain tag + version + seed/tick/entity/cell/event_index,
+  little-endian, unsigned wrap; без persistent RNG state.
+- Порог Q8.8: `p=0` → никогда, `p=256` → всегда, иначе `(hash & 0xFF) < p`;
+  одинаковые поля → одинаковый результат, независимо от порядка вызовов.
 - Overflow capacity — deterministic no-op/documented; новые объекты в первый
   Free slot ascending; нет слота — нет создания.
 - Seed/Spore viability: ascending ItemId; loss = `ItemValue.decay_per_tick`
   (per-item effective; global tuning only creation default), then separate
-  germination/spread event (stateless hash `(seed_, tick, ItemId, cell)`);
-  same seed/tick/config → same result. Carried Items не теряют viability.
-- Environment — чистая derived функция; RNG state не сохраняется.
+  `SEED`/`SPOR` event §8.8; `cell_index` = текущая клетка, `event_index=0`;
+  same seed/tick/entity/cell/config → same result. Carried Items не теряют
+  viability. Fungi spread — `SPRD`, entity=colony, cell=кандидат,
+  event_index=0-based ascending candidate.
+- Environment — чистая derived функция; temperature/humidity — общий
+  `day_cycle_ticks`; precipitation — детерминированная периодическая модель
+  (`period`/`phase` + `PREP` jitter, §8.7/§8.8); RNG state не сохраняется.
 
 ## 11. Лимиты и память
 
@@ -1121,7 +1307,7 @@ change; (3) один Flora stabilize после Flora update при overlay chan
 | `kMaxItems` | 256 (fixed for v3) | +~4.9 KB ITEMS vs v2 128 |
 | Occupancy overlay | `uint16 × cell_count` | 2 B/cell (max 2 MiB PC) |
 
-- Overlay/Evironment не сериализуются; overlay перестраивается.
+- Overlay/Environment не сериализуются; overlay перестраивается.
 - Worst-case fixed arrays; hot path без dynamic allocation. MCU профиль —
   меньшие мир/лимиты; Snapshot не используется.
 - 128 neurons/192 synapses — технические лимиты; 192 synapses не биологическая
@@ -1197,15 +1383,17 @@ change; (3) один Flora stabilize после Flora update при overlay chan
   Items) и global germination/spread rates (species overrides отсутствуют);
 - fungi species `growth/regen_rate_milli` (effective source); global
   `mycelium_growth/regen_rate_milli` reserved 0 — не tunable;
-- environment amplitudes/periods/intensity/thresholds (output clamp в §8.7);
-- вероятностные пороги spread (в рамках stateless hash);
+- environment amplitudes/periods/intensity/thresholds (output clamp §8.7;
+  precipitation — детерминированная period/phase модель);
+- Q8.8-пороги germination/spread (алгоритм hash §8.8 фиксирован);
 - demo initial plant counts/распределение (если не меняет capacity/format).
 
 Не являются свободно tunable без изменения архитектуры/формата:
 `kNeuralInputChannels`, schema counts, `kMaxNeuronsPerNetwork`,
 `kMaxSynapsesPerNetwork`, `kMaxPlants/Segments/Fungi`, `kMaxItems`, record
 layouts, section format, ItemKind enum, overlay layout, required structural
-segment rules.
+segment rules, stateless event hash (§8.8: algorithm, constants, domain tags,
+field order, Q8.8 mapping), precipitation period/phase model.
 
 ## 15. Оставшиеся открытые вопросы (только tuning)
 
@@ -1221,7 +1409,8 @@ segment rules.
 3. plant growth/regen rates, leaf/stem thresholds; fungi species
    growth/regen rates; seed/spore creation-default viability loss and
    germination/spread rates (global; species overrides absent);
-4. environment amplitudes/periods/intensity/thresholds (output clamped);
+4. environment amplitudes/periods/intensity/thresholds (output clamped;
+   precipitation model fixed);
 5. demo-распределение растений (в пределах capacity, без изменения формата).
 
 Windows-сценарии/screenshots — планирование доказательств, не архитектурные
