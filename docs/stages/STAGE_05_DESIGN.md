@@ -220,23 +220,37 @@ std::array<std::uint8_t, 8> plant_edible;  // 0..255
 
 - Plant: 32 slots × 8 segments; fungus: 32 × 16 (future).
 - `0xFFFF` — явный sentinel пустой клетки; 0x0000 — валидный plant ref.
-- Overlay ref не хранит generation. Безопасность обеспечивается тем, что
-  overlay — **derived cache**, а не источник истины:
-  - освобождение plant/fungus slot разрешено только после удаления всех его
-    сегментов и очистки всех overlay refs;
-  - новый объект получает только Free slot; overlay refs на Free slots
-    запрещены;
-  - preflight **перестраивает** overlay из Active registries (ascending
-    slot/segment) и сравнивает с текущим; mismatch = `InvalidFlora`
-    (детерминированный отказ, caller останавливает tick);
-  - Snapshot restore не читает overlay, а перестраивает его из PLANTS/FUNGI и
-    валидирует;
-  - stale ref после reuse slot поэтому невозможен: ref не переживает rebuild;
-    если он всё же появится, rebuild/compare обнаружит.
-- Альтернатива при требовании хранимой generation: 32-bit cell
+
+#### Lifecycle (обязательный контракт)
+
+- **Registry — единственный источник истины.** Overlay — только derived cache
+  и **не является долговременным Entity ID**.
+- **Lookup:** для любого ref сначала проверяется Active Registry slot,
+  существование сегмента, допустимость ref-диапазона и совпадение координат
+  сегмента с клеткой. Любое несоответствие → ref трактуется как пустой/ошибка,
+  никогда не используется как идентичность.
+- **Удаление сегмента:** tissue=0 немедленно делает сегмент недоступным для
+  Eat; удаление сегмента из Registry и очистка его overlay ref выполняются в
+  Flora/Fungi update. До этого ref остаётся, но lookup проверяет сегмент и
+  считает его недоступным.
+- **Удаление объекта:** все overlay refs всех его сегментов очищаются **до**
+  перевода Registry slot в Free. Free slot с refs запрещён.
+- **Reuse slot:** допускается только после полной очистки refs; новый объект
+  получает только Free slot.
+- **Rebuild:** полностью формирует overlay из Active registries (ascending
+  slot/segment), не восстанавливая объекты из старых overlay refs. Snapshot
+  restore строит новый overlay из PLANTS/[FUNGI].
+- **Invalid refs:** duplicate/out-of-bounds/overlap/ref на Free slot/ref на
+  несуществующий сегмент → детерминированная ошибка (`InvalidFlora`), без
+  частичного принятия.
+- **Generation safety:** overlay ref не хранит generation; сравнение двух
+  `uint16` само по себе **не обнаруживает** stale generation. Безопасность
+  следует только из lifecycle: refs не переживают удаление/rebuild, все refs
+  очищаются до Free/reuse, а preflight rebuild/compare является
+  defense-in-depth, а не доказательством generation.
+- Альтернатива, если lifecycle не может быть гарантирован: 32-bit cell
   (`type:2, slot:5, generation:16, segment:7`, 2 bits reserved) = 4 B/cell
-  (4 MiB max). Не рекомендуется: uint16 + derived/rebuild достаточен и
-  экономнее.
+  (4 MiB max). Не рекомендуется: uint16+lifecycle достаточно и экономнее.
 
 ### 5.2 Rebuild и invariants (preflight/restore)
 
@@ -265,6 +279,38 @@ ref; duplicate cell/ref → invalid. Проверки:
   soil.
 - При смерти/удалении Plant overlay refs снимаются; клетка снова Empty;
   следующий существующий `stabilize` детерминированно решает падение грунта.
+
+### 5.4 Segment deletion / overlay / stabilize ordering
+
+Точный порядок в одном `Simulation::tick()`:
+
+1. **Interaction (Eat):** `biomass -= bite`, `remaining_tissue -= bite`
+   немедленно; `tissue=0` немедленно делает сегмент недоступным следующему
+   Eat. Registry/overlay пока не меняются (plant продолжает физически
+   занимать клетку).
+2. **Existing deferred stabilize** (после Move/Interaction): только для
+   изменений ground occupancy от Items/Bodies; plant tissue reduction сама по
+   себе физику не меняет.
+3. **Food Decay:** только Food Items.
+4. **Flora update:**
+   - удаление сегментов с `tissue=0` из Registry;
+   - определение Plant death **после** обновления структурных сегментов
+     (жив, если есть ≥1 Root и ≥1 Stem);
+   - очистка всех overlay refs умерших/удалённых сегментов;
+   - рост/регенерация/seed germination, новые сегменты/объекты;
+   - очистка refs завершается **до** перевода Plant slot в Free.
+5. **Stabilize (если flora occupancy changed):** один существующий
+   `World::stabilize()` после overlay update и до Physiology. Он обрабатывает
+   освобождённые Plant-клетки (падение Soil) и гарантирует World invariants;
+   body/Items на Plant-клетках невозможны по validation/growth rules.
+6. **Physiology → Death marking → Removal → counter.**
+
+- Во время Interaction plant death ещё не удаляет overlay; Edible=0 сразу.
+- После Flora update никакие удалённые сегменты/объекты не имеют refs.
+- New plant segments создаются только в Empty-клетках без Bodies/Items, поэтому
+  добавление refs не нарушает физику; удаление refs может потребовать
+  stabilize (пункт 5).
+- Slot reuse внутри Flora update допускается только после очистки refs.
 
 ## 6. Seed и Environment
 
@@ -301,25 +347,43 @@ Environment = f(seed_, tick_count_, EnvironmentTuning)
 
 ## 7. ItemKind: категории, decay, eat, germination
 
-| Kind | Category | Nutrition | Freshness / decay | Eat | Food Decay | Germination |
-|---|---|---|---|---|---|---|
-| Fruit | Food | >0 | freshness 0..1000; decay>0 | да | да | нет |
-| Mushroom | Food | >0 | freshness 0..1000; decay>0 | да | да | нет |
-| Seed | Material | 0 | freshness = viability/countdown 0..1000; decay_per_tick = germination rate 0..1000 | **нет** | **нет** | да (Flora phase) |
-| Spore | Material | 0 | freshness = viability/countdown 0..1000; decay_per_tick = spread/germination rate 0..1000 | **нет** | **нет** | да (fungus, 05-D) |
+| Kind | Category | Nutrition | Freshness | decay_per_tick | Eat | Food Decay | Germination/Spread |
+|---|---|---|---|---|---|---|---|
+| Fruit | Food | >0 | 0..1000 | обычная Food Decay | да | да | нет |
+| Mushroom | Food | >0 | 0..1000 | обычная Food Decay | да | да | нет |
+| Seed | Material | 0 | viability 0..1000 | viability loss/tick 0..1000 | **нет** | **нет** | отдельное событие Flora phase |
+| Spore | Material | 0 | viability 0..1000 | viability loss/tick 0..1000 | **нет** | **нет** | отдельное событие Fungi phase (05-D) |
 
-- `item_value_is_valid` расширяется per-kind: TestMaterial остаётся strict
-  (freshness=1000, decay=0); Seed/Spore Material допускают freshness/decay в
-  0..1000 как seed/spore viability/germination, nutrition=0.
-- `is_food` остаётся `category == Food && quantity > 0`, поэтому Seed/Spore
-  несъедобны; Fruit/Mushroom — Food и участвуют в Food Decay/Eat/Inventory.
-- Seed/Spore germination обрабатывается Flora phase (не Food Decay); прогресс
-  идёт только в подходящих условиях; при успехе Item удаляется, создаётся
-  plant/fungus; при неуспехе — Item остаётся/удаляется по документированному
-  правилу (tunable).
-- Seed/Spore can be carried/transported через Inventory/Pickup/Drop.
-- ItemValue layout не меняется; semantics Seed/Spore freshness/decay
-  документируется.
+Семантика Seed/Spore (окончательная):
+
+- `freshness` = текущая viability (0..1000), не питательность и не
+  универсальный таймер; `decay_per_tick` = потеря viability за один
+  biological tick.
+- Viability обновляется **только** в соответствующей Flora (Seed) или Fungi
+  (Spore) phase; Food Decay к Seed/Spore не применяется.
+- Germination/spread — отдельное событие Flora/Fungi phase, определяемое
+  `FloraTuning`/`FungiTuning` и Environment, а не самим `decay_per_tick`.
+  `decay_per_tick` уменьшает viability, но не является расписанием
+  прорастания.
+- Viability уменьшается только у ground Item (не carried) и только при
+  выполнении условий среды/клетки; carried Items сохраняют viability
+  (транспортировка организмом). Правило детерминировано.
+- Порядок в phase: ascending ItemId; сначала применить потерю viability, затем
+  отдельную germination/spread попытку (stateless hash от
+  `(seed_, tick_count_, ItemId, cell)` + tuning/Environment). Одинаковые
+  seed/tick/config дают одинаковый результат.
+- Если viability становится 0: germination/spread невозможны; Item становится
+  инертным и **удаляется** в той же phase (документированная потеря), plant/
+  fungus не создаётся. Item не остаётся бесконечным мусором.
+- Успешное germination/spread: Item удаляется, создаётся plant/fungus в
+  допустимой клетке; при неудаче Item остаётся (если viability >0).
+- `item_value_is_valid`: TestMaterial strict (freshness=1000, decay=0);
+  Seed/Spore Material допускают freshness/decay 0..1000, nutrition=0.
+- `is_food` остаётся `category==Food && quantity>0`: Fruit/Mushroom edible,
+  Seed/Spore — нет.
+- Seed/Spore переносимы через Inventory/Pickup/Drop.
+- ItemValue layout **не меняется** (никаких новых полей); семантика
+  freshness/decay для Seed/Spore документирована выше.
 
 ## 8. Snapshot v3
 
@@ -334,22 +398,88 @@ Environment = f(seed_, tick_count_, EnvironmentTuning)
   hash.
 - Controller section: 128 neurons / 192 synapses (148384 B).
 
-### 8.2 Section directory (окончательные правила)
+### 8.2 Header, directory, footer (точные offsets)
 
-- Little-endian; directory entry 32 B:
-  `section_id u16, flags u16, offset u64, size u64, crc32 u32, reserved u32`.
-- Header содержит `section_count u16`, `directory_offset u64`,
-  `directory_size u64`, schema input/output=3, magic `NWS3`, version=3.
-- Offsets/sizes — u64 от начала файла; секции не пересекаются, не выходят за
-  total_size; offset+size без overflow.
-- Дублирующиеся `section_id` запрещены; `flags=0`, `reserved=0`.
-- Каждая секция имеет CRC32/ISO-HDLC по своим байтам; footer/общий checksum —
-  CRC32 по всем байтам до footer (или эквивалентный общий CRC).
-- Обязательные секции: `WORLD`, `ITEMS`, `PLANTS`, `SIMULATION`, `CONTROLLER`.
-- Неизвестная `section_id` **отклоняется** (`UnsupportedVersion`/
-  `SchemaMismatch`); opaque bytes не сохраняются и не пропускаются молча.
-- Отсутствующая обязательная секция → ошибка. Лишние/пересекающиеся секции →
-  ошибка.
+Little-endian; все поля packed, без неявного padding. Header **128 B**.
+
+| Offset | Size | Field | Type / значение |
+|---:|---:|---|---|
+| 0 | 4 | `magic` | u32 = `0x3353574E` ("NWS3") |
+| 4 | 2 | `format_version` | u16 = 3 |
+| 6 | 2 | `header_size` | u16 = 128 |
+| 8 | 4 | `flags` | u32 = 0 |
+| 12 | 8 | `total_size` | u64 |
+| 20 | 2 | `section_count` | u16 (5 или 6) |
+| 22 | 2 | `reserved0` | u16 = 0 |
+| 24 | 8 | `directory_offset` | u64 = 128 |
+| 32 | 8 | `directory_size` | u64 = section_count × 28 |
+| 40 | 4 | `input_schema_version` | u32 = 3 |
+| 44 | 4 | `output_schema_version` | u32 = 3 |
+| 48 | 2 | `factory_kind` | u16 = 0 |
+| 50 | 1 | `log_level` | u8 0..4 |
+| 51 | 1 | `reserved1` | u8 = 0 |
+| 52 | 8 | `factory_seed` | u64 |
+| 60 | 8 | `config_seed` | u64 |
+| 68 | 8 | `tick_count` | u64 |
+| 76 | 8 | `simulation_hash` | u64 |
+| 84 | 8 | `controller_hash` | u64 |
+| 92 | 8 | `state_hash` | u64 |
+| 100 | 24 | `reserved2` | 24 bytes = 0 |
+| 124 | 4 | `header_crc32` | u32 CRC32 над `[0,124)` |
+
+Directory entry **28 B**, packed (без padding):
+
+| Offset в entry | Size | Field | Type |
+|---:|---:|---|---|
+| 0 | 2 | `section_id` | u16 |
+| 2 | 2 | `flags` | u16 = 0 |
+| 4 | 8 | `offset` | u64 от начала файла |
+| 12 | 8 | `size` | u64 |
+| 20 | 4 | `crc32` | u32 CRC32/ISO-HDLC по `[offset, offset+size)` |
+| 24 | 4 | `reserved` | u32 = 0 |
+
+Section IDs (u16, LE из ASCII-пары):
+
+```text
+WORLD      = 0x4F57  ('W','O')
+ITEMS      = 0x5449  ('I','T')
+PLANTS     = 0x4C50  ('P','L')
+SIMULATION = 0x4953  ('S','I')
+CONTROLLER = 0x4F43  ('C','O')
+FUNGI      = 0x5546  ('F','U')   // optional, 05-D
+```
+
+Footer **8 B** в конце файла:
+
+| Offset | Size | Field | Type |
+|---:|---:|---|---|
+| `total_size-8` | 4 | `footer_magic` | u32 = `0x3346574E` ("NWF3") |
+| `total_size-4` | 4 | `checksum` | u32 CRC32 над `[0, total_size-8)` |
+
+CRC32 — ISO-HDLC (poly `0xEDB88320`, init `0xFFFFFFFF`, final xor
+`0xFFFFFFFF`), как существующий `Crc32IsoHdlc`.
+
+Правила валидации:
+
+- `header_crc32` — над `[0,124)`; `footer.checksum` — над header+directory+
+  sections (`[0,total_size-8)`); `footer_magic` проверяется.
+- `directory_offset == 128`, `directory_size == section_count*28`;
+  `section_count ∈ {5,6}`; multiplication/offset+size в u64 без overflow.
+- `header_end = 128 + directory_size`; `footer_offset = total_size - 8`;
+  `header_end <= footer_offset`.
+- Секции отсортированы по `offset`; первая `offset == header_end`; каждая
+  следующая `offset == previous.offset + previous.size`; последняя
+  `offset+size == footer_offset`. Это запрещает пересечения, gaps и скрытые
+  байты (writer пишет в фиксированном порядке: WORLD, ITEMS, PLANTS,
+  SIMULATION, CONTROLLER, [FUNGI]).
+- `size > 0`; `offset >= header_end`; `offset+size <= footer_offset`; никакая
+  секция не перекрывает header/directory/footer или другую секцию.
+- `section_id` уникален; `flags=0`; `reserved=0`; неизвестный `section_id`
+  отклоняется; отсутствующая обязательная секция отклоняется; `FUNGI`
+  optional. Required: WORLD, ITEMS, PLANTS, SIMULATION, CONTROLLER.
+- `total_size == header_end + Σ section.size + 8`.
+- Любое нарушение → `UnsupportedVersion`/`SchemaMismatch`/`InvalidFlora` по
+  категории; частичное принятие запрещено.
 
 ### 8.3 Секции
 
@@ -386,28 +516,43 @@ Environment = f(seed_, tick_count_, EnvironmentTuning)
   Empty; no body/ground Item on Plant; duplicate/overlay mismatch rejected;
   item kinds; schema3; tuning valid; v2 rejection; atomic staging/swap.
 
-## 9. Tick order
+## 9. Tick order (точный)
 
-1. Preflight (ownership, flora registries, overlay rebuild/compare).
-2. Environment derive (`seed_`, `tick_count_`, tuning).
-3. Sense (Flora-overload; plant channels).
-4. Decide.
-5. Validate ActionCommand.
-6. Move (Plant blocks; Mycelium does not).
-7. Interaction Eat/Pickup/Drop/Rest (Item-food first, then plant tissue;
-   Seed/Spore not eaten).
-8. Deferred stabilize.
-9. Food Decay (Food Items).
-10. Flora update: plants ascending id → segments (growth/regen/seed
-    germination; new Items full freshness); fungi in 05-D.
-11. Physiology.
-12. Death marking.
-13. Removal (death inventory).
-14. Tick counter.
+1. **Preflight:** ownership/validity, flora registries, overlay rebuild/compare.
+2. **Environment derive** (`seed_`, `tick_count_`, tuning).
+3. **Sense** (Flora-overload; plant channels).
+4. **Decide.**
+5. **Validate ActionCommand.**
+6. **Move** (Plant blocks; Mycelium does not).
+7. **Interaction** Eat/Pickup/Drop/Rest:
+   - Eat Item-food (приоритет) или plant tissue; biomass/tissue уменьшаются
+     немедленно; `tissue=0` сразу недоступно следующему Eat; Registry/overlay
+     пока не меняются;
+   - Seed/Spore не поедаются.
+8. **Deferred stabilize** для Item/ground occupancy изменений (существующая
+   семантика).
+9. **Food Decay** только Food Items.
+10. **Flora update:**
+    - удаление сегментов с `tissue=0` из Registry;
+    - plant death **после** обновления структурных сегментов (жив при ≥1 Root
+      и ≥1 Stem);
+    - очистка всех overlay refs удалённых/умерших сегментов **до** перевода
+      Plant slot в Free;
+    - рост/регенерация/seed viability+germination; fungi phase (05-D:
+      mycelium/spore viability+spread); новые Items получают полную freshness;
+    - если flora occupancy изменилась → один существующий `World::stabilize()`
+      после overlay update и до Physiology (Soil падает в освобождённые Plant-
+      клетки; body/Items на Plant-клетках невозможны по validation/growth).
+11. **Physiology.**
+12. **Death marking.**
+13. **Removal** (death inventory).
+14. **Tick counter.**
 
-Конфликты ascending id first-wins; изменения применяются сразу; plant death
-очищает overlay в Flora update; новые Items не портятся в tick создания;
-wall-clock/FPS не влияют.
+Свойства: Controller видит только pre-mutation состояние; Interaction
+немедленно уменьшает ткань, но физическая occupancy меняется только в Flora
+update; plant death/overlay clear завершаются до Free/reuse; Flora stabilize
+происходит после overlay update; новые Items не портятся в tick создания;
+wall-clock/FPS не влияют. Конфликты — ascending id first-wins.
 
 ## 10. Детерминизм и RNG
 
@@ -416,6 +561,9 @@ wall-clock/FPS не влияют.
   event_index, cell)`; без persistent RNG state.
 - Overflow capacity — deterministic no-op/documented; новые объекты в первый
   Free slot ascending; нет слота — нет создания.
+- Seed/Spore viability: ascending ItemId; loss then germination/spread event
+  (stateless hash `(seed_, tick, ItemId, cell)`); same seed/tick/config →
+  same result. Carried Items не теряют viability.
 - Environment — чистая derived функция; RNG state не сохраняется.
 
 ## 11. Лимиты и память
@@ -465,7 +613,7 @@ wall-clock/FPS не влияют.
   diagnostics.
 - Tests: growth determinism, cell conflicts, unified bite formula, sensor
   formulas, death/regen, no Item from eaten tissue/no hidden energy,
-  overlay rebuild/generation safety, snapshot v3 roundtrip/corruption/replay,
+  overlay rebuild/lifecycle safety (uint16, no generation field), snapshot v3 roundtrip/corruption/replay,
   v2 rejection.
 - Windows: package, real growth/eating/regen/death visible, screenshots.
 
@@ -542,9 +690,10 @@ categories, eating model, capacities) больше не открыты: они �
    Eat, регенерация, смерть; видна в Viewer.
 2. Sensors schema3 80/14 (plant present/edible) работают детерминированно;
    schema2 историческая; v2 snapshots отклоняются после v3.
-3. Overlay uint16 с rebuild/generation safety; Plant блокирует, Mycelium — нет.
-4. Snapshot v3: WORLD/ITEMS/PLANTS/SIMULATION/CONTROLLER, optional FUNGI policy;
-   overlay/environment derived; v2 unchanged/rejected; no migration.
+3. Overlay uint16 с lifecycle/rebuild safety (generation не хранится и не сравнивается); Plant блокирует, Mycelium — нет.
+4. Snapshot v3: header 128 B, directory entry 28 B, footer 8 B (точные поля/
+   offsets §8.2); WORLD/ITEMS/PLANTS/SIMULATION/CONTROLLER, optional FUNGI
+   policy; overlay/environment derived; v2 unchanged/rejected; no migration.
 5. ItemKinds Fruit/Seed/Spore/Mushroom с согласованными категориями/decay/eat/
    germination; Seed/Spore не edible.
 6. Environment derived из seed/tick/tuning; tuning сохранён/хэширован; без

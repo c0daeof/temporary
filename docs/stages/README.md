@@ -17,7 +17,7 @@
 | `STAGE_04_4.md` | Pickup/Drop and carrying costs | Реализован, проверен и принят |
 | `STAGE_04_5.md` | Food Decay, Fatigue and Rest | Реализован, проверен и принят |
 | `STAGE_04_6_DESIGN.md` | Snapshot v2 | Реализован, проверен и принят |
-| `STAGE_05_DESIGN.md` | Plants, Fungi and Environment | Design Freeze |
+| `STAGE_05_DESIGN.md` | Plants, Fungi and Environment | Final Design Freeze |
 | `STAGE_05.md` | Растения и грибы | Не подготовлен |
 | `STAGE_06.md` | Генетика и размножение | Не подготовлен |
 | `STAGE_07.md` | Индивидуальное обучение и память | Не подготовлен |
@@ -72,7 +72,7 @@ target неизменен), v1 только отклоняется. Реализ
 `c39caee069882e0f6847419a4316281f23c627e3`.
 
 Stage 05: [`STAGE_05_DESIGN.md`](STAGE_05_DESIGN.md) — Plants, Fungi and
-Environment: Design Freeze (sensors schema3 80/14, прямое поедание живой
+Environment: Final Design Freeze (sensors schema3 80/14, прямое поедание живой
 растительной ткани, растения/грибница как структуры, ресурсы как Items,
 Snapshot v3, лимиты, субэтапы, Viewer). Реализация не начата; occupancy/
 persistence-детали требуют согласования владельца.
