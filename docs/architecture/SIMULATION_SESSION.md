@@ -103,5 +103,7 @@ std::uint64_t state_hash() const noexcept;      // SIMU + NEUR + схема/seed
 
 - Публичного изменяющего доступа к `NeuralController` или `Simulation` нет;
   доступна только read-only сеть уже связанного организма.
-- Нет Snapshot v2 и Save/Load: сессия не сериализуется.
+- Snapshot v2 спроектирован
+  ([`STAGE_04_6_DESIGN.md`](../stages/STAGE_04_6_DESIGN.md)), но ещё не
+  реализован; Save/Load UI отсутствует, текущая сессия не сериализуется.
 - Обходных путей изменения биологии через `SimulationSession` нет.

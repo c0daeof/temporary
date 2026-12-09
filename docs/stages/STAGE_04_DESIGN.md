@@ -1057,8 +1057,9 @@ Stage 04.2 transitional behavior:
   поддержку v1 после Stage 04.6;
 - старые v1 snapshots не считаются валидными для Stage 04 restore.
 
-Точные offsets/размеры v2 будут зафиксированы в implementation design перед
-кодом; формат v1 не меняется.
+Точные offsets/размеры v2 зафиксированы в design freeze
+[`STAGE_04_6_DESIGN.md`](STAGE_04_6_DESIGN.md). Формат v1 не меняется; v1
+reader/writer/миграция/конвертер не реализуются.
 
 ### 6.5 Snapshot/restore tests
 

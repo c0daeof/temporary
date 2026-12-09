@@ -58,4 +58,9 @@ Stage 04.4: [`STAGE_04_4.md`](STAGE_04_4.md) — Pickup/Drop, fixed Inventory,
 
 Stage 04.5: [`STAGE_04_5.md`](STAGE_04_5.md) — Food Decay,
 fatigue-dependent Move cost, Active Rest и отображение новых механик в PC
-Viewer. Реализован, ожидает независимого аудита и проверки владельцем.
+Viewer. Реализован, прошёл независимый аудит и проверку Windows Runtime,
+принят.
+
+Stage 04.6: [`STAGE_04_6_DESIGN.md`](STAGE_04_6_DESIGN.md) — Snapshot v2
+(design freeze): единственный формат v2, полный item/inventory/fatigue/tuning/
+controller state, atomic restore, v1 только отклоняется. Реализация не начата.
