@@ -1152,16 +1152,29 @@ v3. Domain tag не входит в Snapshot и не меняет layout.
   (`y*world_width+x`, u32); `event_index=0` (одна попытка на Item за tick).
 - **Spore germination:** domain `SPOR`; entity = `ItemId` Spore; cell = текущая
   клетка; `event_index=0`.
-- **Fungi spread:** domain `SPRD`; entity = `FungiId` colony (slot/generation);
-  `cell_index` = клетка-кандидат; `event_index` = 0-based порядковый номер
-  кандидата в детерминированном ascending cell order этого colony/tick.
+- **Fungi spread:** domain `SPRD`; entity = `FungiId` colony (slot/generation).
+  - **Candidate universe** для colony/tick: **все in-bounds клетки**
+    `0..cell_count-1`, перечисленные по возрастанию `cell_index`
+    (row-major: сначала `y`, затем `x`).
+  - `cell_index` = клетка-кандидат.
+  - `event_index` = 0-based ordinal в этом universe. Поскольку universe — все
+    in-bounds клетки в ascending `cell_index`, **`event_index == cell_index`**.
+  - Ordinal назначается **до любой eligibility-проверки** и до вычисления
+    hash. Eligibility (base Empty/Soil, no Plant, capacity и т. п.) решает
+    только, будет ли для клетки вычислен hash/draw; пропущенные клетки не
+    перенумеровываются и не меняют ordinal уже определённых кандидатов.
+  - Один кандидат на клетку на colony/tick; повторных попыток/дублей нет.
+  - Для eligible-кандидата hash вычисляется непосредственно перед draw с уже
+    зафиксированными `cell_index` и `event_index`.
 - **Precipitation:** domain `PREP`; `entity.slot=0xFFFFFFFF`,
   `entity.generation=0`, `cell_index=0xFFFFFFFF` (global sentinel),
   `event_index=0`; hash вычисляется только при `phase==0`.
 - **Other events:** та же структура; для global event — sentinel entity/cell;
   для entity event — соответствующий registry ID; event_index — 0-based
-  детерминированный ordinal. Кандидаты/попытки перебираются ascending по
-  cell/slot; порядок не зависит от контейнера/платформы.
+  детерминированный ordinal. Для `SPRD` ordinal фиксирован правилом выше
+  (`event_index == cell_index`); для остальных событий — по их контракту.
+  Кандидаты/попытки перебираются ascending по cell/slot; порядок не зависит
+  от контейнера/платформы.
 
 #### Hash → Q8.8 outcome
 
@@ -1187,7 +1200,8 @@ else          event = draw < p
 #### Examples (boundary/regression vectors)
 
 FNV-1a vectors (seed=0; unless noted, item slot=0, generation=1, cell=0,
-event_index=0; precipitation uses sentinels):
+event_index=0; precipitation uses sentinels; SPRD has
+`event_index == cell_index`, so the sample cell0 uses 0):
 
 | Event | tick | Hash | draw | Outcome |
 |---|---:|---|---:|---|
@@ -1241,7 +1255,8 @@ base=980, cycle=2 tick1 → 1080 → **1000**; base=20 tick0 → −80 → **0**
     - очистка всех overlay refs удалённых/умерших сегментов **до** перевода
       Plant slot в Free;
     - рост/регенерация/seed viability+germination; fungi phase (05-D:
-      mycelium/spore viability+spread); germination/spread — §8.8; новые
+      mycelium/spore viability+spread); germination/spread — §8.8
+      (`SPRD`: `event_index == cell_index`, назначен до eligibility); новые
       Items получают полную freshness;
     - если flora occupancy изменилась → один существующий `World::stabilize()`
       после overlay update и до Physiology (Soil падает в освобождённые Plant-
@@ -1286,8 +1301,10 @@ change; (3) один Flora stabilize после Flora update при overlay chan
   (per-item effective; global tuning only creation default), then separate
   `SEED`/`SPOR` event §8.8; `cell_index` = текущая клетка, `event_index=0`;
   same seed/tick/entity/cell/config → same result. Carried Items не теряют
-  viability. Fungi spread — `SPRD`, entity=colony, cell=кандидат,
-  event_index=0-based ascending candidate.
+  viability. Fungi spread — `SPRD`, entity=colony; candidate universe = все
+  in-bounds клетки ascending `cell_index`; `cell_index`=кандидат;
+  `event_index`=`cell_index` (ordinal назначен до eligibility и не меняется
+  при фильтрации).
 - Environment — чистая derived функция; temperature/humidity — общий
   `day_cycle_ticks`; precipitation — детерминированная периодическая модель
   (`period`/`phase` + `PREP` jitter, §8.7/§8.8); RNG state не сохраняется.
