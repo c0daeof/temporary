@@ -1,425 +1,559 @@
-# Stage 05 — Plants, Fungi and Environment (Design Freeze)
+# Stage 05 — Plants, Fungi and Environment (Final Design Freeze)
 
-**Статус:** DESIGN FREEZE (уточнён после архитектурного согласования).
-Реализация не начата. Commit не создавался.
+**Статус:** FINAL DESIGN FREEZE (documentation-only). Реализация Stage 05-B не
+начата. Commit не создавался.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
 
-## 0. Согласованные решения (зафиксированы)
+Документ фиксирует окончательные архитектурные решения Stage 05 и отдельно —
+tunable biological parameters, которые можно менять без изменения архитектуры,
+форматов и контрактов.
 
-1. Сенсорная архитектура расширяется минимально необходимыми каналами для
-   растений/грибницы.
+## 0. Согласованные и окончательные решения
+
+1. Сенсоры расширяются минимально: **только растения**, 80 входных каналов.
 2. Организмы непосредственно поедают живую растительную ткань.
-3. Поедание уменьшает биомассу/здоровье растения и даёт организму питание.
-4. Плоды, семена, споры и другие отделяемые ресурсы — обычные Items
-   (Inventory/Pickup/Drop/Eat/Decay).
-5. Растения и грибницы — отдельные структуры Core, не Items.
-6. Snapshot v3 вводится при первом новом постоянном состоянии флоры;
-   Snapshot v2 не меняется и после перехода отклоняется; миграции v2→v3 нет.
-7. Никаких фиктивных секций Snapshot для ещё не существующих структур.
-8. Первый вариант: ограниченное число видов растений, базовые стадии роста,
-   биомасса, здоровье, размножение семенами.
-9. Грибница — отдельный этап после базовых растений.
+3. Плоды/семена/споры/грибы — Items; растения/грибница — отдельные структуры.
+4. Snapshot v3 вводится при первом постоянном plant state; v2 не меняется и
+   после перехода отклоняется.
+5. Никаких фиктивных Snapshot-секций.
+6. Первый вариант: ограниченный набор видов, базовые стадии, биомасса,
+   съедобная ткань, размножение семенами.
+7. Грибница — отдельный этап 05-D.
+8. Network: 80/14, capacity 128 neurons/192 synapses; schema 3.
+9. Occupancy: World overlay `uint16_t` per cell; CellType остаётся Empty/Soil.
+10. Environment derived из `seed`/`tick`/tuning; без per-cell climate grid.
 
-## 1. Аудит текущего состояния
+## 1. Аудит (кратко)
 
-### 1.1 Фактические подсистемы
-
-- `World`: `CellType {Empty=0, Soil=1}`; cells `std::vector<CellType>`;
-  `stabilize`/`blocks_soil`/`can_place_body` знают только terrain, Items и
-  Bodies. Overlay флоры отсутствует.
-- `Body`: 64 слота, организмы 3×3; тела блокируют грунт/движение.
-- `Item`: 128 слотов, 1 предмет на клетку; `ItemCategory {Food, Material}`,
-  `ItemKind {TestFood, TestMaterial}`; `ItemValue` (quantity, unit_mass,
-  unit_nutrition, freshness, decay_per_tick); Items блокируют тела/грунт;
-  carried Items невидимы и хранят старые координаты.
-- `item_value_is_valid`: Food nutrition>0; Material nutrition=0,
-  freshness=1000, decay=0; freshness/decay ≤1000.
+- `World`: `CellType {Empty=0, Soil=1}`; physics/stabilize знают terrain, Items,
+  Bodies; overlay флоры отсутствует.
+- `Item`: 128 слотов, 1 предмет/клетку; `ItemCategory {Food, Material}`,
+  `ItemKind {TestFood, TestMaterial}`; ItemValue: quantity, unit_mass,
+  unit_nutrition, freshness, decay_per_tick.
 - `Simulation::tick`: preflight → Sense → Decide → validation → Move →
-  Interaction (Eat/Pickup/Drop/Rest) → deferred stabilize → Food Decay →
-  Physiology → Death marking → Removal → tick counter. Environment нет.
-- `Sensors`: 8 probe-направлений terrain/body/item/food/freshness, body pos,
-  supported, last_intent, energy/health/fatigue/carried/age/alive.
-- `NeuralInputs`: `kNeuralInputChannels=64`; каналы 0–63 заняты:
-  0–7 OOB, 8–15 soil, 16–23 body, 24 supported, 25–33 intent, 34–38
-  physiology/load, 39 reserved, 40–47 item present, 48–55 item food,
-  56–63 item freshness. Свободных каналов нет.
-- `Network`: `kMaxNeuronsPerNetwork=96`, `kMaxSynapsesPerNetwork=192`,
-  schema v2 = 64 input / 14 output; default network = 78 neurons.
-- `Snapshot v2`: header 128 B; World (`1364+cell_count`), Items (4868),
-  Simulation (2880), Controller (136096), footer CRC; schema 2; v1 rejection.
-- `state_hash`: World cells/bodies/items, Simulation tuning/tick/organisms/
-  inventory, Controller, session.
-- Desktop `WorldView`: terrain, cave, Items (Food/Material), organisms.
-- RNG: только генерация World/NeuralFactory; Simulation RNG state нет.
+  Interaction → stabilize → Food Decay → Physiology → Death → Removal → counter.
+- `Sensors`: 8 направлений; 64 input channels исчерпаны.
+- `Network`: default 64 input + 14 output = 78 neurons; 0 synapses; schema 2.
+- `Simulation` **не хранит seed**; `Simulation::create` передаёт его в
+  `World::create`; `tick` не имеет доступа к `SimulationSession::config_`.
+- `build_default_network()` создаёт только Input/Output neurons без synapses;
+  mutation/crossover в текущем Core отсутствуют.
+- Snapshot v2: fixed sections, schema 2, Controller section 136096 B (96/192).
+- RNG: только World generation/NeuralFactory; Simulation RNG state нет.
 
-### 1.2 Ограничения
+## 2. Network: schema 3 и лимиты
 
-- Fixed-capacity, hot path без dynamic allocation; World cells — единственный
-  существующий динамический буфер мира.
-- Core без OS/filesystem/Desktop/MCU SDK; Snapshot PC-only.
-- Integer-only, ascending slot order, без wall-clock.
-- Snapshot v2 binary layout не меняется; v1 не поддерживается.
-- Существующая биология меняется только по согласованным решениям выше.
+### 2.1 Окончательные размеры
 
-### 1.3 Проблемы, требующие решения в реализации
+```text
+kNeuralInputChannels      = 80
+kNeuralOutputChannels     = 14
+kMaxNeuronsPerNetwork     = 128
+kMaxSynapsesPerNetwork    = 192
+default network           = 80 Input + 14 Output = 94 neurons
+hidden spare              = 128 - 94 = 34 slots
+```
 
-1. Нет occupancy для статических структур; нужен отдельный слой или
-   расширение CellType.
-2. Нет каналов сенсоров для растений; 64 канала исчерпаны → нужен schema 3.
-3. Нет environment; для Stage 05 достаточно детерминированной глобальной
-   модели, вычисляемой из seed/tick (без отдельного сохраняемого state).
-4. Нет постоянного состояния флоры → Snapshot v3 при первом plant state.
-5. Нет ItemKind для плодов/семян/спор/грибов.
-6. Общий `kMaxItems=128` может быть тесен.
+- 34 hidden slots — технический запас, не реализованная эволюция топологии.
+- `build_default_network()` по-прежнему создаёт только Input/Output neurons,
+  без synapses. Никакие mutation/crossover/topology-evolution в этом дизайне
+  не реализованы и не заявляются.
+- Synapse capacity 192 **остаётся без изменений**: это технический лимит
+  текущего fixed-capacity registry, а не подтверждённая биологическая
+  константа. Увеличение числа нейронов не требует увеличения synapse capacity
+  для первой версии; 192 достаточно для будущих сетей и сохраняет размер
+  Snapshot/памяти. Пересмотр — отдельное измеренное решение.
 
-## 2. Сенсоры и нейросеть (schema 3)
+### 2.2 Schema compatibility (независимые counts)
 
-### 2.1 Минимальный набор новых сигналов
+| Schema | Inputs | Outputs | Использование |
+|---|---:|---:|---|
+| 1 | 40 | 9 | legacy/historical, не используется контроллером Stage 05 |
+| 2 | 64 | 14 | Stage 04; историческая, после v3 не используется |
+| 3 | 80 | 14 | Stage 05 |
 
-Добавляются **только** каналы растений; грибница сенсоров в первой версии не
-получает, потому что запланированные взаимодействия с ней идут через
-Mushroom/Spore Items и существующие item-каналы. Прямое поедание мицелия не
-планируется. Если оно появится позже — отдельное расширение schema.
+- Channel counts **должны быть schema-specific constants**, а не текущая
+  глобальная `kNeuralInputChannels`. Изменение глобальной константы до 80 не
+  должно менять историческое значение schema 2 (64/14).
+- `Network::input_channel_count(schema)` / `output_channel_count(schema)`:
+  `1→40/9`, `2→64/14`, `3→80/14`, иначе 0.
+- `NeuralInputs`: `std::array<NeuralValue, 80>`; `Sensors` остаётся прежним плюс
+  plant-поля.
+- `NeuralController::state_hash`: `kControllerHashSchemaVersion = 3`.
+- `Network::validate`/`valid_channel` поддерживают schema 3; active use — только
+  schema 3. Schema1/2 сохранены исторически для старых тестов/форматов, но
+  Snapshot v2 после перехода отклоняется.
 
-| Каналы | Сигнал | Смысл | Range | Нормализация |
+### 2.3 Controller memory / Snapshot v3 controller section
+
+Фактические размеры: `Neuron = 12 B`, `Synapse = 16 B`, 32 controller slots.
+
+```text
+controller slot = 1 + 4 + 4 + 2 + 2 + 8 + 4 + 4
+                + 128*12 + 192*16
+                = 29 + 1536 + 3072 = 4637 B
+controller section = 32 * 4637 = 148384 B
+current v2 (96 neurons) = 32 * 4253 = 136096 B
+increase = 148384 - 136096 = 12288 B
+```
+
+- Snapshot v3 Controller section: **148384 B**.
+- In-memory Controller/Network растёт на те же ~12 KB (fixed arrays; без
+  dynamic allocation в hot path).
+- Default network занимает 94 из 128 neuron slots; остальные 34 — canonical
+  empty neurons (generation history сохраняется, payload canonical).
+
+## 3. Plant biomass, tissue и direct eating
+
+### 3.1 Модель без отдельного plant.health
+
+Для 05-B **не храним отдельное `plant.health`**: у него нет самостоятельной
+биологической функции. Жизнеспособность определяется наличием обязательных
+структурных сегментов и биомассой.
+
+- `Plant` хранит: `state`, `generation`, `species`, `flags`, `age_ticks`,
+  `biomass_milli`, `max_biomass_milli`, `segment_count`, `segments[8]`.
+- `PlantSegment` хранит: `x i16`, `y i16`, `kind u8`,
+  `remaining_tissue_milli u16`, `flags u8`.
+- Segment kinds:
+  - **Root** (`0`): обязательный структурный, несъедобный, ткань 0;
+  - **Stem** (`1`): обязательный структурный **и** съедобный;
+  - **Leaf** (`2`): съедобный, необязательный.
+- Инвариант: `Σ segment.remaining_tissue <= plant.biomass`; Root tissue = 0;
+  Stem/Leaf tissue > 0 для живого сегмента (0 → сегмент удаляется).
+- `plant_edible`/Eat используют `available = min(plant.biomass,
+  segment.remaining_tissue)`. Отдельного segment.health нет.
+
+### 3.2 Eat formula (окончательная)
+
+```text
+available = min(plant.biomass, segment.remaining_tissue)
+bite      = min(kPlantBiteBiomassMilli, available)
+plant.biomass            -= bite
+segment.remaining_tissue -= bite
+nutrition = milli_mul_div(bite, species.nutrition_per_1000_biomass, 1000)
+organism.energy = clamp(organism.energy + nutrition, 0, max_energy)
+```
+
+- Всё integer-only; `kPlantBiteBiomassMilli` provisional `500`.
+- Если `bite == 0` — no-op без action cost (basal всё равно).
+- Item из съеденной ткани не создаётся; питание только через Eat.
+- **Seed/Spore не участвуют** в этом пути (Material, несъедобны).
+
+### 3.3 Сегменты, смерть, регенерация
+
+- Leaf при `remaining_tissue == 0` удаляется.
+- Stem при `remaining_tissue == 0` удаляется (разрушен).
+- Root не удаляется поеданием.
+- Растение живо, если есть **≥1 Root и ≥1 Stem**. Иначе — dead.
+- Dead: все сегменты/ссылки очищаются в Flora update (после interactions),
+  occupancy освобождается; Item из остатков в 05-B не создаётся.
+- Регенерация (Flora update): если plant жив (Root+Stem) и environment
+  подходит, `biomass_milli += growth_rate`, существующие Stem/Leaf получают
+  ткань до cap; новые Leaf/Stem могут появляться в свободные соседние Empty-
+  клетки по фиксированному порядку. Root не регенерируется.
+- `plant.biomass` — общий живой запас; `remaining_tissue` — локальная
+  съедобная часть. Рост/регенерация увеличивают оба согласованно, сохраняя
+  инвариант.
+
+### 3.4 Конфликты и порядок
+
+- Target: probe-клетка `MoveDir`; приоритет ground Food Item → carried food →
+  plant segment.
+- Organisms обрабатываются ascending slot; состояние применяется немедленно;
+  первый успешный ест, последующие видят уменьшенные biomass/tissue.
+- Перед каждым Eat ссылка overlay → сегмент пере-разрешается; если сегмент уже
+  удалён/растение мертво — no-op.
+- Двойного потребления нет; результат детерминирован ascending-slot first-wins.
+- Смерть растения не очищает overlay посреди interaction-фазы; overlay
+  очищается в Flora update, но Edible=0 сразу после истощения.
+
+## 4. Plant sensors (точные формулы)
+
+Добавляются только plant-каналы; mycelium-каналы в 05-B **не добавляются**
+(взаимодействия с грибами идут через Mushroom/Spore Items; прямое поедание
+мицелия не планируется).
+
+### 4.1 Sensors fields
+
+```cpp
+std::array<std::uint8_t, 8> plant_present; // 0/1
+std::array<std::uint8_t, 8> plant_edible;  // 0..255
+```
+
+- `plant_present[dir] = 1`, если в probe-клетке живой plant segment, независимо
+  от съедобности; иначе 0.
+- `available = min(plant.biomass, segment.remaining_tissue)`.
+- `plant_edible[dir] = (available * 255 + max_available/2) / max_available`,
+  clamp 0..255; 0 если нет plant/сегмент несъедобен (Root)/tissue=0/biomass=0.
+  `max_available = species.max_segment_tissue_milli` (>0).
+- Отсутствие/мёртвое растение: `present=0`, `edible=0`.
+
+### 4.2 Neural encoding
+
+- Schema3 channels: **64–71 = plant_present**, **72–79 = plant_edible**.
+- `present`: `0→0`, `1→256`.
+- `edible`: `value ∈ 0..255 → (value*256 + 127)/255`, clamp 256.
+- Направление/относительное положение — индекс канала (существующий порядок
+  `kSensorDirections`); отдельный канал не нужен.
+- Стоимость: 8 O(1) lookup по overlay ref → segment; без аллокаций.
+- `Sensors` остаётся read-only; `gather_sensors` получает Flora-overload;
+  существующий overload без Flora сохраняется (пустая флора).
+
+## 5. Occupancy overlay (финальная спецификация)
+
+`CellType` остаётся `Empty/Soil`. World получает отдельный **overlay**:
+`std::vector<std::uint16_t>` размером `cell_count` (2 B/cell; max 2 MiB при
+1M клеток; PC-only, не MCU hot path). Overlay — derived cache, **не
+сериализуется**.
+
+### 5.1 Reference layout (uint16)
+
+```text
+0xFFFF                 = empty cell
+0x0000..0x00FF (256)   = plant ref:    plant_slot*8  + segment_index (0..7)
+0x0100..0x02FF (512)   = fungus ref:   0x0100 + colony_slot*16 + segment (0..15)
+0x0300..0xFFFE         = reserved/invalid
+```
+
+- Plant: 32 slots × 8 segments; fungus: 32 × 16 (future).
+- `0xFFFF` — явный sentinel пустой клетки; 0x0000 — валидный plant ref.
+- Overlay ref не хранит generation. Безопасность обеспечивается тем, что
+  overlay — **derived cache**, а не источник истины:
+  - освобождение plant/fungus slot разрешено только после удаления всех его
+    сегментов и очистки всех overlay refs;
+  - новый объект получает только Free slot; overlay refs на Free slots
+    запрещены;
+  - preflight **перестраивает** overlay из Active registries (ascending
+    slot/segment) и сравнивает с текущим; mismatch = `InvalidFlora`
+    (детерминированный отказ, caller останавливает tick);
+  - Snapshot restore не читает overlay, а перестраивает его из PLANTS/FUNGI и
+    валидирует;
+  - stale ref после reuse slot поэтому невозможен: ref не переживает rebuild;
+    если он всё же появится, rebuild/compare обнаружит.
+- Альтернатива при требовании хранимой generation: 32-bit cell
+  (`type:2, slot:5, generation:16, segment:7`, 2 bits reserved) = 4 B/cell
+  (4 MiB max). Не рекомендуется: uint16 + derived/rebuild достаточен и
+  экономнее.
+
+### 5.2 Rebuild и invariants (preflight/restore)
+
+Rebuild: ascending Active plants/fungi slots, ascending segment index; записать
+ref; duplicate cell/ref → invalid. Проверки:
+- every ref in valid range or `0xFFFF`;
+- referenced slot Active и сегмент существует, координаты совпадают с клеткой;
+- каждый Active segment встречается ровно один раз;
+- Plant refs: базовая клетка `Empty`; нет body/ground Item на клетке;
+- Plant и Mycelium не делят клетку (первая версия);
+- Mycelium refs не влияют на физику;
+- Snapshot restore отвергает duplicate segments/out-of-bounds/Plant-on-Soil.
+
+### 5.3 Физические правила (окончательные)
+
+| | Empty | Soil | Plant | Mycelium |
 |---|---|---|---|---|
-| 64–71 | `plant_present[dir]` | в probe-клетке направления есть живой сегмент растения | 0/1 (Q8.8 0/256) | 256 если есть, иначе 0 |
-| 72–79 | `plant_edible[dir]` | доступная съедобная биомасса сегмента | 0..256 Q8.8 | `(edible*256 + max/2)/max`, clamp 256 |
+| Plant placement | да | **нет** | нет | нет |
+| Mycelium placement | да | да (overlay) | нет | нет |
+| Body move/place | да | нет | **блокирует** | **не блокирует** |
+| Ground Item | да | нет | **запрещено** | разрешено |
+| Falling Soil | падает | — | **блокирует** (опора) | **не блокирует**, не опора |
 
-- `dir` — существующий порядок `kSensorDirections`; направление/относительное
-  положение кодируется самим индексом канала, отдельный канал направления не
-  нужен.
-- Условие получения: probe-клетка в границах и overlay = Plant, сегмент жив,
-  здоровье >0; `plant_edible` = нормализованный `min(biomass, segment_health)`
-  относительно `max_biomass`/`max_segment_health`.
-- Отсутствие объекта/мёртвое растение/несьедобная стадия: `present=0`,
-  `edible=0`.
-- Стоимость: 8 O(1) lookup по overlay + owner ref (без полного сканирования
-  registry); без аллокаций.
-- Необходимость: обязательна для 05-B (поиск/поедание растения). Грибница —
-  не обязательна; откладывается.
+- Plant размещается только в базовой Empty-клетке.
+- Mycelium никогда не является физической опорой и не блокирует тела/Items/
+  soil.
+- При смерти/удалении Plant overlay refs снимаются; клетка снова Empty;
+  следующий существующий `stabilize` детерминированно решает падение грунта.
 
-### 2.2 Точное изменение размеров
+## 6. Seed и Environment
 
-- `kNeuralInputChannels`: **64 → 80**.
-- `NeuralInputs`: `std::array<NeuralValue, 80>`.
-- `kNeuralOutputChannels`: 14 без изменений.
-- `kMaxNeuronsPerNetwork`: 96 без изменений; default network
-  80 input + 14 output = **94 нейрона** (2 слота запаса); synapses 192.
-- Схема сети: **(input 3, output 3)** — обе версии поднимаются, т.к. меняется
-  входной контракт.
-- `NeuralController::state_hash`: `kControllerHashSchemaVersion` **2 → 3**.
-- `Network::validate`/`input_channel_count`/`valid_channel`: поддержка schema 3
-  (80/14); active use — только schema 3. Schema 1/2 остаются историческими и не
-  используются контроллером Stage 05.
-- `Sensors`: добавляются `std::uint8_t plant_present[8]`,
-  `std::uint8_t plant_edible[8]` (0..255, как item_freshness; encode в Q8.8).
-- `gather_sensors`: нужен read-only доступ к флоре. Рекомендуется overload
-  `gather_sensors(const World&, const Flora&, const Organism&, Sensors&, tuning)`
-  и сохранить существующий overload без Flora (пустая флора) для старых
-  тестов/standalone. `Simulation::tick` использует Flora-overload.
-- Влияние: controller/factory tests (64/14, 78 neurons), neural_io channel
-  counts, Snapshot v3 schema3, Desktop expected counts; v2 snapshots с schema2
-  отклоняются после v3. Config остаётся прежним; новые tuning — default-
-  совместимые.
+### 6.1 Seed внутри Simulation
 
-## 3. Непосредственное поедание живой растительной ткани
+Подтверждено: `Simulation::create` передаёт `config.seed` в `World::create`, но
+`Simulation` его не хранит; `tick` не имеет доступа к `SimulationSession::config_`.
 
-### 3.1 Выбор цели
+Окончательное решение: добавить `std::uint64_t seed_` в `Simulation`, задавать
+его в `create(config, tuning, out)` и при Snapshot v3 restore; `tick` использует
+`seed_`. `seed_` входит в `Simulation::state_hash` (v3) и в session hash через
+существующий config.seed. Config-файлы не меняются (seed уже есть).
 
-1. `ActionKind::Eat` с `MoveDir`; probe-клетка = `body.center + 2*dir`
-   (существующая Eat-геометрия).
-2. Приоритет: существующий ground food Item → существующий carried food →
-   живой растительный сегмент в probe-клетке. Это сохраняет Stage 04
-   поведение и добавляет plant-ветку только при отсутствии Item-цели.
-3. `MoveDir::None` не может есть растение (нужен probe-клетка); carried food
-   поведение не меняется.
-4. Допустимость: plant жив, сегмент kind ∈ edible (stem/leaf), `health > 0`,
-   `biomass > 0`, клетка занята Plant overlay.
+### 6.2 Environment
 
-### 3.2 Расчёт поедания (integer-only, provisional)
+```text
+Environment = f(seed_, tick_count_, EnvironmentTuning)
+```
 
-- `bite = min(plant.biomass, kPlantBiteBiomassMilli)`; `kPlantBiteBiomassMilli`
-  provisional `500` (0.5 биомасс-единицы; обоснование — половина типичного
-  сегмента/небольшой кусок, не мгновенное уничтожение).
-- `segment_damage = bite` (health units); `segment.health -= segment_damage`
-  (clamp 0); `plant.biomass -= bite`.
-- `nutrition = milli_mul_div(bite, plant_species.nutrition_per_1000_biomass,
-  1000)`; energy += nutrition, clamp `max_energy`. Значения provisional:
-  `nutrition_per_1000_biomass` ≈ 3000 (примерно 1.5× существующей food-единицы
-  на половину биомассы; уточняется при балансировке).
-- Нет создания Item из съеденной ткани. Нет скрытой энергии: питание только
-  через это действие.
-- `ate` flag устанавливается только при `bite > 0`; иначе no-op без action cost
-  (basal всё равно).
-- Если `segment.health == 0` — сегмент удаляется; если у plant не осталось
-  структурных (root/stem) сегментов или `health == 0` — plant помечается dead;
-  occupancy очищается в Flora update (после interactions), чтобы не менять
-  физику посреди interaction-фазы.
-- Восстановление: в Flora update при живом растении, наличии root/stem и
-  подходящем environment `biomass += regen`, `segment.health += regen`,
-  clamp по max; мёртвое растение не восстанавливается.
-- Конфликты/детерминизм: organisms ascending slot; состояние изменяется сразу;
-  первый успешный ест, последующие видят уменьшенную биомассу/health и
-  получают no-op при 0. Двойного потребления нет; результат не зависит от
-  порядка, кроме явного ascending-slot first-wins.
+- Детерминированная derived model; **не сохраняется** в Snapshot v3; не имеет
+  wall-clock/runtime RNG/per-cell climate grid.
+- `Environment` fields: `day_phase u16` (0..999), `temperature_milli i32`
+  (milli-°C), `humidity_milli i32` (0..1000), `precipitation_milli u16`
+  (0..1000). Integer triangle/periodic functions + stateless hash от
+  `(seed, tick)` для осадков; без FP.
+- Provisional `EnvironmentTuning` (tunable): `day_cycle_ticks=6000`,
+  `temperature_base_milli=18000`, `temperature_amplitude_milli=5000`,
+  `humidity_base_milli=550`, `humidity_amplitude_milli=150`,
+  `precipitation_period_ticks=9000`, `precipitation_intensity_milli=300`.
+- `EnvironmentTuning` и `FloraTuning` сохраняются в Snapshot v3 (секция
+  SIMULATION) и входят в state hash; Environment state — производное.
+- Влияние на биологию — через plant/fungus growth thresholds/rates; exact
+  coefficients tunable.
 
-## 4. Физика и occupancy (точные правила)
+## 7. ItemKind: категории, decay, eat, germination
 
-Рекомендуется отдельный **occupancy overlay** в World (по одному
-`uint8`-клеточному ref + kind, либо `kind + owner slot/segment`), базовый
-`CellType` сохраняется.
+| Kind | Category | Nutrition | Freshness / decay | Eat | Food Decay | Germination |
+|---|---|---|---|---|---|---|
+| Fruit | Food | >0 | freshness 0..1000; decay>0 | да | да | нет |
+| Mushroom | Food | >0 | freshness 0..1000; decay>0 | да | да | нет |
+| Seed | Material | 0 | freshness = viability/countdown 0..1000; decay_per_tick = germination rate 0..1000 | **нет** | **нет** | да (Flora phase) |
+| Spore | Material | 0 | freshness = viability/countdown 0..1000; decay_per_tick = spread/germination rate 0..1000 | **нет** | **нет** | да (fungus, 05-D) |
 
-| Объект / клетка | Empty | Soil | Plant | Mycelium |
-|---|---|---|---|---|
-| Plant growth target | разрешено | **запрещено** | нет | нет (взаимоисключение) |
-| Mycelium growth | разрешено (overlay) | разрешено (overlay) | нет | нет |
-| Body placement/move | да | нет | **блокирует** | **не блокирует** |
-| Ground Item placement | да | нет | **запрещено** | разрешено (не блокирует) |
-| Falling soil | проходит/падает | — | **блокирует** (plant — опора) | **не блокирует**, soil падает сквозь/в клетку |
-| Plant death/release | overlay снимается, клетка снова Empty; soil может упасть на следующем stabilize | — | — | — |
+- `item_value_is_valid` расширяется per-kind: TestMaterial остаётся strict
+  (freshness=1000, decay=0); Seed/Spore Material допускают freshness/decay в
+  0..1000 как seed/spore viability/germination, nutrition=0.
+- `is_food` остаётся `category == Food && quantity > 0`, поэтому Seed/Spore
+  несъедобны; Fruit/Mushroom — Food и участвуют в Food Decay/Eat/Inventory.
+- Seed/Spore germination обрабатывается Flora phase (не Food Decay); прогресс
+  идёт только в подходящих условиях; при успехе Item удаляется, создаётся
+  plant/fungus; при неуспехе — Item остаётся/удаляется по документированному
+  правилу (tunable).
+- Seed/Spore can be carried/transported через Inventory/Pickup/Drop.
+- ItemValue layout не меняется; semantics Seed/Spore freshness/decay
+  документируется.
 
-- Plant занимает только Empty; не заменяет Soil и не растёт в Soil.
-- Mycelium — биологический overlay; **никогда** не является физической опорой
-  и не блокирует тела/Items/soil.
-- Plant и Mycelium не делят клетку в первой версии.
-- Plant-клетка блокирует падающий грунт (растение — опора); после гибели
-  overlay снимается, и существующий `stabilize` детерминированно решает
-  падение грунта.
-- Overlay — производная от Flora registries; на restore перестраивается из
-  сохранённых сегментов и валидируется, отдельно не сериализуется (см. §5).
+## 8. Snapshot v3
 
-## 5. Snapshot v3
+### 8.1 Политика версий
 
-### 5.1 Когда вводится
+- v2 binary layout **не меняется**.
+- После введения v3 reader принимает только v3; v2 отклоняется
+  (`UnsupportedVersion`); v2→v3 migration отсутствует; v1 не поддерживается.
+- v3 вводится в 05-B при первом постоянном plant state.
+- Overlay и Environment **вычисляются**, не сериализуются.
+- `FloraTuning` и `EnvironmentTuning` сохраняются (в SIMULATION) и входят в
+  hash.
+- Controller section: 128 neurons / 192 synapses (148384 B).
 
-Snapshot v3 вводится в **05-B** — при первом постоянном состоянии растений
-(plant registry + sensors schema3). До этого environment вычисляется из
-seed/tick и не требует v3. v2 binary layout не меняется; после введения v3
-reader принимает только v3, v2 отклоняется (`UnsupportedVersion`), миграции
-нет.
+### 8.2 Section directory (окончательные правила)
 
-### 5.2 Структура (provisional)
-
-- Magic `NWS3`, format_version=3, header с section directory
-  (`section_id u16`, `flags u16`, `offset u64`, `size u64`, `crc32 u32`,
-  `reserved u32`), schema input/output=3.
+- Little-endian; directory entry 32 B:
+  `section_id u16, flags u16, offset u64, size u64, crc32 u32, reserved u32`.
+- Header содержит `section_count u16`, `directory_offset u64`,
+  `directory_size u64`, schema input/output=3, magic `NWS3`, version=3.
+- Offsets/sizes — u64 от начала файла; секции не пересекаются, не выходят за
+  total_size; offset+size без overflow.
+- Дублирующиеся `section_id` запрещены; `flags=0`, `reserved=0`.
+- Каждая секция имеет CRC32/ISO-HDLC по своим байтам; footer/общий checksum —
+  CRC32 по всем байтам до footer (или эквивалентный общий CRC).
 - Обязательные секции: `WORLD`, `ITEMS`, `PLANTS`, `SIMULATION`, `CONTROLLER`.
-- `WORLD`: cells `u8` (Empty/Soil), body slots/active bodies (как v2).
-  Overlay **не сериализуется** — перестраивается из `PLANTS`/`FUNGI`.
-- `ITEMS`: item slots (layout как v2, 38 B/slot) + active_items; новые
-  ItemKind значения используют те же поля; `kMaxItems` provisional 256
-  (если согласовано), иначе 128 с contention.
-- `PLANTS`: plant tuning header + plant slots:
-  `state u8, generation u32, species u8, flags u8, age_ticks u32,
-  biomass_milli i32, max_biomass_milli i32, health_milli i32,
-  max_health_milli i32, segment_count u8,
-  segments[8] {x i16, y i16, kind u8, health_milli i32, flags u8}`.
-  Stage и edible-классификация — производные (вычисляются из age/biomass/
-  health/species и не хранятся как истина).
-- `SIMULATION`: tick, 21 tuning, organism slots/inventory/fatigue (как v2).
-- `CONTROLLER`: 32 controller slots, 96 neurons/192 synapses (как v2), но
-  schema=3.
-- `FUNGI`: **не создаётся в 05-B** (фиктивная секция запрещена). В 05-D
-  рекомендуется добавить optional section `FUNGI` через section directory
-  (v3 остаётся v3; старые v3 без FUNGI остаются читаемыми, новые с FUNGI
-  отклоняются старыми reader'ами). Альтернатива — v4; требует согласования.
-- `ENVIRONMENT`: не сериализуется; day phase/temperature/humidity/
-  precipitation вычисляются из `config.seed` и `tick_count` детерминированно.
-  Если позже понадобится сохраняемое weather-state — новый version/секция.
+- Неизвестная `section_id` **отклоняется** (`UnsupportedVersion`/
+  `SchemaMismatch`); opaque bytes не сохраняются и не пропускаются молча.
+- Отсутствующая обязательная секция → ошибка. Лишние/пересекающиеся секции →
+  ошибка.
 
-### 5.3 Сохраняемое / вычисляемое / производное
+### 8.3 Секции
 
-- Сохраняется: config seed/log_level/dims; tuning; World cells/body slots;
-  Items; Plant registry/segments (primitives); Simulation organisms/inventory/
-  fatigue/tick; Controller schema3 networks.
-- Вычисляется при восстановлении: occupancy overlay из plant/fungi segments;
-  `plant.stage`/edible из biomass/health/age; environment из seed/tick.
-- Производное: sensor values, Viewer colors, stats, state hash (вычисляется).
-- Validation: canonical free/retired slots; plant segments unique/in-bounds;
-  plants only on Empty; no body/ground item on Plant cells; biomass/health
-  ranges; overlay consistency after rebuild; item kinds valid; schema3;
-  controller/network validation; environment derivation; v2 rejection.
-- `state_hash`: World (cells/bodies/items + overlay rebuilt), Plants, Simulation,
-  Controller, session. Новые поля меняют hash — ожидаемо (v3).
+- `WORLD`: cells u8 (Empty/Soil), body slots/active bodies (как v2). Overlay не
+  сериализуется.
+- `ITEMS`: item slots (layout как v2, 38 B/slot) + active_items; новые kinds
+  через те же поля. `kMaxItems = 256` — фиксированный технический лимит Snapshot v3.
+- `PLANTS`: plant slots (см. §3), tuning в SIMULATION.
+- `SIMULATION`: tick u64, PhysiologyTuning (84 B), **FloraTuning**,
+  **EnvironmentTuning**, active_organisms u32, 32 organism slots (как v2).
+  Точные размеры tuning-блоков фиксируются при реализации; они сохраняются и
+  хэшируются.
+- `CONTROLLER`: 32 slots × 4637 B = 148384 B; schema 3.
+- `FUNGI`: **не создаётся в 05-B**.
 
-## 6. Предлагаемый порядок tick
+### 8.4 FUNGI policy (окончательная)
 
-1. Preflight (ownership, flora registries, overlay consistency).
-2. Environment derive/update (из seed/tick; без сохранения).
+- 05-B/05-C **не создают** FUNGI section.
+- 05-D добавляет **known optional section `FUNGI` в v3**, не меняя layout и
+  семантику существующих секций. Reader, поддерживающий FUNGI, принимает v3 с
+  ней и без неё (missing = пустая грибница). Reader без FUNGI-safe
+  отклоняет v3 с неизвестной секцией.
+- Любое изменение существующих секций/required set/семантики формата → **v4**.
+  Это финальная политика, а не открытый выбор.
+
+### 8.5 Saved / derived
+
+- Saved: config seed/log_level/dims; physiology/flora/environment tuning;
+  World cells/body slots; Items; Plant registry/segments (biomass/tissue);
+  Simulation organisms/inventory/fatigue/tick; Controller schema3.
+- Derived: occupancy overlay (rebuild из PLANTS/[FUNGI]); Environment
+  (seed/tick/tuning); plant stage/edible; sensors/Viewer stats; state hash.
+- Validation: canonical slots; plant segments unique/in-bounds; Plant only on
+  Empty; no body/ground Item on Plant; duplicate/overlay mismatch rejected;
+  item kinds; schema3; tuning valid; v2 rejection; atomic staging/swap.
+
+## 9. Tick order
+
+1. Preflight (ownership, flora registries, overlay rebuild/compare).
+2. Environment derive (`seed_`, `tick_count_`, tuning).
 3. Sense (Flora-overload; plant channels).
 4. Decide.
 5. Validate ActionCommand.
-6. Move (Plant блокирует; Mycelium нет).
-7. Interaction Eat/Pickup/Drop/Rest: Item-food приоритет, затем plant tissue.
+6. Move (Plant blocks; Mycelium does not).
+7. Interaction Eat/Pickup/Drop/Rest (Item-food first, then plant tissue;
+   Seed/Spore not eaten).
 8. Deferred stabilize.
-9. Food Decay существующих Items.
-10. Flora update: plants ascending id → segments;рост/регенерация/плодоношение/
-    germination (05-C); новые Items получают полную freshness; Fungi (05-D).
+9. Food Decay (Food Items).
+10. Flora update: plants ascending id → segments (growth/regen/seed
+    germination; new Items full freshness); fungi in 05-D.
 11. Physiology.
 12. Death marking.
 13. Removal (death inventory).
 14. Tick counter.
 
-Конфликты: ascending id first-wins; изменения применяются сразу; plant death
+Конфликты ascending id first-wins; изменения применяются сразу; plant death
 очищает overlay в Flora update; новые Items не портятся в tick создания;
 wall-clock/FPS не влияют.
 
-## 7. Детерминизм и RNG
+## 10. Детерминизм и RNG
 
-- Порядок: plants by slot, segments by index; fungi by slot; items by slot;
-  organisms ascending slot.
-- Ветер/вероятности — stateless deterministic hash
-  `(config.seed, tick_count, entity_id, event_index, cell)`; без persistent
-  RNG state. Это упрощает Snapshot v3 и replay.
-- Overflow capacity: детерминированный no-op/отказ создания; документируется.
-- Новые Items/сущности — первый свободный слот ascending; нет слота → нет
-  создания.
+- Ascending slot order: plants, segments, fungi, Items, organisms.
+- Ветер/вероятности — stateless hash `(seed_, tick_count_, entity_id,
+  event_index, cell)`; без persistent RNG state.
+- Overflow capacity — deterministic no-op/documented; новые объекты в первый
+  Free slot ascending; нет слота — нет создания.
+- Environment — чистая derived функция; RNG state не сохраняется.
 
-## 8. Лимиты и память (provisional)
+## 11. Лимиты и память
 
-| Лимит | Значение | Оценка | Примечание |
-|---|---:|---:|---|
-| `kMaxPlants` | 32 | ~80 B × 32 ≈ 2.5 KB | технический |
-| `kMaxPlantSegments` | 8/plant (256) | ~10 B × 256 ≈ 2.5 KB | технический |
-| `kMaxFungi` | 32 (05-D) | ~2 KB | отдельный этап |
-| `kMaxMyceliumSegments` | 16/colony (512, 05-D) | ~4 KB | overlay non-blocking |
-| `kMaxItems` | 128 → 256 (предложение) | +~4.9 KB v3 | fruits/seeds/spores |
-| Occupancy overlay | cell_count × (kind+owner) | +2–3 B/cell (PC) | не сериализуется |
+| Лимит | Значение | Memory (оценка) |
+|---|---:|---:|
+| `kNeuralInputChannels` | 80 | NeuralInputs 160 B |
+| `kMaxNeuronsPerNetwork` | 128 | Neuron array 1536 B/network |
+| `kMaxSynapsesPerNetwork` | 192 | Synapse array 3072 B/network |
+| Controller section | 148384 B | +12288 B vs v2 |
+| `kMaxPlants` | 32 | Plant slot ~84 B × 32 ≈ 2.7 KB |
+| `kMaxPlantSegments` | 8/plant (256) | входит в plant slots |
+| `kMaxFungi` | 32 (05-D) | ~2–3 KB |
+| `kMaxMyceliumSegments` | 16/colony (512, 05-D) | ~4 KB |
+| `kMaxItems` | 256 (fixed for v3) | +~4.9 KB ITEMS vs v2 128 |
+| Occupancy overlay | `uint16 × cell_count` | 2 B/cell (max 2 MiB PC) |
 
-Worst-case: overlay + fixed registries, без hot-path allocation. MCU: меньшие
-лимиты/мир, Snapshot не используется. Overflow — documented no-op.
+- Overlay/Evironment не сериализуются; overlay перестраивается.
+- Worst-case fixed arrays; hot path без dynamic allocation. MCU профиль —
+  меньшие мир/лимиты; Snapshot не используется.
+- 128 neurons/192 synapses — технические лимиты; 192 synapses не биологическая
+  константа.
 
-## 9. Snapshot v3 / конфигурации / совместимость
+## 12. Viewer / демонстрация (05-B)
 
-- `PhysiologyTuning` не расширяется plant-полями; вводятся отдельные
-  `FloraTuning`/`EnvironmentTuning` с default-значениями; Session config
-  расширяется additive (defaults сохраняют старое поведение). v3 хранит
-  flora tuning для воспроизводимости; environment tuning — compile-time
-  defaults/derived.
-- Старые config-файлы (`seed`, `log_level`, dims) продолжают работать.
-- Controller schema3; старые schema1/2 сети не используются; Snapshot v2
-  отклоняется после v3.
-- v1 не поддерживается; миграции нет.
+- Viewer показывает реальные Core-данные: plant cells/segments, stage
+  (derived), biomass, available tissue, damage, regen, death; selected plant
+  panel; plant sensors (read-only diagnostics); statistics.
+- Реальное поедание — через Core `Eat` action; Viewer не меняет Core.
+- Default neural network **не имеет synapses** и не демонстрирует автономное
+  принятие решений. Для визуальной демонстрации допускается существующий
+  детерминированный test/manual Controller, который посылает настоящие
+  `ActionCommand` в Core; это явно помечается как test control, не как
+  работающая эволюционная нейросеть.
+- Каждый подэтап: реальные screenshots в `evidence/stage-05-*/`, runnable
+  Windows package `dist/windows-x64/`, Windows Runtime acceptance.
 
-## 10. Разбиение Stage 05 (пересмотрено)
+## 13. Разбиение Stage 05 (финальное)
 
-### 05-B — Minimal Plant System (первый работающий ресурс)
+### 05-B — Minimal Plant System
 
-- Результат: ограниченный набор видов растений (например, 2), стадии, биомасса,
-  здоровье, рост, конкуренция за клетки; организмы видят и едят живую ткань;
-  восстановление после частичного поедания.
-- Core: `PlantId/PlantRegistry/PlantSegment`, occupancy overlay Plant, growth/
-  maintenance/competition, direct Eat plant tissue, Environment derived,
-  Sensors schema3, `FloraTuning`/`EnvironmentTuning` defaults.
-- Desktop: растения по стадиям/биомассе/health, selected plant panel, stats,
-  ambient diagnostics.
-- Snapshot: **v3** (WORLD/ITEMS/PLANTS/SIMULATION/CONTROLLER); overlay derived;
-  environment derived; v2 rejected.
-- Tests: growth determinism, cell conflicts, direct eating/partial/regrow/death,
-  no hidden energy/no Item from eaten tissue, sensor channels/normalization,
-  snapshot v3 roundtrip/corruption/replay, v2 rejection.
-- Windows: package, plant growth/eating visible, screenshots
-  `evidence/stage-05-b/`.
-- Зависимость: согласование v3/schema3/overlay.
+- Результат: 1–2 вида растений, стадии, биомасса/ткань, рост/конкуренция,
+  direct Eat/regen/death, plant sensors, derived Environment, Snapshot v3.
+- Core: PlantRegistry/Segment, overlay uint16, growth/regen, Eat tissue,
+  Simulation seed_, Flora/Environment tuning, Sensors schema3.
+- Desktop: plants/stage/biomass/tissue, selected plant, sensors, stats, ambient
+  diagnostics.
+- Tests: growth determinism, cell conflicts, unified bite formula, sensor
+  formulas, death/regen, no Item from eaten tissue/no hidden energy,
+  overlay rebuild/generation safety, snapshot v3 roundtrip/corruption/replay,
+  v2 rejection.
+- Windows: package, real growth/eating/regen/death visible, screenshots.
 
 ### 05-C — Plant Reproduction & Dispersal
 
-- Результат: плоды/семена как Items; производство, ветер/осыпание/перенос
-  организмами, germination в новые растения.
-- Core: новые ItemKind (Fruit/Seed), production/germination, wind deterministic
-  events, Inventory transport; Food Decay integration.
-- Desktop: fruits/seeds colors, new plants, stats, selected resource.
-- Snapshot: v3 Items (same layout, new kinds); plant registry; no new section.
-- Tests: production only in free cells, no duplication, transport/drop/
-  germinate, wind determinism, item capacity/overflow, decay, replay.
-- Windows: package, fruit/seed lifecycle visible, screenshots
-  `evidence/stage-05-c/`.
+- Результат: Fruit/Seed Items, fruiting, wind/drop/organism transport,
+  germination.
+- Core: new ItemKinds, production/germination, deterministic wind.
+- Desktop: fruits/seeds/new plants, stats.
+- Tests: production only free cells, no duplication, transport/germination,
+  wind determinism, item capacity/decay, replay.
+- Windows: package + screenshots.
 
 ### 05-D — Fungi
 
-- Результат: mycelium growth/colonies/spores/mushrooms; mycelium non-blocking;
-  mushrooms/spores as Items; конкуренция.
-- Core: `FungusId/FungusRegistry/MyceliumSegment`, Mycelium overlay
-  (non-blocking), spore/mushroom ItemKinds, spread.
-- Desktop: mycelium/colonies/spores/mushrooms, selected colony, stats.
-- Snapshot: optional `FUNGI` section in v3 (recommended) или v4 — согласовать;
-  no fictitious section in 05-B.
-- Tests: growth/colony/spore determinism, no physical support/blocking,
-  competition, overflow, Eat mushroom, snapshot/replay.
-- Windows: package, colony/spread visible, screenshots `evidence/stage-05-d/`.
+- Результат: mycelium/colonies/spores/mushrooms; mycelium non-blocking;
+  optional FUNGI v3 section per §8.4.
+- Core: FungusRegistry, mycelium overlay, Spore/Mushroom ItemKinds, spread.
+- Desktop: mycelium/colonies/spores/mushrooms, colony panel/stats.
+- Tests: growth/colony/spore determinism, no blocking/support, competition,
+  overflow, Eat mushroom, snapshot with/without FUNGI, next-version policy.
+- Windows: package + screenshots.
 
 ### 05-E — Ecosystem Integration & Acceptance
 
-- Результат: plants/fungi/items/environment совместно, баланс/soak,
-  отсутствие hidden energy, полная диагностика.
-- Core: без новых биологических механизмов; фиксация tuning/limits.
-- Desktop: полная экосистема, статистика, выбор plant/fungus/resource,
-  deterministic capture.
-- Snapshot: v3 (с FUNGI при 05-D) roundtrip/replay.
-- Tests: long deterministic soak, cross-subsystem invariants, replay,
-  resource/population stats.
-- Windows: runnable package, long-run stability, screenshots
-  `evidence/stage-05-e/`.
+- Результат: full ecosystem, balance/soak, stats, replay, documentation.
+- Tests: long deterministic soak, cross-subsystem invariants, snapshot/replay.
+- Desktop: full view/stats/selection/deterministic capture.
+- Windows: runnable package, long-run stability, evidence.
 
-## 11. Viewer — обязательное отображение
+## 14. Tunable biological parameters (без изменения архитектуры)
 
-- Каждый подэтап: реальные данные Core, без фальшивой анимации.
-- 05-B: Plant cells/segments (цвет по stage/health), biomass/health в selected
-  panel, plant stats, ambient diagnostics.
-- 05-C: Fruits/seeds (Item colors), новые растения, seed/fruit stats,
-  germination events.
-- 05-D: Mycelium/colonies (overlay), mushrooms/spores, colony panel/stats.
-- 05-E: полная экосистема, population/resource stats, deterministic capture.
-- Windows Runtime acceptance для каждого подэтапа: запуск `dist/windows-x64/`
-  package, проверка отображения/стабильности, реальные screenshots.
+Можно менять, не меняя формат/контракты (после фиксации defaults):
+- plant species count/типы в рамках enum (1–2 для 05-B);
+- `max_biomass_milli`, `max_segment_tissue_milli`;
+- `kPlantBiteBiomassMilli`, `nutrition_per_1000_biomass`;
+- growth/regen rates, leaf/stem thresholds, seed/spore viability/germination
+  rates;
+- environment amplitudes/periods/intensity/thresholds;
+- вероятностные пороги spread (в рамках stateless hash);
+- demo initial plant counts/распределение (если не меняет capacity/format).
 
-## 12. Открытые решения (после согласования)
+Не являются свободно tunable без изменения архитектуры/формата:
+`kNeuralInputChannels`, schema counts, `kMaxNeuronsPerNetwork`,
+`kMaxSynapsesPerNetwork`, `kMaxPlants/Segments/Fungi`, `kMaxItems`, record
+layouts, section format, ItemKind enum, overlay layout, required structural
+segment rules.
 
-Согласовано и зафиксировано: sensors 80/14 schema3; direct plant eating;
-fruits/seeds/spores as Items; plants/mycelium as structures; v3 at first flora;
-limited first plant set; fungi separate.
+## 15. Оставшиеся открытые вопросы (только tuning)
 
-Остаются:
-1. Occupancy representation: overlay (рекомендуется) vs CellType extension;
-   точный overlay layout (kind + owner ref).
-2. Snapshot v3 fungi persistence: optional FUNGI section in v3 (рекомендуется)
-   vs v4.
-3. Точные видовые параметры: 1–2 вида, max biomass/health, bite, nutrition,
-   growth/regen rates, seeding distribution.
-4. Environment: подтвердить derived-from-seed/tick (рекомендуется) и набор
-   параметров/порогов; per-cell climate не вводить.
-5. Plants only Empty (рекомендуется) vs Soil growth; plant blocks soil
-   (рекомендуется).
-6. Растение при гибели: не создавать Item (рекомендуется) vs remains Item.
-7. `kMaxItems`: 256 (рекомендуется) vs 128.
-8. Spore representation: Item (рекомендуется) vs event; Food/Material category.
-9. Config/tuning storage: отдельные `FloraTuning`/`EnvironmentTuning` defaults
-   + v3 flora tuning (рекомендуется).
-10. Windows acceptance scenarios/screenshots per substage.
+Фиксированные технические лимиты Stage 05: `kNeuralInputChannels=80`,
+`kNeuralOutputChannels=14`, `kMaxNeuronsPerNetwork=128`,
+`kMaxSynapsesPerNetwork=192`, `kMaxPlants=32`, `kMaxPlantSegments=8`,
+`kMaxFungi=32`, `kMaxMyceliumSegments=16`, `kMaxItems=256`. Их изменение
+меняет формат Snapshot/память и поэтому не является свободной балансировкой.
 
-## 13. Критерии приёмки Stage 05
+Открытыми остаются только численные значения tuning из §14:
+1. Species stats: `max_biomass_milli`, `max_segment_tissue_milli`;
+2. `kPlantBiteBiomassMilli`, `nutrition_per_1000_biomass`;
+3. growth/regen rates, leaf/stem thresholds, seed/spore viability/germination;
+4. environment amplitudes/periods/intensity/thresholds;
+5. demo-распределение растений (в пределах capacity, без изменения формата).
 
-1. Минимальная работающая растительная система (рост, биомасса, здоровье,
-   прямое поедание, восстановление) реализована и видна в Viewer.
-2. Плоды/семена/грибы/споры доступны через существующие Items/Inventory/
-   Pickup/Drop/Eat/Decay; нет дублирования/скрытой энергии.
-3. Сенсоры schema3 (80/14) дают plant present/edible; нейросеть/контроллер
-   работают детерминированно; старые v2 snapshots отклоняются.
-4. Snapshot v3 сохраняет постоянное состояние флоры; environment/overlay
-   производны; v2 не изменён; v1/v2 не поддерживаются после перехода.
-5. Физика: plants блокируют тела/грунт/Items; mycelium не блокирует и не
-   является опорой; разрушение растения освобождает клетку детерминированно.
-6. Все registries fixed-capacity; overflow документирован; hot path без
-   dynamic allocation; MCU-compatible.
-7. Каждый подэтап имеет реальные screenshots и Windows Runtime acceptance.
-8. Core tests, Clang, ASan/UBSan, MinGW, Windows package, `git diff --check`
-   проходят по мере реализации.
+Windows-сценарии/screenshots — планирование доказательств, не архитектурные
+альтернативы; уточняются при реализации каждого подэтапа.
 
-## 14. Рекомендуемый следующий шаг
+Архитектурные альтернативы (occupancy, v3/FUNGI policy, sensor schema, item
+categories, eating model, capacities) больше не открыты: они зафиксированы в
+§2–§11.
 
-Согласовать §12 (в первую очередь occupancy и fungi persistence), затем
-начать **05-B** с sensors schema3, plant registry/overlay, derived environment
-и Snapshot v3. Реализацию не начинать до отдельного подтверждения.
+## 16. Критерии приёмки Stage 05
+
+1. Минимальная работающая растительная система: рост, биомасса/ткань, direct
+   Eat, регенерация, смерть; видна в Viewer.
+2. Sensors schema3 80/14 (plant present/edible) работают детерминированно;
+   schema2 историческая; v2 snapshots отклоняются после v3.
+3. Overlay uint16 с rebuild/generation safety; Plant блокирует, Mycelium — нет.
+4. Snapshot v3: WORLD/ITEMS/PLANTS/SIMULATION/CONTROLLER, optional FUNGI policy;
+   overlay/environment derived; v2 unchanged/rejected; no migration.
+5. ItemKinds Fruit/Seed/Spore/Mushroom с согласованными категориями/decay/eat/
+   germination; Seed/Spore не edible.
+6. Environment derived из seed/tick/tuning; tuning сохранён/хэширован; без
+   wall-clock/RNG.
+7. Fixed-capacity, integer-only, no hot-path allocation; MCU-compatible.
+8. Каждый подэтап: Viewer, screenshots, Windows package/Runtime acceptance.
+9. Core tests, Clang, ASan/UBSan, MinGW, Windows package, `git diff --check`.
+
+## 17. Следующий шаг
+
+Согласовать численные tuning-значения §14/§15, затем начать 05-B. Реализацию
+не начинать до отдельного подтверждения.
