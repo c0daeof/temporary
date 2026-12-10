@@ -29,18 +29,21 @@ tunable biological parameters, которые можно менять без и�
 
 - `World`: `CellType {Empty=0, Soil=1}`; physics/stabilize знают terrain, Items,
   Bodies; overlay флоры отсутствует.
-- `Item`: 128 слотов, 1 предмет/клетку; `ItemCategory {Food, Material}`,
+- `Item` (current Stage 04.6 runtime): 128 слотов, 1 предмет/клетку;
+  v3 design — 256 слотов (см. §8.1.1); `ItemCategory {Food, Material}`,
   `ItemKind {TestFood, TestMaterial}`; ItemValue: quantity, unit_mass,
   unit_nutrition, freshness, decay_per_tick.
 - `Simulation::tick`: preflight → Sense → Decide → validation → Move →
   Interaction → stabilize → Food Decay → Physiology → Death → Removal → counter.
-- `Sensors`: 8 направлений; 64 input channels исчерпаны.
+- `Sensors` (current Stage 04.6 runtime): 8 направлений; 64 input channels
+  исчерпаны; v3 design — 80 (см. §8.1.1).
 - `Network`: default 64 input + 14 output = 78 neurons; 0 synapses; schema 2.
 - `Simulation` **не хранит seed**; `Simulation::create` передаёт его в
   `World::create`; `tick` не имеет доступа к `SimulationSession::config_`.
 - `build_default_network()` создаёт только Input/Output neurons без synapses;
   mutation/crossover в текущем Core отсутствуют.
-- Snapshot v2: fixed sections, schema 2, Controller section 136096 B (96/192).
+- Snapshot v2 (historical): fixed sections, schema 2, Controller section
+  136096 B (96/192); version-specific, see §8.1.1.
 - RNG: только World generation/NeuralFactory; Simulation RNG state нет.
 
 ## 2. Network: schema 3 и лимиты
@@ -95,7 +98,7 @@ controller slot = 1 + 4 + 4 + 2 + 2 + 8 + 4 + 4
                 + 128*12 + 192*16
                 = 29 + 1536 + 3072 = 4637 B
 controller section = 32 * 4637 = 148384 B
-current v2 (96 neurons) = 32 * 4253 = 136096 B
+historical v2 (96 neurons; current runtime still 96) = 32 * 4253 = 136096 B
 increase = 148384 - 136096 = 12288 B
 ```
 
@@ -163,6 +166,14 @@ organism.energy = clamp(organism.energy + nutrition, 0, max_energy)
 - `plant.biomass` — общий живой запас; `remaining_tissue` — локальная
   съедобная часть. Рост/регенерация увеличивают оба согласованно, сохраняя
   инвариант.
+
+> **Design status (OPEN):** §3.1/§3.3 fix the high-level model (no health,
+> zero-tissue removal, Root/Stem/Leaf, biomass/tissue bounds), but exact
+> Growth/Regeneration allocation is not frozen here. In particular, the
+> semantics of `growth_rate_milli` vs `regen_rate_milli`, mutual exclusion,
+> Stem-first regeneration, regeneration budget carry, whether regeneration
+> increases biomass, and new-segment creation rules are a **PROPOSAL** and
+> require explicit approval plus a coordinated §3.3 editorial revision.
 
 ### 3.4 Конфликты и порядок
 
@@ -511,7 +522,59 @@ Environment = f(seed_, tick_count_, EnvironmentTuning)
 - Overlay и Environment **вычисляются**, не сериализуются.
 - `FloraTuning` и `EnvironmentTuning` сохраняются (в SIMULATION) и входят в
   hash.
-- Controller section: 128 neurons / 192 synapses (148384 B).
+- Controller section v3: 128 neurons / 192 synapses (148384 B); v2 historical:
+  96 neurons / 192 synapses (136096 B).
+
+### 8.1.1 Version-specific constants and runtime limits
+
+Snapshot format sizes are **version-specific** and must not be computed from
+current runtime limits. The three concepts are separate:
+
+1. historical Snapshot v2 layout;
+2. designed Snapshot v3 layout;
+3. current Core runtime limits (Stage 04.6 audit state).
+
+| Constant | Snapshot v2 historical | Snapshot v3 design | Current Core runtime |
+|---|---:|---:|---:|
+| Item slots | **128** | **256** | **128** (`kMaxItems`) |
+| Item record size | 38 B | 38 B | 38 B |
+| ITEMS section | **4868 B** (`4+128*38`) | **9732 B** (`4+256*38`) | v2 = 4868 B |
+| Neurons per network | **96** | **128** | **96** (`kMaxNeuronsPerNetwork`) |
+| Synapses per network | 192 | 192 | 192 |
+| Controller slot | **4253 B** (`29+96*12+192*16`) | **4637 B** (`29+128*12+192*16`) | v2 = 4253 B |
+| CONTROLLER section | **136096 B** (`32*4253`) | **148384 B** (`32*4637`) | v2 = 136096 B |
+| Input channels | 64 | 80 | 64 |
+| Output channels | 14 | 14 | 14 |
+
+Arithmetic checks:
+
+```text
+v2 ITEMS      = 4 + 128*38 = 4 + 4864 = 4868
+v3 ITEMS      = 4 + 256*38 = 4 + 9728 = 9732
+v2 controller = 29 + 96*12 + 192*16 = 29+1152+3072 = 4253
+v3 controller = 29 + 128*12 + 192*16 = 29+1536+3072 = 4637
+v2 section    = 32*4253 = 136096
+v3 section    = 32*4637 = 148384
+```
+
+Rules:
+
+- v2 serializer/parser must use **v2-specific constants** (128 items, 96
+  neurons, 4868/136096 sections), never current runtime or v3 constants.
+- v3 serializer/parser must use **v3-specific constants** (256 items, 128
+  neurons, 9732/148384 sections).
+- Do not use one global runtime constant for both format versions.
+- After v3 is introduced, v2 is rejected; there is no v2→v3 migration and no
+  reinterpretation of v2 through new runtime structures.
+- The v3 values describe the future format; they do not authorize changing
+  current runtime limits in this stage.
+
+> **Implementation note (not part of v3 layout):** current Stage 04.6 runtime
+> has `kMaxItems=128`, `kMaxNeuronsPerNetwork=96`, and v2 Snapshot. Implementing
+> v3 requires updating runtime capacity/arrays, adding v3 serialization, keeping
+> explicit v2 constants for the historical parser, and updating validation/tests
+> without silent reinterpretation. Current item placement also lacks a Plant
+> occupancy check; that is implementation work, not a design decision.
 
 ### 8.2 Header, directory, footer (точные offsets)
 
@@ -651,7 +714,7 @@ Item slot (base `4+slot*38`): +0 state u8, +1 generation u32,
   item at cell; carried: coordinates in-bounds.
 - Free/Retired: canonical `Item{}` (id slot=0xFFFFFFFF, gen=0, value zeros,
   x=y=0), carried=0; Free gen<MAX, Retired gen=MAX. `active_items` == count.
-- `kMaxItems=256` фиксирован.
+- `kMaxItems=256` фиксирован для v3; historical v2 использует 128 (см. §8.1.1).
 
 #### 8.3.3 PLANTS (size 2692)
 
@@ -1404,8 +1467,13 @@ change; (3) один Flora stabilize после Flora update при overlay chan
   Items) и global germination/spread rates (species overrides отсутствуют);
 - fungi species `growth/regen_rate_milli` (effective source); global
   `mycelium_growth/regen_rate_milli` reserved 0 — не tunable;
-- environment amplitudes/periods/intensity/thresholds (output clamp §8.7;
+- environment amplitudes/periods/intensity (output clamp §8.7;
   precipitation — детерминированная period/phase модель);
+- biological suitability thresholds — **OPEN**: either (A) compile-time Core
+  constants (14000/22000/450, not runtime-tunable and not serialized) or
+  (B) persistent runtime tuning requiring a Snapshot format revision (v4).
+  In v3 they are not `EnvironmentTuning` fields and are not part of Snapshot or
+  state hash under option A.
 - Q8.8-пороги germination/spread (алгоритм hash §8.8 фиксирован);
 - demo initial plant counts/распределение (если не меняет capacity/format).
 
@@ -1414,7 +1482,9 @@ change; (3) один Flora stabilize после Flora update при overlay chan
 `kMaxSynapsesPerNetwork`, `kMaxPlants/Segments/Fungi`, `kMaxItems`, record
 layouts, section format, ItemKind enum, overlay layout, required structural
 segment rules, stateless event hash (§8.8: algorithm, constants, domain tags,
-field order, Q8.8 mapping), precipitation period/phase model.
+field order, Q8.8 mapping), precipitation period/phase model, and the
+biological-threshold policy until A/B is approved (A requires Core constants;
+B requires a v4 layout revision).
 
 ## 15. Оставшиеся открытые вопросы (только tuning)
 
@@ -1424,14 +1494,15 @@ field order, Q8.8 mapping), precipitation period/phase model.
 `kMaxFungi=32`, `kMaxMyceliumSegments=16`, `kMaxItems=256`. Их изменение
 меняет формат Snapshot/память и поэтому не является свободной балансировкой.
 
-Открытыми остаются только численные значения tuning из §14:
+Открытыми остаются численные значения tuning из §14 и отдельная threshold policy:
 1. Species stats: `max_biomass_milli`, `max_segment_tissue_milli`;
 2. `kPlantBiteBiomassMilli`, `nutrition_per_1000_biomass`;
 3. plant growth/regen rates, leaf/stem thresholds; fungi species
    growth/regen rates; seed/spore creation-default viability loss and
    germination/spread rates (global; species overrides absent);
-4. environment amplitudes/periods/intensity/thresholds (output clamped;
-   precipitation model fixed);
+4. environment amplitudes/periods/intensity (output clamped; precipitation
+   model fixed); biological suitability thresholds are a separate **OPEN**
+   policy (A compile-time constants / B v4 persistent tuning), not v3 tuning.
 5. demo-распределение растений (в пределах capacity, без изменения формата).
 
 Windows-сценарии/screenshots — планирование доказательств, не архитектурные
