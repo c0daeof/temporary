@@ -1,14 +1,16 @@
-# Stage 05 — Plants, Fungi and Environment (Final Design Freeze)
+# Stage 05 — Plants, Fungi and Environment (Architecture Freeze with Open Biological Decisions)
 
-**Статус:** FINAL DESIGN FREEZE (documentation-only). Реализация Stage 05-B не
-начата. Commit не создавался.
+**Статус:** ARCHITECTURE FREEZE WITH OPEN BIOLOGICAL DECISIONS
+(documentation-only). Архитектурные решения и явно перечисленные FROZEN
+правила зафиксированы; часть биологических механик и tuning остаются
+OPEN/PROPOSAL. Документ не означает окончательное утверждение всех деталей
+Stage 05. Реализация Stage 05-B не начата; commit не создавался.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
 
-Документ фиксирует окончательные архитектурные решения Stage 05 и отдельно —
-tunable biological parameters, которые можно менять без изменения архитектуры,
-форматов и контрактов.
+Документ фиксирует архитектурные решения Stage 05 и отдельно отмечает
+FROZEN, OPEN и PROPOSAL статусы биологических механик и tuning.
 
 ## 0. Согласованные и окончательные решения
 
@@ -153,27 +155,41 @@ organism.energy = clamp(organism.energy + nutrition, 0, max_energy)
 
 ### 3.3 Сегменты, смерть, регенерация
 
+FROZEN:
+
 - Leaf при `remaining_tissue == 0` удаляется.
 - Stem при `remaining_tissue == 0` удаляется (разрушен).
-- Root не удаляется поеданием.
+- Root не удаляется поеданием и не регенерируется.
 - Растение живо, если есть **≥1 Root и ≥1 Stem**. Иначе — dead.
 - Dead: все сегменты/ссылки очищаются в Flora update (после interactions),
   occupancy освобождается; Item из остатков в 05-B не создаётся.
-- Регенерация (Flora update): если plant жив (Root+Stem) и environment
-  подходит, `biomass_milli += growth_rate`, существующие Stem/Leaf получают
-  ткань до cap; новые Leaf/Stem могут появляться в свободные соседние Empty-
-  клетки по фиксированному порядку. Root не регенерируется.
-- `plant.biomass` — общий живой запас; `remaining_tissue` — локальная
-  съедобная часть. Рост/регенерация увеличивают оба согласованно, сохраняя
-  инвариант.
+- Regeneration возможна только для живого растения (Root+Stem) при подходящей
+  Environment; Root не регенерируется.
+- Новые сегменты могут занимать только соседнюю Empty cell.
+- Удаление Leaf/Stem с tissue=0 выполняется до дальнейшей обработки Flora
+  согласно утверждённому tick order (§5.4, §9).
+- Отдельного `plant.health` нет; biomass/tissue bounds — §3.1, §8.7.
 
-> **Design status (OPEN):** §3.1/§3.3 fix the high-level model (no health,
-> zero-tissue removal, Root/Stem/Leaf, biomass/tissue bounds), but exact
-> Growth/Regeneration allocation is not frozen here. In particular, the
-> semantics of `growth_rate_milli` vs `regen_rate_milli`, mutual exclusion,
-> Stem-first regeneration, regeneration budget carry, whether regeneration
-> increases biomass, and new-segment creation rules are a **PROPOSAL** and
-> require explicit approval plus a coordinated §3.3 editorial revision.
+OPEN / PROPOSAL (не утверждено; B.4.2 model — только PROPOSAL):
+
+- точное назначение `growth_rate_milli` и `regen_rate_milli`;
+- взаимоисключение Growth и Regeneration;
+- порядок определения повреждения и выбора Growth/Regeneration;
+- порядок восстановления Stem/Leaf;
+- regeneration budget и его перенос между ticks;
+- увеличивает ли Regeneration biomass и каким образом;
+- как Growth изменяет biomass и/или tissue существующих сегментов;
+- создание новых сегментов, их тип и количество за tick;
+- требования к biomass headroom и свободной adjacent cell;
+- поведение при отсутствии свободной adjacent cell;
+- поведение при невозможности восстановления из-за отсутствия biomass
+  headroom;
+- считается ли удаление полностью съеденного Leaf повреждением для выбора
+  Growth/Regeneration.
+
+Эти детали требуют отдельного решения пользователя и согласованной редакции
+§3.3; они не являются действующим правилом только потому, что перечислены
+здесь. Ссылки: §3.1, §5.4, §8.3.4, §8.7, §9, §14.
 
 ### 3.4 Конфликты и порядок
 
@@ -1486,7 +1502,7 @@ field order, Q8.8 mapping), precipitation period/phase model, and the
 biological-threshold policy until A/B is approved (A requires Core constants;
 B requires a v4 layout revision).
 
-## 15. Оставшиеся открытые вопросы (только tuning)
+## 15. Оставшиеся открытые вопросы
 
 Фиксированные технические лимиты Stage 05: `kNeuralInputChannels=80`,
 `kNeuralOutputChannels=14`, `kMaxNeuronsPerNetwork=128`,
