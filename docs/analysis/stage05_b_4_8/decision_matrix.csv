@@ -1,6 +1,6 @@
 Topic,Current status,Evidence,Confidence,Recommendation,Required next action
 Compact segment lifecycle,FROZEN,B.4.4.4 contract; B.4.5; B.4.7.1,High structural,Keep Compact active-contiguous records; no tombstones/segment IDs,Implement exactly; no further biological decision
-Uniform target formula,FROZEN,B.4.4.4 contract; B.4.7.1,High structural,constant Registry slot index; per-organism counter; current Compact edible order,Implement exactly; no further biological decision
+Uniform target formula,FROZEN,B.4.4.4 contract; B.4.7.1; Phase 0.2 spec sync,High structural,target list only for plant in probe-cell; active edible Stem/Leaf in Compact order; Root/other plants excluded; pre-increment counter,Implement exactly; no further biological decision
 Growth/Regeneration selection and execution,FROZEN,B.4.5 contract; B.4.4.4 section 5A,High structural,damage => Regeneration; no damage => Growth; external biomass; no budget carry,Implement exactly; numeric rates FROZEN by Phase 0.1
 Spatial candidate/occupancy/Registry ordering,FROZEN,B.4.4.4 section 5A; B.4.5 tests,Medium-high,"8-neighborhood, ascending cell_index, dedup, immediate Plant occupancy, Registry order",Implement exactly; M1 does not prove Body/Item/Soil
 Death/discard semantics,FROZEN,B.4.4.4 section 5A.5; B.4.5,High structural,remove remaining segments/occupancy; no Item; discard diagnostics are reference-only,Implement exactly; discarded counters not production Snapshot fields
@@ -19,7 +19,7 @@ Environment threshold values 14000/22000/450,FROZEN,B.4.6; Phase 0.1 user approv
 Environment threshold policy A vs B,FROZEN,B.4.6; B.4.4.4; Phase 0.1 user approval,High structural,Option A: compile-time constants; not runtime tuning/Snapshot fields,Implement Option A; no v4
 "Day-cycle, precipitation period/intensity",OPEN,STAGE_05_DESIGN; B.4.6,Low ecological,Keep candidates; precipitation does not gate growth/regen,Separate tuning/experiment
 Real organism target selection,OPEN,B.4.4.4; B.4.7,Low,No real Controller/Brain policy defined,Controller/Brain implementation and tests
-Uniform counter persistence,FROZEN,B.4.4.4; Phase 0 spec sync,High structural,"SIMULATION organism slot +87 u32 LE; record 91 B; SIMULATION 3104 B; Active any u32, Free/Retired 0",Implement exactly; counter is Core organism-slot state and persists in Snapshot v3
+Uniform counter persistence,FROZEN,B.4.4.4; Phase 0/0.2 spec sync,High structural,"SIMULATION organism slot +87 u32 LE; record 91 B; SIMULATION 3104 B; Active any u32, Free/Retired 0; increment once per processed Eat incl Item-food",Implement exactly; counter is Core organism-slot state and persists in Snapshot v3
 Stable slots,BLOCKED,B.4.4.4; B.4.7,High blocker,No tombstone encoding in v3,Separate design/format decision
 New plants during Flora,FROZEN,B.4.4.4; B.4.7; Phase 0.1 user approval,High structural,Register/occupy immediately; defer processing to next Flora tick,Implement exactly
 Additional Snapshot validation / stalled damaged state,FROZEN,B.4.4.4; B.4.5; Phase 0.1 user approval,High structural,biomass==max with damaged Stem/Leaf is valid; accept on restore,Implement validation acceptance

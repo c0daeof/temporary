@@ -140,8 +140,10 @@ section directory зафиксированы. Phase 0 фиксирует Uniform
 размещение растений. Phase 0.1 синхронизирует утверждённые Species A/B,
 Bite250, growth/regen rates, compile-time thresholds, new-plant Flora
 deferral, stalled Snapshot acceptance и обязательные no-consumer A/B
-baselines. Независимый аудит Phase 0/0.1 ожидается; реализация Stage 05-B не
-начата; остальные открытые tuning-значения не меняют утверждённые.
+baselines; Phase 0.2 фиксирует target list только для растения в probe-cell
+и increment counter при каждом processed Eat, включая Item-food. Независимый
+аудит Phase 0/0.1/0.2 ожидается; реализация Stage 05-B не начата; остальные
+открытые tuning-значения не меняют утверждённые.
 
 ### Stage 06. Генетика и размножение
 Генетические элементы с ID, симметричное скрещивание, уникальные и совпадающие гены, мутации, совместимость, активное спаривание, яйца, взросление, старение и смерть.

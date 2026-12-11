@@ -6,6 +6,11 @@
 > no-consumer A/B baselines were later approved by the user. Decision tables
 > below are synchronized to that approval. Historical experimental results
 > and CSVs were not changed.
+>
+> **Phase 0.2 update (documentation-only):** final Uniform contract clarified
+> that the plant target list is scoped to the selected plant in the probe-cell;
+> successful Item-food Eat still increments the counter exactly once. No
+> historical result or Snapshot layout was changed.
 
 **Status:** analytical contract; no Stage 05-B implementation.
 **Reference model:** M1-REF-1.3 (Compact primary).
@@ -135,17 +140,29 @@ No static contradiction with PLANTS v3 was found. Runtime compatibility is
 ```text
 organism_registry_slot = persistent Registry slot index
 counter[organism] = per-organism attempt counter
-edible_segments = current active Stem/Leaf in Compact order
+probe_cell = selected probe-cell for the Eat attempt
+target_plant = plant whose active segment occupies probe_cell
+edible_segments = target_plant's active edible Stem/Leaf in current Compact order
 target = edible_segments[(u64(counter_before_increment) +
                           organism_registry_slot) % edible_count]
 ```
 
 Rules:
 
-- Root is not edible.
+- The target list is built only for the plant occupying the selected
+  probe-cell. Segments of other plants in the world are excluded.
+- The list contains only active edible Stem/Leaf of that plant. Root is not
+  edible. List order is the target plant's current Compact order.
+- If the probe-cell has no plant, or the selected plant has no edible segment,
+  the list is empty and no plant target is selected.
 - Counter starts at 0.
-- Counter increments on every Eat attempt, including no-op.
-- Empty edible list -> no-op; counter still increments.
+- Counter increments exactly once for every processed `ActionKind::Eat`,
+  regardless of outcome: successful Item-food Eat, successful Plant Eat,
+  partial Eat, no-op, unavailable Item-food, and empty plant target list.
+- Successful Item-food Eat does not select a plant target, but still increments
+  the counter.
+- Move, Pickup, Drop and Rest do not increment the counter.
+- Empty edible list -> no plant target; counter still increments exactly once.
 - New segment is available starting from the next tick.
 - Compact removal changes the next edible list immediately for subsequent
   attempts.
@@ -160,12 +177,14 @@ Rules:
   Registry slot starts at `0`.
 - Counter selection uses the pre-increment value:
   `target = edible[(u64(counter_before_increment) + organism_registry_slot)
-  % edible_count]`.
+  % edible_count]`. The `u64` intermediate prevents overflow before modulo.
 - After each processed `ActionKind::Eat`, counter increments modulo `2^32`.
   This includes successful Item-food Eat, successful Plant Eat, partial Eat,
   no-op, and empty edible list. Move/Pickup/Drop/Rest do not increment it.
 - Eat order is Item-food first, then Plant Uniform if no Item-food was
   consumed; the counter increments exactly once per processed Eat command.
+- Successful Item-food Eat does not build/consult a plant target; counter still
+  increments.
 - At `0xFFFFFFFF` the current attempt uses that value, then counter becomes
   `0`.
 
@@ -493,6 +512,8 @@ must remain separate from consumer scenarios; M1 remains reference only.
 | 16 | Mass balance (reference equations) | Eat/Growth/Regen | run | both balances hold | biomass/tissue conservation | Simulation |
 | 17 | Full tick order checkpoints | plant death/Eat | full tick | checkpoints 1-9 hold | matches §9 | Simulation |
 | 18 | Counter Snapshot persistence | active counters 0/max | save/restore | same counter/hash | roundtrip | Snapshot |
+| 19 | Target list scoped to probe plant | two plants; probe one | Eat | only probe plant's Stem/Leaf in list | other plant excluded | Interaction/Uniform |
+| 20 | Item-food success increments | Item-food available | Eat Item-food | no plant target; counter increments once | one increment per Eat | Interaction/Uniform |
 
 ### Test 3 details — multiple organisms, same segment
 

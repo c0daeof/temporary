@@ -9,7 +9,9 @@ statements below. Phase 0.1 later approved Bite250, Species A/B parameter
 values, initial composition, growth/regen rates, suitability thresholds,
 new-plant Flora deferral, stalled damaged Snapshot acceptance and mandatory
 no-consumer A/B baselines; OPEN/PROPOSAL labels in this historical report
-remain as of B.4.4.3 and are not current statuses.
+remain as of B.4.4.3 and are not current statuses. Phase 0.2 later clarified
+that the Uniform target list is scoped to the plant in the selected probe-cell;
+analytical results were not changed.
 
 ## 1. Summary
 

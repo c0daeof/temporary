@@ -23,6 +23,11 @@ Snapshot acceptance and no-consumer A/B baselines. Experimental results and
 CSV remain unchanged. Previously frozen architectural constraints remain in
 force, including maximum 8 active segments including Root.
 
+Phase 0.2 clarified the final Uniform contract: the plant target list is built
+only for the plant in the selected probe-cell, and successful Item-food Eat
+still increments the counter exactly once. No experimental result or Snapshot
+layout was changed.
+
 ## 2. Sources and evidence inventory
 
 Used:
@@ -263,7 +268,7 @@ Summary:
 | Topic | Status | Recommendation |
 |---|---|---|
 | Compact lifecycle | FROZEN | implement exactly |
-| Uniform formula | FROZEN | implement exactly |
+| Uniform formula | FROZEN | probe-cell plant only; active Stem/Leaf Compact order; pre-increment counter |
 | Growth/Regen rules | FROZEN | implement exactly |
 | Spatial/occupancy rules | FROZEN | Plant-only M1; Core must extend |
 | Death/discard semantics | FROZEN | implement exactly |
@@ -312,12 +317,21 @@ removed organism       counter destroyed
 Semantics:
 
 ```text
+probe_cell = selected probe-cell for this Eat attempt
+target_plant = plant whose active segment occupies probe_cell
+edible_segments = target_plant's active edible Stem/Leaf in current Compact order
 target = (u64(counter_before_increment) + organism_registry_slot) % edible_count
 counter = (counter + 1) mod 2^32 after each processed ActionKind::Eat
 ```
 
+The target list contains no segments of other plants; Root is excluded and the
+order is the target plant's Compact order. Empty list -> no plant target.
+
 Increment applies to successful Item-food Eat, successful Plant Eat, partial
-Eat, no-op, and empty edible list. Move/Pickup/Drop/Rest do not increment it.
+Eat, no-op, unavailable Item-food, and empty edible list. Successful Item-food
+Eat does not build or consult a plant target but still increments the counter
+exactly once.
+Move/Pickup/Drop/Rest do not increment it.
 Eat order is Item-food first, then Plant Uniform if no Item-food was consumed;
 exactly one increment per processed Eat command. At `0xFFFFFFFF` the current
 attempt uses that value, then counter becomes `0`. The counter is Core

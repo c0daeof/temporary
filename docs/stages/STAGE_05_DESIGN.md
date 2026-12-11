@@ -3,10 +3,10 @@
 **Статус:** ARCHITECTURE FREEZE WITH OPEN BIOLOGICAL DECISIONS
 (documentation-only). Архитектурные решения и явно перечисленные FROZEN
 правила зафиксированы; часть биологических механик и tuning остаются
-OPEN/PROPOSAL. Stage 05-B Phase 0 и Phase 0.1 (documentation-only
-specification sync) завершены; независимый аудит ожидается. Документ не
-означает окончательное утверждение всех деталей Stage 05. Реализация Stage
-05-B не начата; commit не создавался.
+OPEN/PROPOSAL. Stage 05-B Phase 0, Phase 0.1 и Phase 0.2
+(documentation-only specification sync) завершены; независимый аудит
+ожидается. Документ не означает окончательное утверждение всех деталей
+Stage 05. Реализация Stage 05-B не начата; commit не создавался.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
@@ -196,6 +196,31 @@ organism.energy = clamp(organism.energy + nutrition, 0, max_energy)
 - Item из съеденной ткани не создаётся; питание только через Eat.
 - **Seed/Spore не участвуют** в этом пути (Material, несъедобны).
 
+### 3.2.1 Uniform plant target list (FROZEN, Phase 0.2)
+
+- Target list строится только для растения, находящегося в выбранной
+  `probe-cell`. Сегменты других растений мира в него не входят.
+- В список входят только активные съедобные Stem/Leaf выбранного растения;
+  Root не съедобен.
+- Порядок списка — текущий Compact-порядок сегментов выбранного растения.
+- Если в `probe-cell` нет растения или у него нет edible-сегментов, список
+  пуст и растительная цель не выбирается.
+- Для непустого списка:
+  `target_index = (u64(counter_before_increment) + organism_registry_slot) %
+  edible_count`.
+  Используется pre-increment counter; расширенный тип предотвращает
+  переполнение до modulo.
+- Счётчик увеличивается ровно один раз за каждую обработанную
+  `ActionKind::Eat`, независимо от результата: успешный Item-food, успешный
+  Plant Eat, частичное действие, no-op, отсутствие Item-food и пустой
+  растительный список.
+- При успешном Item-food растительная цель не выбирается, но counter всё
+  равно увеличивается.
+- Move/Pickup/Drop/Rest counter не увеличивают.
+- Counter — `u32`, increment modulo `2^32`; при `0xFFFFFFFF` следующий
+  counter равен `0`. Удаление организма уничтожает counter; новый организм в
+  повторно использованном Registry slot начинает с `0`.
+
 ### 3.3 Сегменты, смерть, регенерация
 
 FROZEN:
@@ -240,7 +265,8 @@ FROZEN:
 ### 3.4 Конфликты и порядок
 
 - Target: probe-клетка `MoveDir`; приоритет ground Food Item → carried food →
-  plant segment.
+  plant segment. Plant target list ограничен только растением в `probe-cell`;
+  сегменты других растений не выбираются.
 - Organisms обрабатываются ascending slot; состояние применяется немедленно;
   первый успешный ест, последующие видят уменьшенные biomass/tissue.
 - Перед каждым Eat ссылка overlay → сегмент пере-разрешается; если сегмент уже
@@ -928,15 +954,18 @@ Organism slot (91 B, base `192+slot*91`):
   строго `0`. Новый организм при повторном использовании Registry slot
   начинает с `0`; удаление организма уничтожает counter. Это Core
   organism-slot state, не Plant и не Desktop.
-- Counter semantics (FROZEN): для растительной цели
+- Counter semantics (FROZEN): `edible` — active edible Stem/Leaf только
+  выбранного растения в `probe-cell`, в Compact-порядке; Root исключён,
+  сегменты других растений исключены. Для непустого списка
   `target = edible[(uint64(counter_before_increment) + organism_registry_slot)
   % edible_count]`; после каждой обработанной `ActionKind::Eat`
   `counter = (counter + 1) mod 2^32`. Increment выполняется при успешном
   Eat Item-food, успешном Eat Plant, частичном Eat, no-op и пустом списке
-  edible. Move/Pickup/Drop/Rest не инкрементируют counter. Eat order:
-  Item-food first; если Item-food не потреблён — Plant Uniform; ровно один
-  increment за обработанную Eat-команду. При `0xFFFFFFFF` текущая попытка
-  использует это значение, затем counter становится `0`.
+  edible; при успешном Item-food растительная цель не выбирается, но counter
+  инкрементируется. Move/Pickup/Drop/Rest не инкрементируют counter. Eat
+  order: Item-food first; если Item-food не потреблён — Plant Uniform; ровно
+  один increment за обработанную Eat-команду. При `0xFFFFFFFF` текущая
+  попытка использует это значение, затем counter становится `0`.
 - Serialization: writer пишет counter как u32 LE в `+87`; parser читает и
   сохраняет его без нормализации. Validation: Active — любое `u32`;
   Free/Retired — `0`. Restore staged/atomic; overlay перестраивается только
@@ -1734,6 +1763,10 @@ categories, eating model, capacities) больше не открыты: они �
     consumer runs выполняются отдельно и не заменяют baselines.
 11. Каждый подэтап: Viewer, screenshots, Windows package/Runtime acceptance.
 12. Core tests, Clang, ASan/UBSan, MinGW, Windows package, `git diff --check`.
+13. Uniform: target list только для растения в выбранной `probe-cell`; Root и
+    другие растения исключены; Item-food success не выбирает растение, но
+    counter всё равно инкрементируется; каждая processed Eat — ровно один
+    increment; empty list также инкрементирует; `u32` wrap определён.
 
 ## 17. Следующий шаг
 
