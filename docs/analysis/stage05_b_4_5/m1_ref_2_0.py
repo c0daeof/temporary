@@ -460,7 +460,7 @@ def main() -> None:
     assert st.new_segments == 0 and ps[0].bio == 1000
     rows.append(row("18_no_free_cell", st, ps, w))
 
-    # 19/26: cell freed by earlier plant used by later plant in same Flora
+    # 19: cell freed by earlier plant used by later plant in same Flora
     w, ps, st = setup([
         (0, [("R", 0, idx(0, 0, 4)), ("S", 500, idx(0, 1, 4)),
              ("L", 0, idx(2, 2, 4)), ("L", 500, idx(2, 1, 4)),
@@ -587,7 +587,7 @@ def main() -> None:
     assert ps[0].active and len(ps[0].leaves()) == 0 and len(ps[0].stems()) == 1
     rows.append(row("30_zero_leaf_preserves_plant", st, ps, w))
 
-    # 31/32/33/34/36: last Stem death, discard, overlay occupancy, mass
+    # 31: last Stem death, discard, occupancy, mass
     w, ps, st = one_plant([("R", 0, idx(2, 2)), ("S", 0, idx(2, 3)),
                            ("L", 400, idx(1, 3))], bio=400, maxb=1000, maxt=500)
     process(w, ps, st)

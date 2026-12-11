@@ -35,6 +35,14 @@ Limitations:
   analytical tests, not as a full production tick pipeline.
 - Consumption is represented by direct tissue damage; it is not a Controller
   simulation.
+- World models occupancy only by other Plant segments. It does not represent
+  Bodies, Items, Soil, or other cell blockers. A free cell in M1 means only
+  "no other Plant segment occupies this cell".
+- M1 does not prove the full Core placement/occupancy contract.
+- Core-derived references and Desktop overlay references are not modelled.
+- These limitations do not weaken the checks for ascending Registry slot
+  order, 8-neighborhood candidate enumeration, deduplication, ascending
+  cell_index, immediate Plant occupancy updates, and Plant-to-Plant conflicts.
 - New plants appearing during a Flora update are not modelled; the contract
   keeps that policy OPEN.
 - No production code, tests, configs, Snapshot implementation or runtime
@@ -223,9 +231,13 @@ discarded 400/400; final active 0/0
 
 No Snapshot v3 layout change was made.
 
-M1 checks Segment occupancy only. Core-derived references and Desktop overlay
-refs are not present in M1; their cleanup/rebuild remains a future Core/Desktop
-conformance requirement and is not proven by M1.
+M1 checks Plant-segment occupancy only. It does not model Bodies, Items, Soil,
+other blockers, Core-derived references, or Desktop overlay refs. A free cell in
+M1 means only that no other Plant segment occupies it. Therefore M1 does not
+prove the full Core placement/occupancy contract; that remains future
+Core/Desktop conformance work. These limits do not weaken the tested Registry
+ordering, 8-neighborhood/dedup/cell_index, immediate Plant occupancy, and
+Plant-to-Plant conflict rules.
 
 Consequences of the new rules:
 
