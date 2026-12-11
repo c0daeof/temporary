@@ -102,8 +102,17 @@ constexpr bool plant_is_valid(
     const Plant& plant, const FloraTuning& tuning,
     std::uint32_t cell_count = std::numeric_limits<std::uint32_t>::max())
     noexcept {
-    if (plant.state != PlantState::Active) {
+    if (!flora_tuning_is_valid(tuning)) {
+        return false;
+    }
+    switch (plant.state) {
+    case PlantState::Free:
+    case PlantState::Retired:
         return plant_inactive_payload_is_canonical(plant);
+    case PlantState::Active:
+        break;
+    default:
+        return false;
     }
     if (plant.generation == 0 ||
         plant.generation == std::numeric_limits<std::uint32_t>::max()) {

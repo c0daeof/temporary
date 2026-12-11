@@ -520,7 +520,8 @@ SnapshotError validate_header_fields(const HeaderFields& h,
     if (h.log_level > static_cast<std::uint8_t>(LogLevel::Off)) {
         return SnapshotError::SchemaMismatch;
     }
-    if (h.input_schema_version != 2 || h.output_schema_version != 2) {
+    if (!((h.input_schema_version == 2 && h.output_schema_version == 2) ||
+          (h.input_schema_version == 3 && h.output_schema_version == 3))) {
         return SnapshotError::SchemaMismatch;
     }
     if (h.world_width == 0 || h.world_height == 0) {
@@ -1380,12 +1381,8 @@ SnapshotError parse_controller(SourceReader& reader, const HeaderFields& h,
             return SnapshotError::InvalidNetwork;
         }
         if (state == kControllerBound) {
-            // Historical v2 snapshots are schema 2. During the Stage 05
-            // transition the same 96-neuron slot also holds a default schema 3
-            // network (94 neurons); layout and section size are unchanged.
-            const bool schema2 = input_schema == 2 && output_schema == 2;
-            const bool schema3 = input_schema == 3 && output_schema == 3;
-            if (!schema2 && !schema3) {
+            if (input_schema != h.input_schema_version ||
+                output_schema != h.output_schema_version) {
                 return SnapshotError::InvalidNetwork;
             }
         } else {
@@ -1659,6 +1656,75 @@ bool write_controller(SnapshotWriter& writer,
     return true;
 }
 
+// Return the schema pair that can represent the controller state. A session
+// with no bound network keeps the historical v2 header schema (2,2). All bound
+// networks must use the same schema; schema 2 and default schema 3 are
+// representable in the historical v2 controller slot.
+SnapshotError snapshot_schema_versions(const SimulationSession& session,
+                                       std::uint32_t& input_schema,
+                                       std::uint32_t& output_schema) noexcept {
+    bool found = false;
+    const NeuralController& controller = SnapshotAccess::controller(session);
+    for (std::size_t slot = 0; slot < kControllerSlotCount; ++slot) {
+        if (SnapshotAccess::controller_state(controller, slot) !=
+            kControllerBound) {
+            continue;
+        }
+        const Network& network = SnapshotAccess::controller_network(controller,
+                                                                    slot);
+        const std::uint32_t input = SnapshotAccess::input_schema(network);
+        const std::uint32_t output = SnapshotAccess::output_schema(network);
+        if (!((input == 2 && output == 2) ||
+              (input == 3 && output == 3))) {
+            return SnapshotError::SchemaMismatch;
+        }
+        if (!found) {
+            input_schema = input;
+            output_schema = output;
+            found = true;
+        } else if (input_schema != input || output_schema != output) {
+            return SnapshotError::SchemaMismatch;
+        }
+    }
+    if (!found) {
+        input_schema = 2;
+        output_schema = 2;
+    }
+    return SnapshotError::None;
+}
+
+bool session_representable_in_v2(const SimulationSession& session,
+                                 SnapshotError& error) noexcept {
+    // Items beyond the historical 128 slots cannot be serialized by v2.
+    const World& world =
+        SnapshotAccess::world(SnapshotAccess::simulation(session));
+    for (std::size_t slot = kMaxItemsV2; slot < kMaxItems; ++slot) {
+        if (SnapshotAccess::item_state(world, slot) == kItemActive ||
+            SnapshotAccess::item_carried(world, slot) ||
+            !item_is_canonical(SnapshotAccess::item(world, slot))) {
+            error = SnapshotError::SchemaMismatch;
+            return false;
+        }
+    }
+
+    // Neurons beyond the historical 96 slots cannot be serialized by v2.
+    const NeuralController& controller = SnapshotAccess::controller(session);
+    for (std::size_t slot = 0; slot < kControllerSlotCount; ++slot) {
+        const Network& network = SnapshotAccess::controller_network(controller,
+                                                                    slot);
+        const auto& neurons = SnapshotAccess::neurons(network);
+        for (std::size_t neuron_slot = kMaxNeuronsV2;
+             neuron_slot < neurons.size(); ++neuron_slot) {
+            if (neurons[neuron_slot].id.slot != kInvalidNetworkSlot ||
+                !empty_neuron_is_canonical(neurons[neuron_slot])) {
+                error = SnapshotError::SchemaMismatch;
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool session_preconditions(const SimulationSession& session,
                            SnapshotError& error) noexcept {
     if (!SnapshotAccess::initialized(session)) {
@@ -1685,6 +1751,15 @@ bool session_preconditions(const SimulationSession& session,
         expected_cells > kMaxWorldCells ||
         world.cell_count() > std::numeric_limits<std::uint32_t>::max()) {
         error = SnapshotError::InvalidWorld;
+        return false;
+    }
+    if (!session_representable_in_v2(session, error)) {
+        return false;
+    }
+    std::uint32_t input_schema = 0;
+    std::uint32_t output_schema = 0;
+    error = snapshot_schema_versions(session, input_schema, output_schema);
+    if (error != SnapshotError::None) {
         return false;
     }
     return true;
@@ -1831,8 +1906,14 @@ std::uint32_t write_header(const SimulationSession& session,
     put_u32(header.data(), 36, world.width());
     put_u32(header.data(), 40, world.height());
     put_u32(header.data(), 44, cell_count);
-    put_u32(header.data(), 48, 2);
-    put_u32(header.data(), 52, 2);
+    std::uint32_t input_schema = 2;
+    std::uint32_t output_schema = 2;
+    if (snapshot_schema_versions(session, input_schema, output_schema) !=
+        SnapshotError::None) {
+        return 0;
+    }
+    put_u32(header.data(), 48, input_schema);
+    put_u32(header.data(), 52, output_schema);
     put_u16(header.data(), 56, 0);
     put_u8(header.data(), 58,
            static_cast<std::uint8_t>(config.log_level));

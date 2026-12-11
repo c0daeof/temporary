@@ -1062,3 +1062,113 @@ TEST(snapshot_noexcept_restore_contract) {
                   "snapshot_restore must be noexcept");
     CHECK(true);
 }
+
+namespace {
+
+struct CountingSink {
+    std::size_t calls = 0;
+
+    static bool write(void* context, const void*, std::size_t) noexcept {
+        auto* sink = static_cast<CountingSink*>(context);
+        ++sink->calls;
+        return true;
+    }
+};
+
+SnapshotError measure_session(const SimulationSession& session) {
+    std::uint64_t size = 0;
+    return nw::snapshot_measure(session, size);
+}
+
+SnapshotError write_session(const SimulationSession& session,
+                            CountingSink& sink) {
+    nw::SnapshotSink out{};
+    out.context = &sink;
+    out.write = &CountingSink::write;
+    return nw::snapshot_write(session, out);
+}
+
+void reject_nonrepresentable(SimulationSession& session) {
+    const std::uint64_t hash_before = session.state_hash();
+    CHECK(measure_session(session) == SnapshotError::SchemaMismatch);
+    CHECK_EQ(session.state_hash(), hash_before);
+
+    CountingSink sink;
+    CHECK(write_session(session, sink) == SnapshotError::SchemaMismatch);
+    CHECK_EQ(sink.calls, 0U);
+    CHECK_EQ(session.state_hash(), hash_before);
+}
+
+} // namespace
+
+TEST(snapshot_v2_rejects_active_item_slot_128) {
+    SimulationSession session;
+    create_session(session);
+    nw::World& world =
+        nw::SimulationTestAccess::world_mut(
+            nw::SimulationSessionTestAccess::simulation(session));
+    nw::WorldTestAccess::set_item_state(world, 128, 1);
+    reject_nonrepresentable(session);
+}
+
+TEST(snapshot_v2_rejects_late_active_item_slot) {
+    SimulationSession session;
+    create_session(session);
+    nw::World& world =
+        nw::SimulationTestAccess::world_mut(
+            nw::SimulationSessionTestAccess::simulation(session));
+    nw::WorldTestAccess::set_item_state(world, nw::kMaxItems - 1, 1);
+    reject_nonrepresentable(session);
+}
+
+TEST(snapshot_v2_rejects_active_neuron_slot_96) {
+    SimulationSession session;
+    create_session(session);
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(session.tick().ok());
+    nw::NeuralController& controller =
+        nw::SimulationSessionTestAccess::controller(session);
+    nw::Network& network =
+        nw::NeuralControllerTestAccess::network(controller, 0);
+    nw::NetworkTestAccess::neuron(network, 96).id =
+        nw::NeuronId{96, 1};
+    reject_nonrepresentable(session);
+}
+
+TEST(snapshot_v2_rejects_late_active_neuron_slot) {
+    SimulationSession session;
+    create_session(session);
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(session.tick().ok());
+    nw::NeuralController& controller =
+        nw::SimulationSessionTestAccess::controller(session);
+    nw::Network& network =
+        nw::NeuralControllerTestAccess::network(controller, 0);
+    nw::NetworkTestAccess::neuron(network,
+                                  nw::kMaxNeuronsPerNetwork - 1).id =
+        nw::NeuronId{static_cast<std::uint16_t>(
+                         nw::kMaxNeuronsPerNetwork - 1),
+                     1};
+    reject_nonrepresentable(session);
+}
+
+TEST(snapshot_v2_schema3_default_roundtrip) {
+    SimulationSession source;
+    create_session(source);
+    OrganismId id{};
+    CHECK(source.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(source.tick().ok());
+
+    const auto bytes = snapshot_bytes(source);
+    SnapshotInfo info{};
+    CHECK(validate_bytes(bytes, &info) == SnapshotError::None);
+    CHECK_EQ(info.input_schema_version, 3U);
+    CHECK_EQ(info.output_schema_version, 3U);
+
+    SimulationSession target;
+    CHECK(restore_bytes(bytes, target) == SnapshotError::None);
+    CHECK_EQ(target.state_hash(), source.state_hash());
+    CHECK(snapshot_bytes(target) == bytes);
+}

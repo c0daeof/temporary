@@ -318,8 +318,8 @@ TEST(snapshot_write_header_crc_and_footer) {
     CHECK_EQ(read_u32(sink.bytes, v2::kHeightOffset), 32U);
     CHECK_EQ(read_u32(sink.bytes, v2::kCellCountOffset),
              static_cast<std::uint32_t>(cells));
-    CHECK_EQ(read_u32(sink.bytes, v2::kInputSchemaOffset), 2U);
-    CHECK_EQ(read_u32(sink.bytes, v2::kOutputSchemaOffset), 2U);
+    CHECK_EQ(read_u32(sink.bytes, v2::kInputSchemaOffset), 3U);
+    CHECK_EQ(read_u32(sink.bytes, v2::kOutputSchemaOffset), 3U);
     CHECK_EQ(read_u16(sink.bytes, v2::kFactoryKindOffset), 0U);
     CHECK_EQ(read_u64(sink.bytes, v2::kFactorySeedOffset), 0ULL);
     CHECK_EQ(read_u64(sink.bytes, v2::kConfigSeedOffset), 1ULL);

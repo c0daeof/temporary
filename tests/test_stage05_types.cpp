@@ -255,3 +255,52 @@ TEST(simulation_seed_is_preserved) {
     CHECK_EQ(simulation.seed(), same.seed());
     CHECK_EQ(simulation.state_hash(), same.state_hash());
 }
+
+TEST(plant_state_unknown_values_are_rejected) {
+    Plant free{};
+    CHECK(nw::plant_is_valid(free, nw::kDefaultFloraTuning));
+
+    Plant retired{};
+    retired.state = PlantState::Retired;
+    retired.generation = 0xFFFFFFFFU;
+    CHECK(nw::plant_is_valid(retired, nw::kDefaultFloraTuning));
+
+    Plant unknown = free;
+    unknown.state = static_cast<PlantState>(99);
+    CHECK(!nw::plant_is_valid(unknown, nw::kDefaultFloraTuning));
+
+    Plant unknown_bad_payload = make_species_a();
+    unknown_bad_payload.state = static_cast<PlantState>(99);
+    CHECK(!nw::plant_is_valid(unknown_bad_payload,
+                              nw::kDefaultFloraTuning, 100));
+}
+
+TEST(flora_tuning_invalid_species_count_is_safe) {
+    nw::FloraTuning tuning = nw::kDefaultFloraTuning;
+    tuning.species_count = 0;
+    CHECK(!nw::flora_tuning_is_valid(tuning));
+    Plant plant = make_species_a();
+    CHECK(!nw::plant_is_valid(plant, tuning, 100));
+
+    tuning.species_count =
+        static_cast<std::uint8_t>(tuning.species.size() + 1);
+    CHECK(!nw::flora_tuning_is_valid(tuning));
+    CHECK(!nw::plant_is_valid(plant, tuning, 100));
+}
+
+TEST(plant_species_index_bounds) {
+    const Plant a = make_species_a();
+    CHECK(nw::plant_is_valid(a, nw::kDefaultFloraTuning, 100));
+
+    Plant b = a;
+    b.species = 1;
+    b.biomass_milli = 27000;
+    b.max_biomass_milli = 63000;
+    b.segments[1].remaining_tissue_milli = 9000;
+    b.segments[2].remaining_tissue_milli = 9000;
+    CHECK(nw::plant_is_valid(b, nw::kDefaultFloraTuning, 100));
+
+    Plant invalid = a;
+    invalid.species = 2;
+    CHECK(!nw::plant_is_valid(invalid, nw::kDefaultFloraTuning, 100));
+}
