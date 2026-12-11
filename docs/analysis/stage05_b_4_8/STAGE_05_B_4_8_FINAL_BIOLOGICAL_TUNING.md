@@ -16,11 +16,12 @@ for:
 - M1 evidence limits;
 - Stage 05-B implementation readiness.
 
-This audit does not freeze any new numeric tuning value. Previously frozen
-architectural constraints remain in force, including the maximum of 8 active
-segments including Root. Stage 05-B Phase 0 separately freezes Uniform counter
-persistence in Snapshot v3; no numeric tuning status is changed. User approval
-remains required for new numeric or OPEN-policy decisions.
+This historical audit did not freeze new numeric tuning values at B.4.8 time.
+Stage 05-B Phase 0 froze Uniform counter persistence; Phase 0.1 later froze
+Bite250, Species A/B values, rates, thresholds, new-plant deferral, stalled
+Snapshot acceptance and no-consumer A/B baselines. Experimental results and
+CSV remain unchanged. Previously frozen architectural constraints remain in
+force, including maximum 8 active segments including Root.
 
 ## 2. Sources and evidence inventory
 
@@ -89,11 +90,11 @@ Interpretation:
   are not a direct quality metric.
 - Missing: real Eat action cost, chewing/handling time, real Controller/Brain.
 
-Status/recommendation:
+Status/recommendation at B.4.8 time (historical; later superseded for Bite250):
 
-- Bite250: **PROPOSAL**, confidence medium-low.
+- Bite250: **PROPOSAL**, confidence medium-low; Phase 0.1 later FROZEN it.
 - Bite500: **OPEN** sensitivity only; not selected.
-- Do not freeze either without user approval.
+- Bite500 remains unselected; it is not a working value.
 
 ## 4. Species A/B
 
@@ -141,7 +142,8 @@ A and B cannot be compared only by absolute biomass or segment count:
   tissue but fewer completed repairs in the current matrix.
 - These are model differences, not validated Core ecology.
 
-Status: A and B parameter sets remain **OPEN** candidates. Confidence:
+Status at B.4.8 time: A and B parameter sets were **OPEN** candidates; Phase
+0.1 later FROZEN the values below. Historical confidence:
 low-medium. Keep as candidates; no evidence justifies a replacement set now.
 
 ## 5. Growth and Regeneration
@@ -175,7 +177,8 @@ Evidence:
   remains OPEN.
 - B reaches 8 active segments at maturity; no spare segment slot.
 
-Status: Growth/Regen rules FROZEN; numeric rates **OPEN**. Need Core soak and
+Status at B.4.8 time: Growth/Regen rules FROZEN; numeric rates **OPEN**. Phase
+0.1 later FROZEN rates; Core soak still required. Historical note:
 regen partial/stall experiments.
 
 ## 6. Environment thresholds
@@ -213,9 +216,10 @@ Implications:
 - Runtime thresholds: require Snapshot v4/layout, hash/config/validation
   changes; not compatible with current v3.
 
-Recommendation: **Option A compile-time constants** for first 05-B, with
-thresholds 14000/22000/450, confidence medium-high structural and low
-ecological. Final policy remains **OPEN** for the user.
+Recommendation at B.4.8 time: **Option A compile-time constants** for first
+05-B, with thresholds 14000/22000/450, confidence medium-high structural and
+low ecological. Phase 0.1 later FROZEN Option A and these values; the
+historical recommendation is retained, but the policy is no longer OPEN.
 
 ## 7. M1 evidence and limitations
 
@@ -266,27 +270,30 @@ Summary:
 | PLANTS v3 layout | FROZEN | no layout change |
 | Max active segments8 | FROZEN | implement |
 | Focus test policies | FROZEN test-only | not biology |
-| Bite250 | PROPOSAL | reference candidate |
+| Bite250 | FROZEN | Phase 0.1: global 250; Bite500 sensitivity only |
 | Bite500 | OPEN | sensitivity only |
-| Species A/B values | OPEN | keep candidates |
-| Initial composition | PROPOSAL | keep candidates |
-| Max biomass/tissue/nutrition | OPEN | keep candidates |
-| Growth rate A/B | OPEN | keep candidates |
-| Regen rate A/B | OPEN | keep candidates |
-| Threshold values | OPEN | 14000/22000/450 candidates |
-| Threshold policy A/B | OPEN | Option A recommended |
+| Species A/B values | FROZEN | Phase 0.1: values in STAGE_05_DESIGN §3.1.1 |
+| Initial composition | FROZEN | Phase 0.1: A 1R+1S+1L; B 1R+1S+2L |
+| Max biomass/tissue/nutrition | FROZEN | Phase 0.1: A 24000/6000/2500; B 63000/9000/2000 |
+| Growth rate A/B | FROZEN | Phase 0.1: A8/B4 |
+| Regen rate A/B | FROZEN | Phase 0.1: A40/B20 |
+| Threshold values | FROZEN | Phase 0.1: T14000..22000, H>=450 |
+| Threshold policy A/B | FROZEN | Phase 0.1: Option A compile-time; no runtime v3 tuning |
 | Day cycle/precipitation | OPEN | keep candidates |
 | Real target selection | OPEN | Controller/Brain |
 | Uniform counter persistence | FROZEN | Phase 0; SIMULATION +87 u32; record 91 B; SIMULATION 3104 B |
 | Stable slots | BLOCKED | no v3 tombstone |
-| New plants during Flora | OPEN | separate decision |
-| Additional Snapshot validation | OPEN | no v3 layout change |
+| New plants during Flora | FROZEN | Phase 0.1: register/occupy now; process next Flora tick |
+| Additional Snapshot validation | FROZEN | Phase 0.1: stalled damaged state accepted |
 | No-free A/B consumer baseline | OPEN | additional experiment |
+| No-consumer A/B Core baselines | FROZEN | Phase 0.1: mandatory and separate from consumer runs |
 | Core v3 capacity/runtime | BLOCKED | implementation work |
 | Core verification | BLOCKED | after implementation |
 
-No PROPOSAL was promoted to FROZEN. Uniform counter persistence is FROZEN by
-the separate Stage 05-B Phase 0 documentation decision.
+Phase 0.1 promoted Bite250 and initial composition from PROPOSAL to FROZEN and
+also froze the approved A/B values, rates, thresholds, new-plant deferral and
+stalled Snapshot acceptance. Uniform counter persistence is FROZEN by the
+separate Stage 05-B Phase 0 documentation decision.
 
 ### 8.1 Uniform counter v3 persistence (FROZEN)
 
@@ -324,18 +331,20 @@ organism-slot state, not Plant or Desktop state. Snapshot validation requires
 - Compact lifecycle, Uniform formula and counter persistence, Growth/Regeneration
   mechanics, spatial rules, death/discard, PLANTS v3 layout and max8, as
   parameterized components.
-- Core conformance tests for these FROZEN rules.
+- Bite250, Species A/B values, rates, thresholds, new-plant deferral and
+  stalled Snapshot acceptance, now FROZEN by Phase 0.1.
+- Core conformance tests and independent A/B no-consumer baselines for these
+  FROZEN rules.
 - Viewer data paths showing real Plant state.
 
 ### Requires user decision before implementation
 
-- Bite 250/500.
-- Species A/B numeric values.
-- Growth/regen rates, tissue caps, initial biomass, nutrition.
-- Environment threshold policy and numeric values.
+- Bite500 sensitivity use.
+- Day-cycle/precipitation tuning.
 - Real Controller target selection if Stage 05-B is expected to be autonomous.
 - Stable-slot rejection/acceptance.
-- New-plant-in-Flora policy and Snapshot validation/stalled-state policy.
+- No-free-cell A/B consumer baseline experiment.
+- Whether Stage 05-B is an autonomous demo or a parameterized resource demo.
 
 ### After Core exists
 
@@ -385,7 +394,8 @@ No fake biological animation; no separate client-side plant simulation.
 
 ## 10. Final recommendations and OPEN decisions
 
-Recommendations (not FROZEN):
+Historical B.4.8 recommendations (not FROZEN at that time; superseded by the
+later explicit Stage 05-B approvals):
 
 - Bite: **250** reference candidate, medium-low.
 - Species A/B: keep current candidates, low-medium.
@@ -394,17 +404,21 @@ Recommendations (not FROZEN):
 - Threshold policy: Option A compile-time constants, medium-high structural;
   values low confidence.
 
-User approvals required:
+Phase 0.1 later FROZEN the above values/decisions. The historical confidence
+labels and experiment results remain as recorded.
 
-1. Bite 250 vs500.
-2. Species A/B parameters.
-3. Growth/regen rates, tissue caps, initial biomass, nutrition.
-4. Environment threshold policy/values.
-5. Real organism target selection/Controller.
-6. Stable slots.
-7. New plants during Flora.
-8. Additional Snapshot validation/stalled state.
-9. Whether Stage 05-B is an autonomous demo or a parameterized resource demo.
+User approvals still required:
+
+1. Bite500 sensitivity use.
+2. Day-cycle/precipitation tuning.
+3. Real organism target selection/Controller.
+4. Stable slots.
+5. No-free-cell A/B consumer baseline experiment.
+6. Whether Stage 05-B is an autonomous demo or a parameterized resource demo.
+
+Phase 0.1 already approved Bite250, Species A/B values, initial composition,
+growth/regen rates, thresholds, new-plant deferral and stalled Snapshot
+acceptance; those are no longer user-approval items.
 
 Stage 05-B implementation must not begin until the above is explicitly decided
 or explicitly deferred.

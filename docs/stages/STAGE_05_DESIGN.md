@@ -3,10 +3,10 @@
 **Статус:** ARCHITECTURE FREEZE WITH OPEN BIOLOGICAL DECISIONS
 (documentation-only). Архитектурные решения и явно перечисленные FROZEN
 правила зафиксированы; часть биологических механик и tuning остаются
-OPEN/PROPOSAL. Stage 05-B Phase 0 (documentation-only specification sync)
-завершён; независимый аудит ожидается. Документ не означает окончательное
-утверждение всех деталей Stage 05. Реализация Stage 05-B не начата; commit не
-создавался.
+OPEN/PROPOSAL. Stage 05-B Phase 0 и Phase 0.1 (documentation-only
+specification sync) завершены; независимый аудит ожидается. Документ не
+означает окончательное утверждение всех деталей Stage 05. Реализация Stage
+05-B не начата; commit не создавался.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
@@ -139,6 +139,46 @@ increase = 148384 - 136096 = 12288 B
 - `plant_edible`/Eat используют `available = min(plant.biomass,
   segment.remaining_tissue)`. Отдельного segment.health нет.
 
+### 3.1.1 FROZEN species, bite and thresholds (Phase 0.1)
+
+Утверждённые значения Stage 05-B:
+
+| Параметр | Species A | Species B |
+|---|---:|---:|
+| `max_biomass_milli` | 24000 | 63000 |
+| `max_segment_tissue_milli` | 6000 | 9000 |
+| `nutrition_per_1000_biomass_milli` | 2500 | 2000 |
+| `growth_rate_milli` | 8 | 4 |
+| `regen_rate_milli` | 40 | 20 |
+| initial biomass | 12000 | 27000 |
+| initial structure | 1 Root + 1 Stem + 1 Leaf | 1 Root + 1 Stem + 2 Leaf |
+
+Suitability thresholds:
+
+| Threshold | Value | Storage |
+|---|---:|---|
+| temperature minimum | 14000 | compile-time Core constant |
+| temperature maximum | 22000 | compile-time Core constant |
+| humidity minimum | 450 | compile-time Core constant |
+
+Temperature range считается включительно (`14000..22000`), humidity —
+`humidity >= 450`. Thresholds не являются `EnvironmentTuning`, не
+сериализуются в Snapshot и не являются runtime/Snapshot fields.
+
+Общие FROZEN-решения:
+
+- Species count = 2; значения A/B выше не менять без отдельного решения.
+- `kPlantBiteBiomassMilli = 250`. Bite500 остаётся только sensitivity-run,
+  не рабочим значением.
+- Initial biomass равна сумме ткани начальных сегментов; Root tissue = 0.
+- Максимум 8 active segments включая Root; максимум тканесодержащих
+  сегментов — 7.
+- Temperature suitability: `14000..22000` включительно.
+- Humidity suitability: `>= 450`.
+- Suitability thresholds — compile-time константы Core; не
+  `EnvironmentTuning`, не Snapshot fields и не входят в Snapshot state как
+  runtime-поля.
+
 ### 3.2 Eat formula (окончательная)
 
 ```text
@@ -150,7 +190,8 @@ nutrition = milli_mul_div(bite, species.nutrition_per_1000_biomass, 1000)
 organism.energy = clamp(organism.energy + nutrition, 0, max_energy)
 ```
 
-- Всё integer-only; `kPlantBiteBiomassMilli` provisional `500`.
+- Всё integer-only; `kPlantBiteBiomassMilli = 250` (FROZEN).
+- Bite500 — только sensitivity-run, не рабочее значение.
 - Если `bite == 0` — no-op без action cost (basal всё равно).
 - Item из съеденной ткани не создаётся; питание только через Eat.
 - **Seed/Spore не участвуют** в этом пути (Material, несъедобны).
@@ -172,26 +213,29 @@ FROZEN:
   согласно утверждённому tick order (§5.4, §9).
 - Отдельного `plant.health` нет; biomass/tissue bounds — §3.1, §8.7.
 
-OPEN / PROPOSAL (не утверждено; B.4.2 model — только PROPOSAL):
+**FROZEN Growth/Regeneration contract** (полные правила:
+`STAGE_05_B_4_4_4_BIOLOGICAL_CONTRACT.md` §5A):
 
-- точное назначение `growth_rate_milli` и `regen_rate_milli`;
-- взаимоисключение Growth и Regeneration;
-- порядок определения повреждения и выбора Growth/Regeneration;
-- порядок восстановления Stem/Leaf;
-- regeneration budget и его перенос между ticks;
-- увеличивает ли Regeneration biomass и каким образом;
-- как Growth изменяет biomass и/или tissue существующих сегментов;
-- создание новых сегментов, их тип и количество за tick;
-- требования к biomass headroom и свободной adjacent cell;
-- поведение при отсутствии свободной adjacent cell;
-- поведение при невозможности восстановления из-за отсутствия biomass
-  headroom;
-- считается ли удаление полностью съеденного Leaf повреждением для выбора
-  Growth/Regeneration.
+- Growth и Regeneration взаимоисключающие.
+- Любой повреждённый Stem/Leaf блокирует Growth, независимо от возможности
+  восстановления.
+- Regeneration выбирается при наличии повреждения; порядок: повреждённые Stem
+  по возрастанию Compact index, затем повреждённые Leaf.
+- Восстановление последовательное; частично восстановленный сегмент
+  сохраняет приоритет; остаток `regen_rate` сгорает и не переносится.
+- Regeneration увеличивает tissue и biomass на одну и ту же величину из
+  внешнего Environment intake; Growth reserve не используется.
+- После полного восстановления Growth в том же Flora tick не запускается;
+  Growth возможен на следующем подходящем Flora tick.
+- `biomass==max_biomass` при повреждённых Stem/Leaf — допустимое состояние;
+  regeneration может быть заблокирована нулевым biomass headroom.
+- Growth: внешний intake, reserve, не более одного полного сегмента за tick;
+  частичные сегменты запрещены; Stem создаётся при `stem_count<2 &&
+  leaf_count>=2`, иначе Leaf.
+- При отсутствии свободной adjacent cell reserve сохраняется; Growth
+  повторяется на следующем подходящем tick.
 
-Эти детали требуют отдельного решения пользователя и согласованной редакции
-§3.3; они не являются действующим правилом только потому, что перечислены
-здесь. Ссылки: §3.1, §5.4, §8.3.4, §8.7, §9, §14.
+Ссылки: §3.1, §5.4, §8.3.4, §8.7, §9, §14.
 
 ### 3.4 Конфликты и порядок
 
@@ -474,10 +518,17 @@ Environment = f(seed_, tick_count_, EnvironmentTuning)
   (milli-°C), `humidity_milli i32` (0..1000), `precipitation_milli u16`
   (0..1000). Integer triangle/periodic functions + stateless event hash
   (§8.8) для осадков; без FP.
-- Provisional `EnvironmentTuning` (tunable): `day_cycle_ticks=6000`,
+- `EnvironmentTuning` (`day_cycle_ticks=6000`,
   `temperature_base_milli=18000`, `temperature_amplitude_milli=5000`,
   `humidity_base_milli=550`, `humidity_amplitude_milli=150`,
-  `precipitation_period_ticks=9000`, `precipitation_intensity_milli=300`.
+  `precipitation_period_ticks=9000`, `precipitation_intensity_milli=300`);
+  эти amplitudes/periods/intensity остаются tuning, thresholds — нет.
+- **FROZEN suitability thresholds** (compile-time Core constants):
+  temperature `14000..22000` включительно, humidity `>=450`. Они не входят в
+  `EnvironmentTuning`, не сериализуются в Snapshot и не являются runtime
+  tuning; Snapshot v3 и state hash не содержат отдельных threshold fields.
+- Suitability определяется из derived temperature/humidity; при unsuitable
+  Environment Growth и Regeneration не выполняются.
 - Output ranges: `day_phase 0..999`, `temperature_milli
   −1,000,000..1,000,000`, `humidity_milli 0..1000`,
   `precipitation_milli 0..1000`.
@@ -501,8 +552,10 @@ Environment = f(seed_, tick_count_, EnvironmentTuning)
   Детали — §8.7/§8.8.
 - `EnvironmentTuning` и `FloraTuning` сохраняются в Snapshot v3 (секция
   SIMULATION) и входят в state hash; Environment state — производное.
-- Влияние на биологию — через plant/fungus growth thresholds/rates; exact
-  coefficients tunable.
+- Влияние на биологию — через plant/fungus growth/regen rates и FROZEN
+  suitability thresholds. Suitability thresholds не tuning; day-cycle и
+  precipitation amplitudes/periods/intensity остаются tuning для будущих
+  этапов.
 
 ## 7. ItemKind: категории, decay, eat, germination
 
@@ -1052,6 +1105,11 @@ kControllerOffset(C)    = 17160 + C
   Empty; no body/ground Item on Plant; duplicate/overlay mismatch rejected;
   item kinds; schema3; tuning valid; counter canonical (Active any u32;
   Free/Retired 0); v2 rejection; atomic staging/swap.
+- Stalled damaged state: `biomass_milli == max_biomass_milli` while one or
+  more remaining Stem/Leaf have `remaining_tissue_milli <
+  max_segment_tissue_milli` is **valid** and must be accepted by Snapshot
+  validation. Regeneration may remain selected but make no progress because
+  biomass headroom is zero; this is not corruption and not a parse error.
 - State hash: `Simulation::state_hash` (v3) includes seed, tick, tuning,
   Plant registry/overlay and, for each active organism slot, the
   `uniform_attempt_counter` after the existing inventory fields. Free/Retired
@@ -1170,7 +1228,7 @@ Retired generation = 0xFFFFFFFF.
 
 | Field | Type | Range / default |
 |---|---|---|
-| Flora `bite_biomass_milli` | i32 | 1..65535 (provisional 500) |
+| Flora `bite_biomass_milli` | i32 | `250` (FROZEN Stage 05-B); Bite500 only sensitivity |
 | Flora `seed_viability_loss_per_tick_milli` | i32 | 0..1000 (creation default; per-item effective stored in ItemValue.decay_per_tick) |
 | Flora `seed_germination_rate_q8` | u16 | 0..256 (Q8.8 probability) |
 | Flora `species_count` | u8 | =2 |
@@ -1192,6 +1250,10 @@ Retired generation = 0xFFFFFFFF.
 | Fungi species `max_segments` | u16 | 1..16 |
 | Fungi species `growth/regen_rate_milli` | i32 | 0..65535 (effective source) |
 | Fungi species `max_vitality_milli` | u16 | 1..65535 |
+
+Диапазоны выше — validation bounds. Утверждённые Stage 05-B defaults для
+Species A/B, bite и rates зафиксированы в §3.1.1 и не являются свободной
+балансировкой.
 
 Все tuning-значения валидируются до использования/сериализации; out-of-range →
 `InvalidArgument`/`InvalidSnapshot` без частичного применения. Численные
@@ -1449,6 +1511,10 @@ base=980, cycle=2 tick1 → 1080 → **1000**; base=20 tick0 → −80 → **0**
     - если flora occupancy изменилась → один существующий `World::stabilize()`
       после overlay update и до Physiology (Soil падает в освобождённые Plant-
       клетки; body/Items на Plant-клетках невозможны по validation/growth).
+    - новые растения, созданные во время Flora, регистрируются и немедленно
+      занимают клетки; их occupancy сразу видна остальным растениям, но сами
+      они не обрабатываются в текущем Flora tick. Первая обработка — следующий
+      подходящий Flora tick.
 11. **Physiology.**
 12. **Death marking.**
 13. **Removal** (death inventory), ascending organism slot:
@@ -1576,28 +1642,34 @@ change; (3) один Flora stabilize после Flora update при overlay chan
 - Desktop: full view/stats/selection/deterministic capture.
 - Windows: runnable package, long-run stability, evidence.
 
-## 14. Tunable biological parameters (без изменения архитектуры)
+## 14. FROZEN Stage 05-B values and remaining tuning
 
-Можно менять, не меняя формат/контракты (после фиксации defaults):
-- concrete values для двух plant species (species_count=2 fixed для v3);
-- per-species `max_biomass_milli`, `max_segment_tissue_milli`,
-  `nutrition_per_1000_biomass_milli`;
-- `bite_biomass_milli` (global);
-- plant growth/regen rates, leaf/stem thresholds;
-- seed/spore **creation-default** viability loss (после создания effective
-  value — ItemValue.decay_per_tick; global не переопределяет существующие
-  Items) и global germination/spread rates (species overrides отсутствуют);
-- fungi species `growth/regen_rate_milli` (effective source); global
-  `mycelium_growth/regen_rate_milli` reserved 0 — не tunable;
-- environment amplitudes/periods/intensity (output clamp §8.7;
-  precipitation — детерминированная period/phase модель);
-- biological suitability thresholds — **OPEN**: either (A) compile-time Core
-  constants (14000/22000/450, not runtime-tunable and not serialized) or
-  (B) persistent runtime tuning requiring a Snapshot format revision (v4).
-  In v3 they are not `EnvironmentTuning` fields and are not part of Snapshot or
-  state hash under option A.
+FROZEN by Stage 05-B (details §3.1.1):
+
+- Species A/B parameter sets;
+- initial A/B structure and initial biomass;
+- `kPlantBiteBiomassMilli = 250`;
+- plant growth/regen rates;
+- Growth/Regeneration contract;
+- suitability thresholds `14000..22000` and `>=450` as compile-time Core
+  constants, not `EnvironmentTuning`, not Snapshot fields, not runtime tuning.
+
+Bite500 remains a sensitivity configuration only. It is not a working value
+and does not replace Bite250.
+
+Remaining tunable values (не входят в перечисленные выше утверждённые
+решения):
+
+- seed/spore **creation-default** viability loss and global
+  germination/spread rates; после создания effective value —
+  `ItemValue.decay_per_tick` (global не переопределяет существующие Items);
+- fungi species growth/regen rates and future fungi tuning; global
+  `mycelium_growth/regen_rate_milli` reserved 0;
+- environment day-cycle/precipitation amplitudes, periods and intensity
+  (output clamp §8.7; precipitation model fixed), но не suitability thresholds;
 - Q8.8-пороги germination/spread (алгоритм hash §8.8 фиксирован);
-- demo initial plant counts/распределение (если не меняет capacity/format).
+- demo initial plant counts/распределение, если это не меняет capacity/format
+  и не заменяет утверждённое начальное placement-правило.
 
 Не являются свободно tunable без изменения архитектуры/формата:
 `kNeuralInputChannels`, schema counts, `kMaxNeuronsPerNetwork`,
@@ -1605,8 +1677,8 @@ change; (3) один Flora stabilize после Flora update при overlay chan
 layouts, section format, ItemKind enum, overlay layout, required structural
 segment rules, stateless event hash (§8.8: algorithm, constants, domain tags,
 field order, Q8.8 mapping), precipitation period/phase model, and the
-biological-threshold policy until A/B is approved (A requires Core constants;
-B requires a v4 layout revision).
+compile-time suitability thresholds. Runtime threshold tuning requires v4;
+it must not be added to v3.
 
 ## 15. Оставшиеся открытые вопросы
 
@@ -1616,16 +1688,19 @@ B requires a v4 layout revision).
 `kMaxFungi=32`, `kMaxMyceliumSegments=16`, `kMaxItems=256`. Их изменение
 меняет формат Snapshot/память и поэтому не является свободной балансировкой.
 
-Открытыми остаются численные значения tuning из §14 и отдельная threshold policy:
-1. Species stats: `max_biomass_milli`, `max_segment_tissue_milli`;
-2. `kPlantBiteBiomassMilli`, `nutrition_per_1000_biomass`;
-3. plant growth/regen rates, leaf/stem thresholds; fungi species
-   growth/regen rates; seed/spore creation-default viability loss and
-   germination/spread rates (global; species overrides absent);
-4. environment amplitudes/periods/intensity (output clamped; precipitation
-   model fixed); biological suitability thresholds are a separate **OPEN**
-   policy (A compile-time constants / B v4 persistent tuning), not v3 tuning.
-5. demo-распределение растений (в пределах capacity, без изменения формата).
+Открытыми остаются:
+
+1. Day-cycle/precipitation amplitudes, periods and intensity (suitability
+   thresholds уже FROZEN как compile-time constants).
+2. Seed/spore viability/germination and Fungi tuning; Fungi mechanics are
+   05-D.
+3. Real organism target selection/Controller.
+4. Stable slots/tombstones under v3.
+5. New-plant-in-Flora behavior beyond the FROZEN scheduling rule (deferred
+   processing); future reproduction belongs to 05-C.
+6. No-free-cell A/B consumer baseline (additional experiment; distinct from
+   the mandatory no-consumer baselines).
+7. Demo initial plant counts/distribution.
 
 Windows-сценарии/screenshots — планирование доказательств, не архитектурные
 альтернативы; уточняются при реализации каждого подэтапа.
@@ -1649,10 +1724,20 @@ categories, eating model, capacities) больше не открыты: они �
 6. Environment derived из seed/tick/tuning; tuning сохранён/хэширован; без
    wall-clock/RNG.
 7. Fixed-capacity, integer-only, no hot-path allocation; MCU-compatible.
-8. Каждый подэтап: Viewer, screenshots, Windows package/Runtime acceptance.
-9. Core tests, Clang, ASan/UBSan, MinGW, Windows package, `git diff --check`.
+8. Growth/Regeneration: взаимоисключающие режимы; любой повреждённый
+   Stem/Leaf блокирует Growth; после полного восстановления остаток сгорает,
+   Growth начинается не раньше следующего подходящего Flora tick; stalled
+   `biomass==max` + damage принимается Snapshot validation.
+9. Новые растения во Flora: occupancy немедленно, первая обработка — следующий
+   Flora tick.
+10. Обязательны независимые no-consumer Core baselines для Species A и B;
+    consumer runs выполняются отдельно и не заменяют baselines.
+11. Каждый подэтап: Viewer, screenshots, Windows package/Runtime acceptance.
+12. Core tests, Clang, ASan/UBSan, MinGW, Windows package, `git diff --check`.
 
 ## 17. Следующий шаг
 
-Согласовать численные tuning-значения §14/§15, затем начать 05-B. Реализацию
-не начинать до отдельного подтверждения.
+Численные значения Species A/B, Bite250, Growth/Regeneration и suitability
+thresholds синхронизированы и FROZEN. Открытые вопросы §15 не меняют эти
+значения. Реализацию 05-B не начинать до независимого аудита и отдельного
+подтверждения.

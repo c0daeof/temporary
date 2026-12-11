@@ -292,6 +292,12 @@ validated in Core.
 Counter persistence is no longer open: Stage 05-B Phase 0 FROZEN the
 SIMULATION organism counter (`u32` at +87; record 91 B; SIMULATION 3104 B).
 
+**Phase 0.1 note:** Bite250, Species A/B parameter sets, initial composition,
+growth/regen rates, suitability threshold policy/values, new-plant Flora
+deferral, stalled damaged Snapshot acceptance and mandatory no-consumer A/B
+baselines were later approved by the user and are FROZEN in the current design.
+The list above is historical as of B.4.6; analytical results were not changed.
+
 ## 10. Limitations and experiments that would reduce uncertainty
 
 Material limitations:

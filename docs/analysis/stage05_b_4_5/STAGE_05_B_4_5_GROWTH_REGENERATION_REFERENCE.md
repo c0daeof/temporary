@@ -265,6 +265,13 @@ Consequences of the new rules:
 - Additional Snapshot validation, if required.
 - Stalled damaged state policy.
 
+**Phase 0.1 note:** Bite250, Species A/B values, initial composition,
+growth/regen rates, suitability threshold policy/values, new-plant Flora
+deferral and stalled damaged Snapshot acceptance were later approved by the
+user and are FROZEN in the current design. Mandatory independent no-consumer
+A/B Core baselines are also FROZEN and separate from consumer runs. The list
+above is historical as of B.4.5; experimental results were not changed.
+
 ## 10. Reproducibility and artifacts
 
 Created by this stage:

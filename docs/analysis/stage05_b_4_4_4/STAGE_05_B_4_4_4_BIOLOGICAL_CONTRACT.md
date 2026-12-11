@@ -1,5 +1,12 @@
 # Stage 05-B.4.4.4 — Biological Contract Decision and Freeze
 
+> **Phase 0.1 update (documentation-only):** Bite250, Species A/B parameter
+> values, initial segment composition, growth/regen rates, suitability
+> thresholds, new-plant Flora deferral, stalled Snapshot acceptance and
+> no-consumer A/B baselines were later approved by the user. Decision tables
+> below are synchronized to that approval. Historical experimental results
+> and CSVs were not changed.
+
 **Status:** analytical contract; no Stage 05-B implementation.
 **Reference model:** M1-REF-1.3 (Compact primary).
 **Source evidence:** `docs/analysis/stage05_b_4_4_3/STAGE_05_B_4_4_3_REFERENCE_MODEL.md`,
@@ -57,17 +64,17 @@ Limitations:
 | Uniform target formula | **FROZEN** | User-confirmed |
 | Fixed/Same-kind/Any-edible Focus strategies | **FROZEN** (test-only) | Reference methodology only |
 | Real organism target selection | **OPEN** | Controller/Brain responsibility |
-| Bite 250 | **OPEN** | Reference baseline only, not biological constant |
+| Bite 250 | **FROZEN** | Phase 0.1: global `kPlantBiteBiomassMilli=250`; Bite500 sensitivity only |
 | Bite 500 | **OPEN** | Sensitivity run only |
 | Growth/Regeneration exact semantics | **FROZEN** | User-confirmed Stage 05-B.4.5 rules |
 | Spatial placement / conflicts | **FROZEN** | Real-grid contract |
 | Reference mass accounting / death discard | **FROZEN** | M1-REF-2.0 diagnostics only |
-| Segment tissue caps / rates / initial biomass / nutrition | **OPEN** | Tuning |
-| Environment thresholds | **OPEN** | Compile-time vs v4 persistent policy unresolved |
+| Segment tissue caps / rates / initial biomass / nutrition | **FROZEN** | Phase 0.1: values in STAGE_05_DESIGN §3.1.1 |
+| Environment thresholds | **FROZEN** | Phase 0.1: compile-time `14000..22000`, `>=450`; not runtime/Snapshot |
 | Counter persistence across Snapshot restore | **FROZEN** | SIMULATION organism slot +87 u32 LE; record 91 B; SIMULATION 3104 B |
 | Stable slots | **BLOCKED** | No v3 tombstone contract |
-| New plants appearing during Flora | **OPEN** | Requires separate policy |
-| Extra Snapshot validation if rules require it | **OPEN** | Not part of v3 layout |
+| New plants appearing during Flora | **FROZEN** | Phase 0.1: register/occupy immediately; process next Flora tick |
+| Additional Snapshot validation / stalled damaged state | **FROZEN** | Phase 0.1: `biomass==max` with damage is valid; accept on restore |
 
 ## 4. Compact lifecycle contract
 
@@ -291,8 +298,9 @@ else: create Leaf
   counters, not Snapshot fields, and not a production runtime requirement.
 - Discarded mass is a separate flow from Eat consumption and zero-tissue
   removal.
-- `biomass==max_biomass && damaged==true` is a valid state; Regeneration may be
-  blocked by zero biomass headroom, and Growth remains forbidden.
+- `biomass==max_biomass && damaged==true` is valid and must be accepted by
+  Snapshot validation; Regeneration may be blocked by zero biomass headroom,
+  and Growth remains forbidden. This is FROZEN by Phase 0.1.
 - This does not mean Snapshot parser must accept any damaged or otherwise
   invalid state. Additional validation policy remains OPEN.
 
@@ -441,27 +449,29 @@ Restore is staged/atomic and rebuilds derived overlay only after validation.
 | Uniform target formula | Controller contract | **FROZEN** |
 | Focus Fixed/Same-kind/Any-edible | Test methodology | **FROZEN** (test-only) |
 | Real organism target selection | Biology/Controller | **OPEN** |
-| Bite biomass | Tuning | **OPEN** |
+| Bite biomass | Tuning | **FROZEN** (`250`) |
 | Growth/Regeneration exact rules | Architecture | **FROZEN** |
 | Spatial placement/conflicts | Architecture | **FROZEN** |
 | Reference mass/death accounting | Analytical reference | **FROZEN** |
-| Growth rate A/B | Tuning | **OPEN** |
-| Regeneration rate A/B | Tuning | **OPEN** |
-| Segment tissue caps | Tuning | **OPEN** |
-| Initial biomass | Tuning | **OPEN** |
-| Nutrition coefficient | Tuning | **OPEN** |
-| Environment thresholds | Architecture/tuning policy | **OPEN** |
+| Growth rate A/B | Tuning | **FROZEN** (`8/4`) |
+| Regeneration rate A/B | Tuning | **FROZEN** (`40/20`) |
+| Segment tissue caps | Tuning | **FROZEN** (`6000/9000`) |
+| Initial biomass | Tuning | **FROZEN** (`12000/27000`) |
+| Nutrition coefficient | Tuning | **FROZEN** (`2500/2000`) |
+| Environment thresholds | Architecture/tuning policy | **FROZEN** (compile-time) |
 | Counter persistence / Snapshot v3 layout | Persistence policy | **FROZEN** |
 | Stable slots | Lifecycle alternative | **BLOCKED** for v3 |
-| New plants during Flora | Biology | **OPEN** |
-| Extra Snapshot validation | Persistence | **OPEN** |
+| New plants during Flora | Biology | **FROZEN** (deferred processing) |
+| Additional Snapshot validation / stalled damaged state | Persistence | **FROZEN** |
 
-Bite250 is a reference baseline only. Bite500 is a sensitivity run; neither is
-an approved biological constant.
+Bite250 is FROZEN as the working global value (Phase 0.1). Bite500 remains a
+sensitivity run only and is not an approved working value.
 
 ## 10. Core conformance test plan
 
 All tests below are **NOT_IMPLEMENTED** until Stage 05-B implementation.
+Independent no-consumer Core baselines for Species A and B are mandatory and
+must remain separate from consumer scenarios; M1 remains reference only.
 
 | # | Test | Setup | Action | Expected | Invariant | Subsystem |
 |---:|---|---|---|---|---|---|
@@ -642,17 +652,14 @@ checkpoint rows were removed. This is `NOT_VERIFIED_IN_CORE`.
 
 ## 11. Open decisions
 
-1. Decide real organism target selection policy (Controller/Brain).
-2. Decide bite250 vs500 or another value.
-3. Decide tuning values (species parameters, rates, caps, initial biomass,
-   nutrition).
-4. Decide environment threshold policy (compile-time vs v4 persistent).
-5. Decide Stable slots or reject it.
-6. Decide Snapshot rejection of stall state
-   (`biomass==max && sum==biomass && damaged`).
-7. Decide behavior for new plants appearing during Flora update.
-8. Decide whether additional Snapshot validation is required by the new rules,
-   without changing v3 layout.
+Phase 0.1 resolved the formerly open bite, species/tuning, environment-policy,
+new-plant scheduling and stalled-Snapshot items by explicit user approval.
+Remaining open items at this contract level:
+
+1. Real organism target selection policy (Controller/Brain).
+2. Stable slots or rejection under v3.
+3. Future additional Snapshot validation beyond the currently FROZEN rules,
+   only if a later contract requires it (without changing v3 layout).
 
 ## 12. Freeze recommendation
 
@@ -662,8 +669,10 @@ checkpoint rows were removed. This is `NOT_VERIFIED_IN_CORE`.
   future Core conformance tests.
 - **Focus policies:** FROZEN as test-only methodology.
 - **FROZEN** Growth/Regeneration and spatial rules from Stage 05-B.4.5.
-- **Do not freeze** bite, tissue caps, initial biomass, nutrition, species
-  rates/parameter values, or thresholds.
+- **FROZEN by Stage 05-B Phase 0.1:** Bite250, Species A/B parameter sets,
+  initial composition, growth/regen rates, tissue caps, initial biomass,
+  nutrition, suitability thresholds, new-plant Flora deferral and stalled
+  damaged Snapshot acceptance.
 - **Counter persistence and Snapshot v3 counter layout are FROZEN by Stage
   05-B Phase 0.**
 - **Do not choose** Stable slots under current v3.

@@ -5,7 +5,11 @@ Status labels: **VERIFIED**, **PROPOSED**, **OPEN**, **BLOCKED**.
 This report is a historical B.4.4.3 snapshot; it froze no decision at that time.
 Stage 05-B Phase 0 later froze Uniform counter persistence and its v3 layout
 (see B.4.4.4 and B.4.8); those Phase 0 decisions supersede the OPEN/non-persistent
-statements below.
+statements below. Phase 0.1 later approved Bite250, Species A/B parameter
+values, initial composition, growth/regen rates, suitability thresholds,
+new-plant Flora deferral, stalled damaged Snapshot acceptance and mandatory
+no-consumer A/B baselines; OPEN/PROPOSAL labels in this historical report
+remain as of B.4.4.3 and are not current statuses.
 
 ## 1. Summary
 
@@ -333,7 +337,7 @@ results.
 
 ## 12. Open decisions and recommendations
 
-### OPEN
+### OPEN (historical as of B.4.4.3; see Phase 0.1 note above)
 
 1. Compact vs Stable slots for the final biology contract.
 2. Tombstone encoding/validation if Stable slots is chosen.
