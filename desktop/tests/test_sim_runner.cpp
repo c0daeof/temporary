@@ -1062,10 +1062,12 @@ void test_snapshot_diagnostics_are_read_only() {
         runner.snapshot_diagnostics();
     check(diagnostics.format_version == 2,
           "snapshot diagnostics must report format v2");
-    check(diagnostics.measure_ok,
-          "snapshot measure must succeed for the initialized demo session");
-    check(diagnostics.size == 145340ULL + 256ULL * 128ULL,
-          "snapshot size must match the v2 layout for the demo world");
+    check(!diagnostics.measure_ok,
+          "schema 3 session must not be representable in snapshot v2");
+    check(diagnostics.error == nw::SnapshotError::SchemaMismatch,
+          "schema 3 session must fail snapshot v2 with SchemaMismatch");
+    check(diagnostics.size == 0,
+          "failed snapshot measure must not report a v2 size");
     check(runner.simulation().state_hash() == before,
           "snapshot diagnostics changed the state hash");
 
@@ -1074,8 +1076,11 @@ void test_snapshot_diagnostics_are_read_only() {
         check(runner.step(error), "pre-diagnostics step failed");
     }
     const std::uint64_t after_steps = runner.simulation().state_hash();
-    check(runner.snapshot_diagnostics().measure_ok,
-          "snapshot measure failed on a populated session");
+    const nw::desktop::SimulationRunner::SnapshotDiagnostics populated =
+        runner.snapshot_diagnostics();
+    check(!populated.measure_ok &&
+              populated.error == nw::SnapshotError::SchemaMismatch,
+          "schema 3 session must remain unavailable in snapshot v2");
     check(runner.simulation().state_hash() == after_steps,
           "populated snapshot diagnostics changed the state hash");
 }

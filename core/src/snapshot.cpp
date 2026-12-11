@@ -175,6 +175,10 @@ struct SnapshotAccess {
     static std::uint64_t factory_seed(const NeuralController& controller) {
         return controller.factory_.seed;
     }
+    static NetworkFactoryFn factory_build(
+        const NeuralController& controller) {
+        return controller.factory_.build;
+    }
     static NetworkFactory& factory_mut(NeuralController& controller) {
         return controller.factory_;
     }
@@ -1659,6 +1663,15 @@ bool write_controller(SnapshotWriter& writer,
 
 bool session_representable_in_v2(const SimulationSession& session,
                                  SnapshotError& error) noexcept {
+    // v2 only supports its historical schema 2 default factory. Check this
+    // independently of Bound slots: an empty controller must not hide a
+    // schema 3 factory that would change future network creation after restore.
+    if (SnapshotAccess::factory_build(SnapshotAccess::controller(session)) !=
+        &build_default_network_schema2) {
+        error = SnapshotError::SchemaMismatch;
+        return false;
+    }
+
     // Items beyond the historical 128 slots cannot be serialized by v2.
     const World& world =
         SnapshotAccess::world(SnapshotAccess::simulation(session));

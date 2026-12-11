@@ -1203,3 +1203,43 @@ TEST(snapshot_v2_rejects_late_item_history) {
     nw::WorldTestAccess::set_item_generation(world, nw::kMaxItems - 1, 1);
     reject_nonrepresentable(session);
 }
+
+TEST(snapshot_v2_rejects_empty_schema3_factory) {
+    SimulationSession session;
+    SimulationSessionConfig config = make_session_config();
+    config.factory = nw::NetworkFactory{};
+    CHECK(SimulationSession::create(config, session).ok());
+    reject_nonrepresentable(session);
+}
+
+TEST(snapshot_v2_rejects_schema3_factory_before_binding) {
+    SimulationSession session;
+    SimulationSessionConfig config = make_session_config();
+    config.factory = nw::NetworkFactory{};
+    CHECK(SimulationSession::create(config, session).ok());
+    OrganismId id{};
+    CHECK(session.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(session.network(id) == nullptr);
+    reject_nonrepresentable(session);
+}
+
+TEST(snapshot_v2_schema2_factory_binds_schema2_after_restore) {
+    SimulationSession source;
+    create_session(source);
+    OrganismId id{};
+    CHECK(source.spawn_in_cave(make_physiology(), id).ok());
+    std::uint64_t size = 0;
+    CHECK(nw::snapshot_measure(source, size) == SnapshotError::None);
+
+    const auto bytes = snapshot_bytes(source);
+    SimulationSession target;
+    CHECK(restore_bytes(bytes, target) == SnapshotError::None);
+    CHECK(target.network(id) == nullptr);
+    CHECK(target.tick().ok());
+    const nw::Network* network = target.network(id);
+    CHECK(network != nullptr);
+    if (network != nullptr) {
+        CHECK_EQ(network->input_schema_version(), 2U);
+        CHECK_EQ(network->output_schema_version(), 2U);
+    }
+}
