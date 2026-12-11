@@ -285,10 +285,12 @@ validated in Core.
 6. Environment threshold policy A vs B.
 7. Threshold numeric values and day-cycle/precipitation tuning.
 8. Real organism target selection via Controller/Brain.
-9. Counter persistence for future persistent controllers.
-10. Stable slots (BLOCKED for v3).
-11. New plants appearing during Flora.
-12. Additional Snapshot validation/stalled-state policy.
+9. Stable slots (BLOCKED for v3).
+10. New plants appearing during Flora.
+11. Additional Snapshot validation/stalled-state policy.
+
+Counter persistence is no longer open: Stage 05-B Phase 0 FROZEN the
+SIMULATION organism counter (`u32` at +87; record 91 B; SIMULATION 3104 B).
 
 ## 10. Limitations and experiments that would reduce uncertainty
 

@@ -64,7 +64,7 @@ Limitations:
 | Reference mass accounting / death discard | **FROZEN** | M1-REF-2.0 diagnostics only |
 | Segment tissue caps / rates / initial biomass / nutrition | **OPEN** | Tuning |
 | Environment thresholds | **OPEN** | Compile-time vs v4 persistent policy unresolved |
-| Counter persistence across Snapshot restore | **OPEN** | Future persistent-controller policy |
+| Counter persistence across Snapshot restore | **FROZEN** | SIMULATION organism slot +87 u32 LE; record 91 B; SIMULATION 3104 B |
 | Stable slots | **BLOCKED** | No v3 tombstone contract |
 | New plants appearing during Flora | **OPEN** | Requires separate policy |
 | Extra Snapshot validation if rules require it | **OPEN** | Not part of v3 layout |
@@ -129,7 +129,8 @@ No static contradiction with PLANTS v3 was found. Runtime compatibility is
 organism_registry_slot = persistent Registry slot index
 counter[organism] = per-organism attempt counter
 edible_segments = current active Stem/Leaf in Compact order
-target = edible_segments[(counter + organism_registry_slot) % edible_count]
+target = edible_segments[(u64(counter_before_increment) +
+                          organism_registry_slot) % edible_count]
 ```
 
 Rules:
@@ -144,17 +145,30 @@ Rules:
 - Sparse Registry slots use real slot indices, not active ordinals.
 - Removing an organism discards its runtime counter.
 - Reusing a Registry slot creates a fresh counter=0.
-- Counter is test-controller state, not Plant state; it is not added to
-  Snapshot v3.
-- Future persistent-controller counter policy is **OPEN**.
+- Counter is Core organism-slot state, not Plant state and not Desktop state.
+- Counter is persisted in PC Snapshot v3 at organism-record offset `+87`
+  (`u32` LE). Organism record size is `91` B and SIMULATION is `3104` B.
+- Active slots may hold any `u32`; Free/Retired slots store exactly `0`.
+- Removing an organism destroys its counter. A new organism in a reused
+  Registry slot starts at `0`.
+- Counter selection uses the pre-increment value:
+  `target = edible[(u64(counter_before_increment) + organism_registry_slot)
+  % edible_count]`.
+- After each processed `ActionKind::Eat`, counter increments modulo `2^32`.
+  This includes successful Item-food Eat, successful Plant Eat, partial Eat,
+  no-op, and empty edible list. Move/Pickup/Drop/Rest do not increment it.
+- Eat order is Item-food first, then Plant Uniform if no Item-food was
+  consumed; the counter increments exactly once per processed Eat command.
+- At `0xFFFFFFFF` the current attempt uses that value, then counter becomes
+  `0`.
 
 ### 5.2 Status boundaries
 
 - Formula is **FROZEN** as a targeting contract, but **NOT_VERIFIED_IN_CORE**.
 - Registry slot index and counter behavior must be exercised by future
   conformance tests.
-- After Snapshot restore, original target sequence is not guaranteed unless a
-  future controller-state policy is defined.
+- After Snapshot restore, the counter is restored and the original target
+  sequence continues deterministically.
 
 ## 5A. Growth / Regeneration and spatial contract — FROZEN
 
@@ -396,7 +410,28 @@ Stage 05 tick order.
 - no segment generation/identity for slot reuse;
 - requires enum/flags validation change or v4/new field.
 
-No Snapshot layout is changed by this document.
+PLANTS layout is unchanged by this document. Phase 0 adds only the
+Uniform counter field to the SIMULATION organism record; it does not change
+PLANTS records or Compact semantics.
+
+### Uniform counter persistence
+
+**FROZEN by explicit user decision (Stage 05-B Phase 0)**:
+
+```text
+SIMULATION organism record: 91 B
+uniform_attempt_counter:    u32 LE at record +87
+SIMULATION section:         3104 B
+Active slot:                any uint32
+Free/Retired slot:          0
+new/reused organism:        0
+removed organism:           counter destroyed
+```
+
+Serializer/deserializer must preserve this field exactly. Validation rejects
+nonzero counter in Free/Retired slots. State hash mixes the counter for active
+organism slots after the existing inventory fields (ascending slot order).
+Restore is staged/atomic and rebuilds derived overlay only after validation.
 
 ## 9. Architecture vs tuning
 
@@ -416,7 +451,7 @@ No Snapshot layout is changed by this document.
 | Initial biomass | Tuning | **OPEN** |
 | Nutrition coefficient | Tuning | **OPEN** |
 | Environment thresholds | Architecture/tuning policy | **OPEN** |
-| Counter persistence for future persistent controllers | Persistence policy | **OPEN** |
+| Counter persistence / Snapshot v3 layout | Persistence policy | **FROZEN** |
 | Stable slots | Lifecycle alternative | **BLOCKED** for v3 |
 | New plants during Flora | Biology | **OPEN** |
 | Extra Snapshot validation | Persistence | **OPEN** |
@@ -447,6 +482,7 @@ All tests below are **NOT_IMPLEMENTED** until Stage 05-B implementation.
 | 15 | Deterministic replay | same seed/config/commands | replay | identical hashes/results | deterministic | Simulation |
 | 16 | Mass balance (reference equations) | Eat/Growth/Regen | run | both balances hold | biomass/tissue conservation | Simulation |
 | 17 | Full tick order checkpoints | plant death/Eat | full tick | checkpoints 1-9 hold | matches §9 | Simulation |
+| 18 | Counter Snapshot persistence | active counters 0/max | save/restore | same counter/hash | roundtrip | Snapshot |
 
 ### Test 3 details — multiple organisms, same segment
 
@@ -611,12 +647,11 @@ checkpoint rows were removed. This is `NOT_VERIFIED_IN_CORE`.
 3. Decide tuning values (species parameters, rates, caps, initial biomass,
    nutrition).
 4. Decide environment threshold policy (compile-time vs v4 persistent).
-5. Decide counter persistence for future persistent controllers.
-6. Decide Stable slots or reject it.
-7. Decide Snapshot rejection of stall state
+5. Decide Stable slots or reject it.
+6. Decide Snapshot rejection of stall state
    (`biomass==max && sum==biomass && damaged`).
-8. Decide behavior for new plants appearing during Flora update.
-9. Decide whether additional Snapshot validation is required by the new rules,
+7. Decide behavior for new plants appearing during Flora update.
+8. Decide whether additional Snapshot validation is required by the new rules,
    without changing v3 layout.
 
 ## 12. Freeze recommendation
@@ -628,7 +663,9 @@ checkpoint rows were removed. This is `NOT_VERIFIED_IN_CORE`.
 - **Focus policies:** FROZEN as test-only methodology.
 - **FROZEN** Growth/Regeneration and spatial rules from Stage 05-B.4.5.
 - **Do not freeze** bite, tissue caps, initial biomass, nutrition, species
-  rates/parameter values, thresholds, or counter persistence.
+  rates/parameter values, or thresholds.
+- **Counter persistence and Snapshot v3 counter layout are FROZEN by Stage
+  05-B Phase 0.**
 - **Do not choose** Stable slots under current v3.
 
 ## 13. Git and change report

@@ -19,7 +19,7 @@ Environment threshold values 14000/22000/450,OPEN,B.4.6; exact 4411/6000 and 990
 Environment threshold policy A vs B,OPEN,B.4.6; B.4.4.4,Medium structural for A,Option A compile-time constants recommended; Option B requires v4,User decision; do not change v3 layout
 "Day-cycle, precipitation period/intensity",OPEN,STAGE_05_DESIGN; B.4.6,Low ecological,Keep candidates; precipitation does not gate growth/regen,Separate tuning/experiment
 Real organism target selection,OPEN,B.4.4.4; B.4.7,Low,No real Controller/Brain policy defined,Controller/Brain implementation and tests
-Uniform counter persistence,OPEN,B.4.4.4; B.4.7,Low,Not a Snapshot v3 field; test-controller state,Future persistent-controller policy
+Uniform counter persistence,FROZEN,B.4.4.4; Phase 0 spec sync,High structural,"SIMULATION organism slot +87 u32 LE; record 91 B; SIMULATION 3104 B; Active any u32, Free/Retired 0",Implement exactly; counter is Core organism-slot state and persists in Snapshot v3
 Stable slots,BLOCKED,B.4.4.4; B.4.7,High blocker,No tombstone encoding in v3,Separate design/format decision
 New plants during Flora,OPEN,B.4.4.4; B.4.7,Low,Not modelled,Separate biological/order decision
 Additional Snapshot validation / stalled damaged state,OPEN,B.4.4.4; B.4.5,Low-medium,biomass==max && damaged is biologically valid; parser policy unresolved,User decision; no v3 layout change

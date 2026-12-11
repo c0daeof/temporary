@@ -229,7 +229,9 @@ discarded 400/400; final active 0/0
 
 ## 8. Snapshot v3 impact
 
-No Snapshot v3 layout change was made.
+At the time of B.4.5 no Snapshot v3 layout change was made. Stage 05-B
+Phase 0 later added the Uniform counter to the SIMULATION organism record
+(`u32` at +87; record 91 B; SIMULATION 3104 B); PLANTS layout is unchanged.
 
 M1 checks Plant-segment occupancy only. It does not model Bodies, Items, Soil,
 other blockers, Core-derived references, or Desktop overlay refs. A free cell in
@@ -258,7 +260,6 @@ Consequences of the new rules:
 - Bite 250 vs 500.
 - Environment threshold policy (compile-time vs v4 persistent).
 - Real organism target selection (Controller/Brain).
-- Counter persistence for future persistent controllers.
 - Stable slots (BLOCKED for v3).
 - Behaviour for new plants appearing during Flora update.
 - Additional Snapshot validation, if required.

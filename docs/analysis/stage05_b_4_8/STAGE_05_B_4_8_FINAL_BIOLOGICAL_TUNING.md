@@ -18,8 +18,9 @@ for:
 
 This audit does not freeze any new numeric tuning value. Previously frozen
 architectural constraints remain in force, including the maximum of 8 active
-segments including Root. User approval remains required for new numeric or
-OPEN-policy decisions.
+segments including Root. Stage 05-B Phase 0 separately freezes Uniform counter
+persistence in Snapshot v3; no numeric tuning status is changed. User approval
+remains required for new numeric or OPEN-policy decisions.
 
 ## 2. Sources and evidence inventory
 
@@ -276,7 +277,7 @@ Summary:
 | Threshold policy A/B | OPEN | Option A recommended |
 | Day cycle/precipitation | OPEN | keep candidates |
 | Real target selection | OPEN | Controller/Brain |
-| Uniform counter persistence | OPEN | future policy |
+| Uniform counter persistence | FROZEN | Phase 0; SIMULATION +87 u32; record 91 B; SIMULATION 3104 B |
 | Stable slots | BLOCKED | no v3 tombstone |
 | New plants during Flora | OPEN | separate decision |
 | Additional Snapshot validation | OPEN | no v3 layout change |
@@ -284,14 +285,45 @@ Summary:
 | Core v3 capacity/runtime | BLOCKED | implementation work |
 | Core verification | BLOCKED | after implementation |
 
-No PROPOSAL was promoted to FROZEN.
+No PROPOSAL was promoted to FROZEN. Uniform counter persistence is FROZEN by
+the separate Stage 05-B Phase 0 documentation decision.
+
+### 8.1 Uniform counter v3 persistence (FROZEN)
+
+Approved Phase 0 layout:
+
+```text
+organism record        91 B
+uniform_attempt_counter u32 LE at record +87
+SIMULATION             3104 B
+Active slot            any uint32
+Free/Retired slot      0
+new/reused organism    0
+removed organism       counter destroyed
+```
+
+Semantics:
+
+```text
+target = (u64(counter_before_increment) + organism_registry_slot) % edible_count
+counter = (counter + 1) mod 2^32 after each processed ActionKind::Eat
+```
+
+Increment applies to successful Item-food Eat, successful Plant Eat, partial
+Eat, no-op, and empty edible list. Move/Pickup/Drop/Rest do not increment it.
+Eat order is Item-food first, then Plant Uniform if no Item-food was consumed;
+exactly one increment per processed Eat command. At `0xFFFFFFFF` the current
+attempt uses that value, then counter becomes `0`. The counter is Core
+organism-slot state, not Plant or Desktop state. Snapshot validation requires
+`0` for Free/Retired slots; state hash includes the counter for active slots.
 
 ## 9. Implementation readiness
 
 ### Can implement without further biological decisions
 
-- Compact lifecycle, Uniform formula, Growth/Regeneration mechanics, spatial
-  rules, death/discard, PLANTS v3 layout and max8, as parameterized components.
+- Compact lifecycle, Uniform formula and counter persistence, Growth/Regeneration
+  mechanics, spatial rules, death/discard, PLANTS v3 layout and max8, as
+  parameterized components.
 - Core conformance tests for these FROZEN rules.
 - Viewer data paths showing real Plant state.
 
@@ -302,7 +334,7 @@ No PROPOSAL was promoted to FROZEN.
 - Growth/regen rates, tissue caps, initial biomass, nutrition.
 - Environment threshold policy and numeric values.
 - Real Controller target selection if Stage 05-B is expected to be autonomous.
-- Counter persistence and Stable-slot rejection/acceptance.
+- Stable-slot rejection/acceptance.
 - New-plant-in-Flora policy and Snapshot validation/stalled-state policy.
 
 ### After Core exists
@@ -369,11 +401,10 @@ User approvals required:
 3. Growth/regen rates, tissue caps, initial biomass, nutrition.
 4. Environment threshold policy/values.
 5. Real organism target selection/Controller.
-6. Counter persistence.
-7. Stable slots.
-8. New plants during Flora.
-9. Additional Snapshot validation/stalled state.
-10. Whether Stage 05-B is an autonomous demo or a parameterized resource demo.
+6. Stable slots.
+7. New plants during Flora.
+8. Additional Snapshot validation/stalled state.
+9. Whether Stage 05-B is an autonomous demo or a parameterized resource demo.
 
 Stage 05-B implementation must not begin until the above is explicitly decided
 or explicitly deferred.

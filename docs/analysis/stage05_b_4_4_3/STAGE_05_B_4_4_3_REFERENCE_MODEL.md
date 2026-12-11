@@ -2,17 +2,20 @@
 
 Model id: **M1-REF-1.3**
 Status labels: **VERIFIED**, **PROPOSED**, **OPEN**, **BLOCKED**.
-No decision in this report is FROZEN.
+This report is a historical B.4.4.3 snapshot; it froze no decision at that time.
+Stage 05-B Phase 0 later froze Uniform counter persistence and its v3 layout
+(see B.4.4.4 and B.4.8); those Phase 0 decisions supersede the OPEN/non-persistent
+statements below.
 
 ## 1. Summary
 
 - **VERIFIED**: Compact lifecycle is compatible with the current PLANTS v3 representation: `segment_count` is the active count, active records are contiguous, no tombstones are stored.
-- **VERIFIED**: Constant Registry slot index is a deterministic Uniform targeting base. Counters are per-organism test-controller state and are not persisted in Snapshot.
+- **VERIFIED**: Constant Registry slot index is a deterministic Uniform targeting base. Counters are per-organism Core organism-slot state; Phase 0 persists them in Snapshot v3 at organism record +87.
 - **VERIFIED**: Tick ordering prevents a new Flora segment from being eaten in the same tick and makes tissue=0 immediately unavailable.
 - **VERIFIED**: Bite 250 and 500 were both simulated for all 108 consumer scenarios. Aggregate outcomes change; full results are in CSVs.
 - **VERIFIED**: Mass balance passes for all 108 consumer scenarios, 108 Focus variants, 72 lifecycle pairs, 12 no-consumer scenarios, and 72 free-space scenarios.
 - **PROPOSED**: Compact lifecycle as the v3-compatible reference.
-- **OPEN**: Stable slots, retarget policy, counter persistence, free-cell insertion policy, stall Snapshot validation, tuning values.
+- **OPEN** at B.4.4.3 time: Stable slots, retarget policy, free-cell insertion policy, stall Snapshot validation, tuning values. Counter persistence was later FROZEN by Phase 0.
 
 ## 2. Reference configuration and model id
 
@@ -90,8 +93,9 @@ Behavior:
 - compact removal changes the active list and therefore the next target;
 - new segments append and become available on the next tick;
 - target index may resolve to a different segment after list mutation;
-- no persistent field is added. Counter persistence across Snapshot restore is
-  **OPEN** because counters are test-controller state, not Core Plant state.
+- Phase 0 later added a persistent `uniform_attempt_counter` u32 at organism
+  record +87; it belongs to Core organism-slot state, not Plant state. This
+  supersedes the earlier non-persistent reference-model behavior.
 
 Alternative active-ordinal formula was rejected for the reference because it
 renumbers when organisms are removed/reused, making target history unstable.
@@ -282,7 +286,9 @@ docs/analysis/stage05_b_4_4_3/results/free_consumers.csv
 - overlay rebuild uses Plant registry + segment index; no persistent segment ID;
 - overlay refs must be rebuilt after Compact removal; this is already required
   by the design's derived-overlay rule;
-- no PLANTS layout change/version change.
+- no PLANTS layout change/version change;
+- Phase 0 adds only the SIMULATION organism counter (`u32`, +87; record 91 B;
+  SIMULATION 3104 B), not a PLANTS change.
 
 **BLOCKED** for Stable slots with current v3:
 
@@ -331,21 +337,21 @@ results.
 
 1. Compact vs Stable slots for the final biology contract.
 2. Tombstone encoding/validation if Stable slots is chosen.
-3. Counter persistence across Snapshot restore (test-controller state).
-4. Uniform target policy after Compact removal and new-segment insertion.
-5. Focus retarget policy: fixed / same-kind / any-edible.
-6. Free-cell insertion policy for Stable/reuse.
-7. Snapshot rejection of `biomass==max && sum==biomass && damaged`.
-8. Growth/Regeneration semantics and rate assignment.
-9. Threshold policy (compile-time vs v4 persistent).
-10. Tuning values: bite 250/500, regen40/20, growth8/4, tissue caps,
-    initial biomass, demo density.
+3. Uniform target policy after Compact removal and new-segment insertion.
+4. Focus retarget policy: fixed / same-kind / any-edible.
+5. Free-cell insertion policy for Stable/reuse.
+6. Snapshot rejection of `biomass==max && sum==biomass && damaged`.
+7. Growth/Regeneration semantics and rate assignment.
+8. Threshold policy (compile-time vs v4 persistent).
+9. Tuning values: bite 250/500, regen40/20, growth8/4, tissue caps,
+   initial biomass, demo density.
 
 ### Recommendations
 
 - **PROPOSED**: Compact lifecycle for the first v3-compatible reference.
-- **PROPOSED**: Uniform uses constant Registry slot index and current Compact
-  edible order; counters are non-persistent test-controller state.
+- **PROPOSED** at B.4.4.3 time: Uniform uses constant Registry slot index and
+  current Compact edible order. Phase 0 later froze counter persistence in v3;
+  counter remains Core organism-slot state, not Plant or Desktop state.
 - **PROPOSED**: Focus tests use Fixed, Same-kind, Any-edible only as test
   strategies; do not treat their survival as plant biology.
 - **PROPOSED**: Keep bite250 as the current reference baseline; bite500 is a

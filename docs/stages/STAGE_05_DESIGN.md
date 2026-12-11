@@ -3,8 +3,10 @@
 **Статус:** ARCHITECTURE FREEZE WITH OPEN BIOLOGICAL DECISIONS
 (documentation-only). Архитектурные решения и явно перечисленные FROZEN
 правила зафиксированы; часть биологических механик и tuning остаются
-OPEN/PROPOSAL. Документ не означает окончательное утверждение всех деталей
-Stage 05. Реализация Stage 05-B не начата; commit не создавался.
+OPEN/PROPOSAL. Stage 05-B Phase 0 (documentation-only specification sync)
+завершён; независимый аудит ожидается. Документ не означает окончательное
+утверждение всех деталей Stage 05. Реализация Stage 05-B не начата; commit не
+создавался.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
@@ -202,6 +204,38 @@ OPEN / PROPOSAL (не утверждено; B.4.2 model — только PROPOSA
 - Двойного потребления нет; результат детерминирован ascending-slot first-wins.
 - Смерть растения не очищает overlay посреди interaction-фазы; overlay
   очищается в Flora update, но Edible=0 сразу после истощения.
+
+### 3.5 Initial plant placement (FROZEN, Phase 0)
+
+Правило одинаково для Species A и B; различается только последовательность
+типов начальных сегментов.
+
+1. Root ставится в переданную стартовую клетку. Стартовая клетка должна быть
+   допустимой свободной клеткой по тем же правилам (базовая Empty, без Body,
+   ground Item, Plant и Mycelium); иначе spawn завершается отказом.
+2. Остальные начальные сегменты создаются последовательно в порядке
+   утверждённой структуры вида:
+   - A: Root, Stem, Leaf;
+   - B: Root, Stem, Leaf, Leaf.
+3. Для каждого нового сегмента строится объединённое 8-соседство всех уже
+   размещённых сегментов.
+4. Кандидаты дедуплицируются.
+5. Кандидаты сортируются по возрастанию `cell_index`
+   (`cell_index = y*world_width + x`, `world_width>0`).
+6. Выбирается первая допустимая свободная клетка: базовая Empty, без Body,
+   без ground Item, без Plant и без Mycelium.
+7. Если размещение невозможно, spawn завершается отказом без частично
+   зарегистрированного растения и без утечки occupancy.
+8. RNG не используется.
+9. Начальные Stem/Leaf имеют полную ткань
+   (`species.max_segment_tissue_milli`).
+10. Начальная biomass равна сумме ткани всех начальных сегментов; Root
+    добавляет 0.
+11. Начальный reserve равен нулю.
+
+Правило согласовано с §5: occupancy меняется немедленно, overlay refs
+создаются после успешного размещения, а неуспешный spawn не оставляет
+частичных ссылок.
 
 ## 4. Plant sensors (точные формулы)
 
@@ -559,6 +593,8 @@ current runtime limits. The three concepts are separate:
 | Synapses per network | 192 | 192 | 192 |
 | Controller slot | **4253 B** (`29+96*12+192*16`) | **4637 B** (`29+128*12+192*16`) | v2 = 4253 B |
 | CONTROLLER section | **136096 B** (`32*4253`) | **148384 B** (`32*4637`) | v2 = 136096 B |
+| Organism record | **87 B** | **91 B** (counter at +87) | v2 = 87 B |
+| SIMULATION section | **2880 B** | **3104 B** (`192+32*91`) | v2 = 2880 B |
 | Input channels | 64 | 80 | 64 |
 | Output channels | 14 | 14 | 14 |
 
@@ -571,6 +607,8 @@ v2 controller = 29 + 96*12 + 192*16 = 29+1152+3072 = 4253
 v3 controller = 29 + 128*12 + 192*16 = 29+1536+3072 = 4637
 v2 section    = 32*4253 = 136096
 v3 section    = 32*4637 = 148384
+v2 SIMULATION = 8 + 21*4 + 4 + 32*87 = 2880
+v3 SIMULATION = 192 + 32*91 = 3104
 ```
 
 Rules:
@@ -769,7 +807,7 @@ remaining_tissue_milli u16 (8 B). `x=cell_index%world_width`,
   Empty; нет body/ground Item на клетке; нет duplicate cells. `active_plants`
   == count. Stage/edible — derived; отдельного plant.health нет.
 
-#### 8.3.4 SIMULATION (size 2976)
+#### 8.3.4 SIMULATION (size 3104)
 
 | Offset | Size | Field |
 |---:|---:|---|
@@ -779,7 +817,7 @@ remaining_tissue_milli u16 (8 B). `x=cell_index%world_width`,
 | 100 | 60 | FloraTuning |
 | 160 | 28 | EnvironmentTuning |
 | 188 | 4 | active_organisms u32 |
-| 192 | 32×87 | organism slots |
+| 192 | 32×91 | organism slots |
 
 PhysiologyTuning order (21 i32): `default_max_energy`, `default_max_health`,
 `initial_energy`, `initial_health`, `basal_cost_per_tick`,
@@ -822,16 +860,34 @@ i32, +8 `temperature_amplitude_milli` i32, +12 `humidity_base_milli` i32,
 +16 `humidity_amplitude_milli` i32, +20 `precipitation_period_ticks` u32,
 +24 `precipitation_intensity_milli` u16, +26 reserved u16 = 0.
 
-Organism slot (87 B, base `192+slot*87`):
+Organism slot (91 B, base `192+slot*91`):
 +0 state u8, +1 generation u32, +5 id.slot u32, +9 id.generation u32,
 +13 body.slot u32, +17 body.generation u32, +21 energy i32,
 +25 max_energy i32, +29 health i32, +33 max_health i32, +37 fatigue i32,
 +41 max_fatigue i32, +45 age_ticks u64, +53 alive u8, +54 intent u8,
-+55 inventory[4] × (slot u32, generation u32) (32 B).
++55 inventory[4] × (slot u32, generation u32) (32 B),
++87 uniform_attempt_counter u32 (4 B, ends 91).
 - tick == Header.tick_count; seed == Header.config_seed.
 - Tuning valid/consistent; species_count=2; flags/reserved=0; ranges §8.7.
 - Organism active/free/retired canonical и inventory ownership — полностью
   определены в §8.6; ItemIds ссылаются на ITEMS с kMaxItems=256.
+- `uniform_attempt_counter`: Active — любое значение `u32`; Free/Retired —
+  строго `0`. Новый организм при повторном использовании Registry slot
+  начинает с `0`; удаление организма уничтожает counter. Это Core
+  organism-slot state, не Plant и не Desktop.
+- Counter semantics (FROZEN): для растительной цели
+  `target = edible[(uint64(counter_before_increment) + organism_registry_slot)
+  % edible_count]`; после каждой обработанной `ActionKind::Eat`
+  `counter = (counter + 1) mod 2^32`. Increment выполняется при успешном
+  Eat Item-food, успешном Eat Plant, частичном Eat, no-op и пустом списке
+  edible. Move/Pickup/Drop/Rest не инкрементируют counter. Eat order:
+  Item-food first; если Item-food не потреблён — Plant Uniform; ровно один
+  increment за обработанную Eat-команду. При `0xFFFFFFFF` текущая попытка
+  использует это значение, затем counter становится `0`.
+- Serialization: writer пишет counter как u32 LE в `+87`; parser читает и
+  сохраняет его без нормализации. Validation: Active — любое `u32`;
+  Free/Retired — `0`. Restore staged/atomic; overlay перестраивается только
+  после успешной проверки.
 
 #### 8.3.5 CONTROLLER (size 148384)
 
@@ -912,25 +968,67 @@ Segment (8 B, base `+15+i*8`): +0 `cell_index u32`, +4 kind u8 (0=Mycelium),
 WORLD      = 1364 + cell_count
 ITEMS      = 9732
 PLANTS     = 2692
-SIMULATION = 2976
+SIMULATION = 3104
 CONTROLLER = 148384
 FUNGI      = 4612 (optional)
 total_size = 128 + D + WORLD + ITEMS + PLANTS + SIMULATION + CONTROLLER
            + (FUNGI if present) + 8
 ```
 
-Без FUNGI: `total_size = 165424 + cell_count`.
-С FUNGI: `total_size = 170064 + cell_count`.
+Без FUNGI: `total_size = 165552 + cell_count`.
+С FUNGI: `total_size = 170192 + cell_count`.
 
-Пример 256×128 (`cell_count=32768`): no-FUNGI total **198192 B**,
-directory 140 B, first section offset 268; with-FUNGI total **202832 B**,
+Пример 256×128 (`cell_count=32768`): no-FUNGI total **198320 B**,
+directory 140 B, first section offset 268; with-FUNGI total **202960 B**,
 directory 168 B, first section offset 296.
 
-Offsets (от начала файла): `WORLD=128+D`; `ITEMS=WORLD+1364+cell_count`;
-`PLANTS=ITEMS+9732`; `SIMULATION=PLANTS+2692`;
-`CONTROLLER=SIMULATION+2976`; `FUNGI=CONTROLLER+148384` (если есть);
-`footer=FUNGI_end или CONTROLLER_end`; `total=footer+8`. Секции packed,
-contiguous, без gaps/overlap (см. §8.2).
+Offsets (от начала файла, `C = cell_count`):
+
+Без FUNGI (`D=140`):
+
+```text
+WORLD      = 268
+ITEMS      = 1632 + C
+PLANTS     = 11364 + C
+SIMULATION = 14056 + C
+CONTROLLER = 17160 + C
+footer     = 165544 + C
+total      = 165552 + C
+```
+
+С FUNGI (`D=168`):
+
+```text
+WORLD      = 296
+ITEMS      = 1660 + C
+PLANTS     = 11392 + C
+SIMULATION = 14084 + C
+CONTROLLER = 17188 + C
+FUNGI      = 165572 + C
+footer     = 170184 + C
+total      = 170192 + C
+```
+
+`WORLD=128+D`; `ITEMS=WORLD+1364+C`; `PLANTS=ITEMS+9732`;
+`SIMULATION=PLANTS+2692`; `CONTROLLER=SIMULATION+3104`;
+`FUNGI=CONTROLLER+148384` (если есть); `footer=FUNGI_end или
+CONTROLLER_end`; `total=footer+8`. Секции packed, contiguous, без
+gaps/overlap (см. §8.2). Directory entry для SIMULATION содержит size
+`3104`; section count остаётся `5`/`6`, directory size — `140`/`168`.
+
+Layout assertions:
+
+```text
+kOrganismSlotSize       = 91
+kOrganismBase           = 192
+kSimulationSectionSize  = 192 + 32*91 = 3104
+kNoFungiTotal(C=0)      = 165552
+kWithFungiTotal(C=0)    = 170192
+kNoFungiTotal(C)        = 165552 + C
+kWithFungiTotal(C)      = 170192 + C
+kSimulationOffset(C)    = 14056 + C
+kControllerOffset(C)    = 17160 + C
+```
 
 ### 8.4 FUNGI policy (окончательная)
 
@@ -946,12 +1044,18 @@ contiguous, без gaps/overlap (см. §8.2).
 
 - Saved: config seed/log_level/dims; physiology/flora/environment tuning;
   World cells/body slots; Items; Plant registry/segments (biomass/tissue);
-  Simulation organisms/inventory/fatigue/tick; Controller schema3.
+  Simulation organisms/inventory/fatigue/tick and per-organism
+  `uniform_attempt_counter`; Controller schema3.
 - Derived: occupancy overlay (rebuild из PLANTS/[FUNGI]); Environment
   (seed/tick/tuning); plant stage/edible; sensors/Viewer stats; state hash.
 - Validation: canonical slots; plant segments unique/in-bounds; Plant only on
   Empty; no body/ground Item on Plant; duplicate/overlay mismatch rejected;
-  item kinds; schema3; tuning valid; v2 rejection; atomic staging/swap.
+  item kinds; schema3; tuning valid; counter canonical (Active any u32;
+  Free/Retired 0); v2 rejection; atomic staging/swap.
+- State hash: `Simulation::state_hash` (v3) includes seed, tick, tuning,
+  Plant registry/overlay and, for each active organism slot, the
+  `uniform_attempt_counter` after the existing inventory fields. Free/Retired
+  counter is canonical `0` and is not mixed.
 
 ### 8.6 Enum values, flags и canonical slots
 
@@ -1003,7 +1107,7 @@ Retired generation = 0xFFFFFFFF.
 |---|---|---|---|
 | Body | state0, body `{0,0,1,1}` | state2, body `{0,0,1,1}` | state1, body in-bounds, no overlap, base Empty |
 | Item | state0, `Item{}`: id {0xFFFFFFFF,0}, value zeros, x=y=0, carried0 | state2, same `Item{}` | state1, id matches slot/gen, value valid, ground/carried rules |
-| Organism | state0, `Organism{}`: id{0,0}, body{0xFFFFFFFF,0}, energy/max/health/max/fatigue=0, max_fatigue=100000, age0, alive0, intent0, inventory 4×invalid | state2, same `Organism{}` | state1, id==slot/gen, body Active 3×3, phys valid+alive, inventory |
+| Organism | state0, `Organism{}`: id{0,0}, body{0xFFFFFFFF,0}, energy/max/health/max/fatigue=0, max_fatigue=100000, age0, alive0, intent0, inventory 4×invalid, counter0 | state2, same `Organism{}`, counter0 | state1, id==slot/gen, body Active 3×3, phys valid+alive, inventory, counter any u32 |
 | Plant | state0, species0, flags0, age0, biomass0, max_biomass0, segment_count0, 8 segments all zero (`cell_index0,kind0,flags0,tissue0`) | state2, same zero payload | state1, gen1..MAX-1, species<species_count, flags0, max_biomass == species.max_biomass >0, 0≤biomass≤max, segment_count1..8, valid unique segments, ≥1 Root+≥1 Stem |
 | Fungi | state0, species0, flags0, age0, segment_count0, 16 segments all zero | state2, same zero payload | state1, gen1..MAX-1, species<species_count, flags0, 1≤segment_count≤min(16,species.max_segments), valid unique mycelium segments, vitality≤species.max_vitality |
 | Controller | Empty: organism{0,0}, counters/rev0, schema(1,1), canonical 128/192 arrays | — (no Retired) | Bound: organism.slot==slot/gen≥1, schema(3,3), validate, counters match; Failed=2: organism.slot==slot/gen≥1, counters/rev0, schema(1,1) |
@@ -1033,6 +1137,7 @@ Retired generation = 0xFFFFFFFF.
 | Plant segment kind | u8 | 0..2 |
 | Plant segment flags | u8 | 0 |
 | Plant remaining_tissue_milli | u16 | 0..65535; ≤ **species.max_segment_tissue_milli**; Root=0; Stem/Leaf>0; Σ tissues≤biomass (u64) |
+| Organism uniform_attempt_counter | u32 | 0..UINT32_MAX; Active any; Free/Retired=0; wraps modulo2^32 |
 | Fungi species | u8 | < FungiTuning.species_count (=1) |
 | Fungi flags | u8 | 0 |
 | Fungi age_ticks | u32 | 0..UINT32_MAX, saturating |
@@ -1399,6 +1504,7 @@ change; (3) один Flora stabilize после Flora update при overlay chan
 | `kNeuralInputChannels` | 80 | NeuralInputs 160 B |
 | `kMaxNeuronsPerNetwork` | 128 | Neuron array 1536 B/network |
 | `kMaxSynapsesPerNetwork` | 192 | Synapse array 3072 B/network |
+| SIMULATION section | 3104 B | +128 B vs pre-Phase0 v3 |
 | Controller section | 148384 B | +12288 B vs v2 |
 | `kMaxPlants` | 32 | Plant slot ~84 B × 32 ≈ 2.7 KB |
 | `kMaxPlantSegments` | 8/plant (256) | входит в plant slots |
