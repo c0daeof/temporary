@@ -16,8 +16,10 @@ for:
 - M1 evidence limits;
 - Stage 05-B implementation readiness.
 
-No numeric value is frozen by this audit. User approval remains required where
-stated.
+This audit does not freeze any new numeric tuning value. Previously frozen
+architectural constraints remain in force, including the maximum of 8 active
+segments including Root. User approval remains required for new numeric or
+OPEN-policy decisions.
 
 ## 2. Sources and evidence inventory
 
@@ -110,8 +112,13 @@ Candidate parameters:
 Structural facts:
 
 - Initial biomass equals initial tissue sum for both; reserve0.
-- Maximum structural tissue is 8×6000=48k for A and 8×9000=72k for B, but
-  max biomass binds at24k/63k.
+- Maximum structural tissue uses at most 7 tissue-bearing segments because one
+  of the 8 active segments is Root with tissue0:
+  - A: 7×6000 = 42,000; max biomass 24,000 is below that capacity.
+  - B: 7×9000 = 63,000; max biomass 63,000 equals the structural tissue capacity.
+- B therefore reaches its structural tissue capacity at maturity (Root + 2 Stem +
+  5 Leaf = 8 active segments); it has no spare tissue segment slot. A's biomass
+  limit binds well below its 42k structural tissue capacity.
 - No-consumer result: A reaches max at tick1999, final1R+2S+2L (5 segments);
   B reaches max at tick12677, final1R+2S+5L (8 segments).
 - B uses all 8 active slots at maturity; A has 3 spare.
