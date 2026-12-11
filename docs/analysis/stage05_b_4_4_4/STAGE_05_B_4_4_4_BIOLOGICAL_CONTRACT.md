@@ -276,6 +276,8 @@ else: create Leaf
   removal.
 - `biomass==max_biomass && damaged==true` is a valid state; Regeneration may be
   blocked by zero biomass headroom, and Growth remains forbidden.
+- This does not mean Snapshot parser must accept any damaged or otherwise
+  invalid state. Additional validation policy remains OPEN.
 
 ### 5A.6 Mass accounting
 
@@ -574,7 +576,8 @@ Growth/Regeneration contract. Do not change the main tick order.
 ### Analytical model test set (M1-REF-2.0) — not Core conformance
 
 The analytical scenarios are separate from the Core conformance table above.
-They are recorded in:
+There are 31 independent scenarios; no synthetic checkpoint rows are counted
+as scenarios. They are recorded in:
 
 ```text
 docs/analysis/stage05_b_4_5/results/scenarios.csv
@@ -584,17 +587,18 @@ Coverage:
 
 - Regeneration: full/partial Stem restore, multiple Stem/Leaf priority, zero
   regen, zero biomass headroom, max biomass + damage, full restore without
-  same-tick Growth, next-tick Growth, reserve independence, add_t==add_b.
+  same-tick Growth, reserve independence, add_t==add_b.
 - Growth: zero/sufficient reserve, threshold same tick, growth_rate=0,
   biomass=max, insufficient reserve, no free cell, one segment/tick, capacity
-  8, type selection.
+  8, type selection, Growth after full state.
 - Geometry: minimum cell index, duplicate candidates, two plants same cell,
-  freed cell reused same Flora, Registry ordering, deterministic repeat.
-- Lifecycle: zero Leaf removal, last Stem death, discard diagnostics,
-  occupancy release, no Growth/Regeneration after death, mass balance on death.
+  freed cell reused same Flora, Registry ordering with reversed input,
+  per-slot no-reprocess, deterministic repeat.
+- Consumption/lifecycle: zero Leaf removal, last Stem death/cleanup/discard,
+  no processing after death, unsuitable Environment, damage then Regeneration.
 
-All 36 analytical scenario rows pass in the reference run; this is
-`NOT_VERIFIED_IN_CORE`.
+All 31 independent analytical scenarios pass in the reference run; duplicate
+checkpoint rows were removed. This is `NOT_VERIFIED_IN_CORE`.
 
 ## 11. Open decisions
 

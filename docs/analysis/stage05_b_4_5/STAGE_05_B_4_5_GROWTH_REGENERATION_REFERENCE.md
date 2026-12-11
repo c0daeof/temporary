@@ -12,7 +12,7 @@ reference model.
 
 Deliverables:
 
-- M1-REF-2.0 simulator and 36 analytical scenarios;
+- M1-REF-2.0 simulator and 31 independent analytical scenarios;
 - updated biological contract;
 - exact mass accounting including death discard;
 - deterministic reproducibility artifacts.
@@ -51,7 +51,7 @@ Limitations:
 | Space | Binary free/never/from | Real grid, 8-neighborhood, occupied cells, multiple plants |
 | Death | No discard diagnostics | Explicit `biomass_discarded_on_death`, `tissue_discarded_on_death` |
 | Multi-plant | Not modelled | Persistent Registry slots, ascending processing, immediate occupancy, conflicts |
-| Tests | Consumer/Focus reference | 36 analytical Growth/Regeneration/geometry/lifecycle scenarios |
+| Tests | Consumer/Focus reference | 31 independent analytical Growth/Regeneration/geometry/lifecycle scenarios |
 
 Historical M1-REF-1.3 artifacts remain unchanged.
 
@@ -117,17 +117,23 @@ Run:
 python3 docs/analysis/stage05_b_4_5/m1_ref_2_0.py
 ```
 
-The script performs 36 labelled analytical scenarios and asserts all
-invariants and mass balances. Result: **36 / 36 pass**.
+The script performs 31 independent analytical scenarios and asserts all
+invariants and mass balances. Duplicate checkpoint rows were removed rather
+than counted as extra scenarios. Result: **31 / 31 pass**.
 
 ### Groups
 
-| Group | Scenarios | Result |
+| Group | Coverage | Result |
 |---|---|---|
-| Regeneration | 1-11 | pass |
-| Growth | 12-22 | pass |
-| Geometry / multi-plant | 23-29 | pass |
-| Lifecycle / death | 30-36 | pass |
+| Regeneration | full/partial Stem, priority, zero budget/headroom, max biomass, next tick, reserve independence | pass |
+| Growth | reserve flow, threshold, zero rate, max biomass, no free cell, one/tick, cap8, type | pass |
+| Geometry / multi-plant | min cell, duplicate candidates, same-cell conflict, freed cell, Registry order, no-reprocess, determinism | pass |
+| Consumption / lifecycle / death | damage, unsuitable Environment, zero Leaf, death cleanup/discard/mass, no post-death processing | pass |
+
+No checkpoint rows are counted as independent scenarios. Combined coverage:
+13 covers threshold creation; 10 covers add equality; 19 covers freed-cell
+reuse; 31 covers death cleanup/occupancy/discard/mass; 34 covers no processing
+after death.
 
 ### Selected exact results
 
@@ -135,12 +141,12 @@ invariants and mass balances. Result: **36 / 36 pass**.
 |---|---|
 | 1 full restore one Stem | initial 100/100 -> final 500/500; regen 400/400 |
 | 2 full restore two Stems | initial 200/200 -> final 1000/1000; regen 800/800 |
-| 4 partial first Stem stop | first Stem 400, second remains 100; regen 300/300 |
+| 4 partial first Stem stop | first Stem 200, second remains 100; regen 100/100 |
 | 5 zero regen | tissue stays 100; regen invocation 1, Growth 0 |
 | 6 zero biomass headroom | tissue stays 100; regen invocation 1, Growth 0 |
 | 8 full restore, no same-tick Growth | final 1000/1000; Growth invocations 0 |
-| 9 Growth next tick | final biomass 1100; Growth invocation 1 |
-| 10/11 reserve independence + equality | reserve unchanged; add_t=add_b=100 |
+| 9 Growth after full state | final biomass 1100; Growth invocation 1 |
+| 10 reserve independence + equality | reserve unchanged; add_t=add_b=100 |
 | 12 zero reserve accumulate | final biomass 550; no new segment |
 | 13 threshold same tick | new segment 1; final 1000/1000 |
 | 15 growth_rate=0 with reserve | new segment 1; biomass unchanged 1000 |
@@ -150,7 +156,10 @@ invariants and mass balances. Result: **36 / 36 pass**.
 | 20 one segment/tick | exactly 1 new segment |
 | 21 eight-segment cap | no new segment; occupancy 8 |
 | 25 two plants same cell | first claims; second chooses different cell |
-| 31/32/33/34/36 last Stem death | occupancy 0; discarded biomass/tissue 400/400; mass balance |
+| 31 last Stem death/cleanup/mass | occupancy 0; discarded 400/400; mass balance |
+| 32 unsuitable Environment | no Growth/Regeneration; no mass/occupancy change |
+| 33 consumption then regeneration | damage actual 100; regen selected; Growth not run |
+| 34 no processing after death | dead plant remains inactive; counters unchanged |
 | 35 no process after death | no Growth/Regeneration/new segments |
 
 Exact per-scenario fields are in `scenarios.csv`.
@@ -188,7 +197,7 @@ Meaning:
 - dead plant remaining biomass/tissue is a separate discard flow;
 - no Item is created from discard.
 
-All 36 scenarios pass both equations. Example death scenario:
+All 31 independent scenarios pass both equations. Example death scenario:
 
 ```text
 initial 400/400; consumed 0; growth/regen 0;
@@ -198,7 +207,8 @@ discarded 400/400; final active 0/0
 ## 7. Determinism and RNG
 
 - Repeated execution with identical inputs produced identical
-  `scenarios.csv`.
+  `scenarios.csv`; final SHA256 is
+  `41c613ce505de0f7626d13d34922acdc04afc92a575a13391fcc3139a423964f`.
 - No `random`, RNG import, wall-clock, FPS or platform-dependent operations are
   used in the reference script.
 - The same seed/configuration is therefore not applicable here: this analytical

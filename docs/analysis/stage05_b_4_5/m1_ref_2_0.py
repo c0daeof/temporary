@@ -119,6 +119,7 @@ class Stats:
     new_segments: int = 0
     handled_plants: int = 0
     remove_zero_segments: int = 0
+    process_count: Dict[int, int] = field(default_factory=dict)
 
 
 def total_bio(plants: List[Plant]) -> int:
@@ -129,7 +130,16 @@ def total_tissue(plants: List[Plant]) -> int:
     return sum(p.sumt() for p in plants if p.active)
 
 
-def damage(plant: Plant, seg_index: int, amount: int, stats: Stats) -> int:
+def check_mass(plants: List[Plant], stats: Stats) -> None:
+    assert stats.initial_bio + stats.growth_added + stats.regen_b \
+        - stats.consumed - stats.discarded_bio == total_bio(plants)
+    assert stats.initial_tissue + stats.regen_t + stats.new_tissue \
+        - stats.consumed - stats.removed_zero_tissue - stats.discarded_tissue \
+        == total_tissue(plants)
+
+
+def damage(plant: Plant, seg_index: int, amount: int, stats: Stats,
+           all_plants: Optional[List[Plant]] = None) -> int:
     assert plant.active and 0 <= seg_index < len(plant.segs)
     s = plant.segs[seg_index]
     assert s.kind in ("S", "L")
@@ -137,10 +147,12 @@ def damage(plant: Plant, seg_index: int, amount: int, stats: Stats) -> int:
     s.tissue -= actual
     plant.bio -= actual
     stats.consumed += actual
+    plant.invariants()
+    check_mass([plant] if all_plants is None else all_plants, stats)
     return actual
 
 
-def remove_zero(world: World, plant: Plant, stats: Stats) -> None:
+def remove_zero(world: World, plant: Plant, stats: Stats, all_plants: List[Plant]) -> None:
     kept = []
     for s in plant.segs:
         if s.kind in ("S", "L") and s.tissue == 0:
@@ -149,9 +161,11 @@ def remove_zero(world: World, plant: Plant, stats: Stats) -> None:
         else:
             kept.append(s)
     plant.segs = kept
+    plant.invariants()
+    check_mass(all_plants, stats)
 
 
-def discard_dead(world: World, plant: Plant, stats: Stats) -> None:
+def discard_dead(world: World, plant: Plant, stats: Stats, all_plants: List[Plant]) -> None:
     stats.discarded_tissue += plant.sumt()
     stats.discarded_bio += plant.bio
     for s in plant.segs:
@@ -159,6 +173,7 @@ def discard_dead(world: World, plant: Plant, stats: Stats) -> None:
     plant.segs.clear()
     plant.bio = 0
     plant.active = False
+    check_mass(all_plants, stats)
 
 
 def choose_cell(world: World, plant: Plant) -> Optional[int]:
@@ -168,7 +183,7 @@ def choose_cell(world: World, plant: Plant) -> Optional[int]:
     return None
 
 
-def regenerate(world: World, plant: Plant, stats: Stats) -> None:
+def regenerate(world: World, plant: Plant, stats: Stats, all_plants: List[Plant]) -> None:
     stats.regen_inv += 1
     budget = plant.regen
     order = ([s for s in plant.segs if s.kind == "S"] +
@@ -188,10 +203,12 @@ def regenerate(world: World, plant: Plant, stats: Stats) -> None:
             stats.regen_b += add
         if seg.tissue < seg.cap:
             break
+    plant.invariants()
+    check_mass(all_plants, stats)
     # Growth is deliberately not run in this tick.
 
 
-def grow(world: World, plant: Plant, stats: Stats) -> None:
+def grow(world: World, plant: Plant, stats: Stats, all_plants: List[Plant]) -> None:
     stats.growth_inv += 1
     new_bio = min(plant.growth, plant.maxb - plant.bio)
     plant.bio += new_bio
@@ -207,24 +224,31 @@ def grow(world: World, plant: Plant, stats: Stats) -> None:
             world.cells[cell] = plant
             stats.new_segments += 1
             stats.new_tissue += plant.maxt
+    plant.invariants()
+    check_mass(all_plants, stats)
 
 
 def process(world: World, plants: List[Plant], stats: Stats, suitable: bool = True) -> None:
+    seen = set()
     for plant in sorted(plants, key=lambda p: p.slot):
         if not plant.active:
             continue
-        remove_zero(world, plant, stats)
+        assert plant.slot not in seen, ("plant processed twice in one Flora pass", plant.slot)
+        seen.add(plant.slot)
+        stats.process_count[plant.slot] = stats.process_count.get(plant.slot, 0) + 1
+        remove_zero(world, plant, stats, plants)
         if not plant.alive_plant():
-            discard_dead(world, plant, stats)
+            discard_dead(world, plant, stats, plants)
             continue
         if not suitable:
             continue
         stats.handled_plants += 1
         if any(s.kind in ("S", "L") and s.tissue < s.cap for s in plant.segs):
-            regenerate(world, plant, stats)
+            regenerate(world, plant, stats, plants)
         else:
-            grow(world, plant, stats)
+            grow(world, plant, stats, plants)
         plant.invariants()
+        check_mass(plants, stats)
     assert stats.initial_bio + stats.growth_added + stats.regen_b - stats.consumed \
         - stats.discarded_bio == total_bio(plants)
     assert stats.initial_tissue + stats.regen_t + stats.new_tissue - stats.consumed \
@@ -263,9 +287,12 @@ def one_plant(seg_specs, bio=None, maxb=1000, maxt=500, growth=0, regen=0,
                  width, height, maxb, maxt, growth, regen)
 
 
-def row(name: str, stats: Stats, plants: List[Plant], world: World, ok: bool = True):
+def row(name: str, stats: Stats, plants: List[Plant], world: World,
+        ok: bool = True, checks: str = "", kind: str = "scenario"):
     return {
         "test": name,
+        "kind": kind,
+        "checks": checks,
         "ok": int(ok),
         "initial_bio": stats.initial_bio,
         "initial_tissue": stats.initial_tissue,
@@ -285,6 +312,7 @@ def row(name: str, stats: Stats, plants: List[Plant], world: World, ok: bool = T
         "occupancy": len(world.cells),
         "final_bio": total_bio(plants),
         "final_tissue": total_tissue(plants),
+        "process_counts": ";".join(f"{k}:{v}" for k,v in sorted(stats.process_count.items())),
     }
 
 
@@ -320,12 +348,14 @@ def main() -> None:
 
     # 4: partial first Stem stops processing
     w, ps, st = one_plant([("R", 0, idx(2, 2)), ("S", 100, idx(2, 3)),
-                           ("S", 100, idx(1, 3))], bio=200, maxb=1000, maxt=500,
+                           ("S", 100, idx(1, 3))], bio=900, maxb=1000, maxt=500,
                           regen=300)
     process(w, ps, st)
-    assert ps[0].segs[1].tissue == 400 and ps[0].segs[2].tissue == 100
-    assert st.regen_t == 300
-    rows.append(row("4_partial_first_stem_stop", st, ps, w))
+    assert ps[0].segs[1].tissue == 200 and ps[0].segs[2].tissue == 100
+    assert st.regen_t == 100
+    rows.append(row("4_partial_first_stem_stop", st, ps, w,
+                    checks="first Stem partial at biomass headroom; later Stem untouched"
+                    ))
 
     # 5: zero regen
     w, ps, st = one_plant([("R", 0, idx(2, 2)), ("S", 100, idx(2, 3))],
@@ -357,10 +387,14 @@ def main() -> None:
     assert ps[0].segs[1].tissue == 500 and ps[0].segs[2].tissue == 500
     rows.append(row("8_full_restore_no_growth_same_tick", st, ps, w))
 
-    # 9: next suitable tick allows Growth
+    # 9: independent full plant allows Growth on next suitable Flora tick
+    w, ps, st = one_plant([("R", 0, idx(2, 2)), ("S", 500, idx(2, 3)),
+                           ("L", 500, idx(1, 3))], bio=1000, maxb=2000,
+                          maxt=500, growth=100, regen=100)
     process(w, ps, st)
-    assert st.growth_inv == 1
-    rows.append(row("9_growth_next_tick", st, ps, w))
+    assert st.growth_inv == 1 and st.regen_inv == 0
+    rows.append(row("9_growth_after_full_state", st, ps, w,
+                    checks="full undamaged plant runs Growth, not Regeneration"))
 
     # 10: Regeneration does not consume Growth reserve
     w, ps, st = one_plant([("R", 0, idx(2, 2)), ("S", 100, idx(2, 3))],
@@ -368,11 +402,9 @@ def main() -> None:
     reserve_before = ps[0].bio - ps[0].sumt()
     process(w, ps, st)
     assert ps[0].bio - ps[0].sumt() == reserve_before
-    rows.append(row("10_regen_does_not_use_growth_reserve", st, ps, w))
-
-    # 11: add_tissue == add_biomass
     assert st.regen_t == st.regen_b
-    rows.append(row("11_add_t_equals_add_b", st, ps, w))
+    rows.append(row("10_regen_reserve_independence_add_equal", st, ps, w,
+                    checks="regen does not use reserve; add_t==add_b"))
 
     # 12: zero reserve accumulates
     w, ps, st = one_plant([("R", 0, idx(2, 2)), ("S", 500, idx(2, 3))],
@@ -387,9 +419,6 @@ def main() -> None:
     process(w, ps, st)
     assert st.new_segments == 1 and ps[0].bio == 1000
     rows.append(row("13_threshold_same_tick", st, ps, w))
-
-    # 14: same as 13, explicit threshold event
-    rows.append(row("14_create_at_threshold", st, ps, w, True))
 
     # 15: growth_rate=0, reserve sufficient
     w, ps, st = one_plant([("R", 0, idx(2, 2)), ("S", 500, idx(2, 3))],
@@ -430,8 +459,8 @@ def main() -> None:
     process(w, ps, st)
     p1_new = [s for s in ps[1].segs if s.kind == "L"]
     assert p1_new and p1_new[0].cell == idx(2, 2, 4)
-    rows.append(row("19_freed_cell_used_same_flora", st, ps, w))
-    rows.append(row("26_freed_cell_used_same_flora", st, ps, w, True))
+    rows.append(row("19_freed_cell_used_same_flora", st, ps, w,
+                    checks="later plant uses freed cell same Flora"))
 
     # 20: one new segment per Growth tick
     w, ps, st = one_plant([("R", 0, idx(2, 2)), ("S", 500, idx(2, 3))],
@@ -486,19 +515,30 @@ def main() -> None:
     assert new0 == idx(1, 0, 3) and new1 != new0
     rows.append(row("25_two_plants_same_cell", st, ps, w))
 
-    # 27: earlier plant not reprocessed
-    assert st.growth_inv <= 2
-    rows.append(row("27_no_reprocess", st, ps, w, True))
-
-    # 28: registry order, not list order
+    # 27: independent no-reprocess scenario
     w, ps, st = setup([
-        (0, [("R", 0, idx(2, 0, 3)), ("S", 500, idx(2, 1, 3))], 1000),
         (1, [("R", 0, idx(0, 0, 3)), ("S", 500, idx(0, 1, 3))], 1000),
+        (0, [("R", 0, idx(2, 0, 3)), ("S", 500, idx(2, 1, 3))], 1000),
     ], width=3, height=3, maxb=3000, maxt=500, growth=0)
     process(w, ps, st)
-    assert ps[0].segs[-1].cell == idx(1, 0, 3)
-    assert ps[1].segs[-1].cell != idx(1, 0, 3)
-    rows.append(row("28_registry_slot_order", st, ps, w))
+    assert st.process_count.get(0) == 1 and st.process_count.get(1) == 1
+    rows.append(row("27_no_reprocess_per_slot", st, ps, w,
+                    checks="each Registry slot processed exactly once per Flora pass"))
+
+    # 28: registry order, not list order
+    # Input list is deliberately reversed: slot 1 first, slot 0 second.
+    w, ps, st = setup([
+        (1, [("R", 0, idx(0, 0, 3)), ("S", 500, idx(0, 1, 3))], 1000),
+        (0, [("R", 0, idx(2, 0, 3)), ("S", 500, idx(2, 1, 3))], 1000),
+    ], width=3, height=3, maxb=3000, maxt=500, growth=0)
+    process(w, ps, st)
+    p0 = next(p for p in ps if p.slot == 0)
+    p1 = next(p for p in ps if p.slot == 1)
+    assert p0.segs[-1].cell == idx(1, 0, 3)
+    assert p1.segs[-1].cell != idx(1, 0, 3)
+    assert st.process_count.get(0) == 1 and st.process_count.get(1) == 1
+    rows.append(row("28_registry_order_reversed_input", st, ps, w,
+                    checks="slot 0 wins same-cell conflict despite reversed input list"))
 
     # 29: deterministic repeat without RNG
     def run_once():
@@ -522,19 +562,46 @@ def main() -> None:
     process(w, ps, st)
     assert not ps[0].active and len(w.cells) == 0
     assert st.discarded_bio == 400 and st.discarded_tissue == 400
-    rows.append(row("31_last_stem_death", st, ps, w))
     assert len(ps[0].segs) == 0 and len(w.cells) == 0
-    rows.append(row("32_death_removes_all_remaining", st, ps, w))
-    assert len(w.cells) == 0
-    rows.append(row("33_derived_refs_clear", st, ps, w))
-    rows.append(row("34_occupancy_released", st, ps, w))
-    rows.append(row("36_mass_balance_on_death", st, ps, w, True))
+    rows.append(row("31_last_stem_death_cleanup_discard_mass", st, ps, w,
+                    checks="death removes remaining segments; occupancy 0; discard 400/400; mass balance"))
 
-    # 35: no growth/regen after death
-    before = (st.growth_inv, st.regen_inv, st.new_segments)
+
+    # Independent no-process-after-death scenario
+    w, ps, st = one_plant([("R", 0, idx(2, 2)), ("S", 0, idx(2, 3)),
+                           ("L", 400, idx(1, 3))], bio=400, maxb=1000, maxt=500)
     process(w, ps, st)
-    assert (st.growth_inv, st.regen_inv, st.new_segments) == before
-    rows.append(row("35_no_process_after_death", st, ps, w))
+    assert not ps[0].active and len(w.cells) == 0
+    before = (st.growth_inv, st.regen_inv, st.new_segments, ps[0].bio, ps[0].sumt())
+    process(w, ps, st)
+    assert (st.growth_inv, st.regen_inv, st.new_segments, ps[0].bio, ps[0].sumt()) == before
+    rows.append(row("34_no_process_after_death", st, ps, w,
+                    checks="dead plant performs no Growth/Regeneration in later pass"))
+
+    # Unsuitable Environment
+    w, ps, st = one_plant([("R", 0, idx(2, 2)), ("S", 300, idx(2, 3)),
+                           ("L", 400, idx(1, 3))], bio=700, maxb=1000,
+                          maxt=500, growth=100, regen=100)
+    before = (ps[0].bio, ps[0].sumt(), len(w.cells))
+    process(w, ps, st, suitable=False)
+    assert (ps[0].bio, ps[0].sumt(), len(w.cells)) == before
+    assert st.growth_inv == 0 and st.regen_inv == 0 and st.new_segments == 0
+    rows.append(row("32_unsuitable_environment", st, ps, w,
+                    checks="no Growth/Regeneration; no mass change; occupancy unchanged"))
+
+    # Consumption then Regeneration
+    w, ps, st = one_plant([("R", 0, idx(2, 2)), ("S", 500, idx(2, 3)),
+                           ("L", 500, idx(1, 3))], bio=1000, maxb=2000,
+                          maxt=500, growth=0, regen=100)
+    actual = damage(ps[0], 1, 100, st)
+    assert actual == 100
+    assert ps[0].segs[1].tissue == 400 and ps[0].bio == 900
+    assert st.consumed == 100
+    process(w, ps, st)
+    assert ps[0].segs[1].tissue == 500 and ps[0].bio == 1000
+    assert st.regen_inv == 1 and st.growth_inv == 0
+    rows.append(row("33_consumption_then_regeneration", st, ps, w,
+                    checks="damage actual 100; tissue/biomass -100; regen selected; Growth not run; mass balances"))
 
     path = os.path.join(OUTDIR, "scenarios.csv")
     if rows:
