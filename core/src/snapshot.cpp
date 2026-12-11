@@ -169,7 +169,8 @@ struct SnapshotAccess {
 
     // ---- controller / network ----
     static bool default_factory(const NeuralController& controller) {
-        return controller.factory_.build == &build_default_network;
+        return controller.factory_.build == &build_default_network ||
+               controller.factory_.build == &build_default_network_schema2;
     }
     static std::uint64_t factory_seed(const NeuralController& controller) {
         return controller.factory_.seed;
@@ -520,8 +521,7 @@ SnapshotError validate_header_fields(const HeaderFields& h,
     if (h.log_level > static_cast<std::uint8_t>(LogLevel::Off)) {
         return SnapshotError::SchemaMismatch;
     }
-    if (!((h.input_schema_version == 2 && h.output_schema_version == 2) ||
-          (h.input_schema_version == 3 && h.output_schema_version == 3))) {
+    if (h.input_schema_version != 2 || h.output_schema_version != 2) {
         return SnapshotError::SchemaMismatch;
     }
     if (h.world_width == 0 || h.world_height == 0) {
@@ -1259,8 +1259,10 @@ SnapshotError parse_simulation(SourceReader& reader, const HeaderFields& h,
 
 SnapshotError parse_controller(SourceReader& reader, const HeaderFields& h,
                                NeuralController& controller) noexcept {
-    SnapshotAccess::factory_mut(controller).seed = h.factory_seed;
-    SnapshotAccess::factory_mut(controller).build = &build_default_network;
+    NetworkFactory& factory = SnapshotAccess::factory_mut(controller);
+    factory.seed = h.factory_seed;
+    // Snapshot v2 only supports its historical schema 2 default network.
+    factory.build = &build_default_network_schema2;
 
     for (std::size_t slot = 0; slot < kControllerSlotCount; ++slot) {
         std::uint8_t state = 0;
@@ -1381,8 +1383,7 @@ SnapshotError parse_controller(SourceReader& reader, const HeaderFields& h,
             return SnapshotError::InvalidNetwork;
         }
         if (state == kControllerBound) {
-            if (input_schema != h.input_schema_version ||
-                output_schema != h.output_schema_version) {
+            if (input_schema != 2 || output_schema != 2) {
                 return SnapshotError::InvalidNetwork;
             }
         } else {
@@ -1656,50 +1657,14 @@ bool write_controller(SnapshotWriter& writer,
     return true;
 }
 
-// Return the schema pair that can represent the controller state. A session
-// with no bound network keeps the historical v2 header schema (2,2). All bound
-// networks must use the same schema; schema 2 and default schema 3 are
-// representable in the historical v2 controller slot.
-SnapshotError snapshot_schema_versions(const SimulationSession& session,
-                                       std::uint32_t& input_schema,
-                                       std::uint32_t& output_schema) noexcept {
-    bool found = false;
-    const NeuralController& controller = SnapshotAccess::controller(session);
-    for (std::size_t slot = 0; slot < kControllerSlotCount; ++slot) {
-        if (SnapshotAccess::controller_state(controller, slot) !=
-            kControllerBound) {
-            continue;
-        }
-        const Network& network = SnapshotAccess::controller_network(controller,
-                                                                    slot);
-        const std::uint32_t input = SnapshotAccess::input_schema(network);
-        const std::uint32_t output = SnapshotAccess::output_schema(network);
-        if (!((input == 2 && output == 2) ||
-              (input == 3 && output == 3))) {
-            return SnapshotError::SchemaMismatch;
-        }
-        if (!found) {
-            input_schema = input;
-            output_schema = output;
-            found = true;
-        } else if (input_schema != input || output_schema != output) {
-            return SnapshotError::SchemaMismatch;
-        }
-    }
-    if (!found) {
-        input_schema = 2;
-        output_schema = 2;
-    }
-    return SnapshotError::None;
-}
-
 bool session_representable_in_v2(const SimulationSession& session,
                                  SnapshotError& error) noexcept {
     // Items beyond the historical 128 slots cannot be serialized by v2.
     const World& world =
         SnapshotAccess::world(SnapshotAccess::simulation(session));
     for (std::size_t slot = kMaxItemsV2; slot < kMaxItems; ++slot) {
-        if (SnapshotAccess::item_state(world, slot) == kItemActive ||
+        if (SnapshotAccess::item_state(world, slot) != kItemFree ||
+            SnapshotAccess::item_generation(world, slot) != 0 ||
             SnapshotAccess::item_carried(world, slot) ||
             !item_is_canonical(SnapshotAccess::item(world, slot))) {
             error = SnapshotError::SchemaMismatch;
@@ -1720,6 +1685,13 @@ bool session_representable_in_v2(const SimulationSession& session,
                 error = SnapshotError::SchemaMismatch;
                 return false;
             }
+        }
+        if (SnapshotAccess::controller_state(controller, slot) ==
+                kControllerBound &&
+            (SnapshotAccess::input_schema(network) != 2 ||
+             SnapshotAccess::output_schema(network) != 2)) {
+            error = SnapshotError::SchemaMismatch;
+            return false;
         }
     }
     return true;
@@ -1754,12 +1726,6 @@ bool session_preconditions(const SimulationSession& session,
         return false;
     }
     if (!session_representable_in_v2(session, error)) {
-        return false;
-    }
-    std::uint32_t input_schema = 0;
-    std::uint32_t output_schema = 0;
-    error = snapshot_schema_versions(session, input_schema, output_schema);
-    if (error != SnapshotError::None) {
         return false;
     }
     return true;
@@ -1906,14 +1872,8 @@ std::uint32_t write_header(const SimulationSession& session,
     put_u32(header.data(), 36, world.width());
     put_u32(header.data(), 40, world.height());
     put_u32(header.data(), 44, cell_count);
-    std::uint32_t input_schema = 2;
-    std::uint32_t output_schema = 2;
-    if (snapshot_schema_versions(session, input_schema, output_schema) !=
-        SnapshotError::None) {
-        return 0;
-    }
-    put_u32(header.data(), 48, input_schema);
-    put_u32(header.data(), 52, output_schema);
+    put_u32(header.data(), 48, 2);
+    put_u32(header.data(), 52, 2);
     put_u16(header.data(), 56, 0);
     put_u8(header.data(), 58,
            static_cast<std::uint8_t>(config.log_level));

@@ -53,7 +53,10 @@ std::uint64_t NeuralController::state_hash() const noexcept {
     hash.update_u16(kControllerHashSchemaVersion);
 
     const std::uint8_t factory_kind =
-        factory_.build == &build_default_network ? 0U : 1U;
+        (factory_.build == &build_default_network ||
+         factory_.build == &build_default_network_schema2)
+            ? 0U
+            : 1U;
     hash.update_u8(factory_kind);
     hash.update_u64(factory_.seed);
 

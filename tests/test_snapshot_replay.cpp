@@ -84,6 +84,7 @@ SimulationSessionConfig make_session_config(std::uint64_t seed) {
     config.config = make_config(256, 128, seed);
     config.tuning = nw::kDefaultPhysiologyTuning;
     config.factory = NetworkFactory{};
+    config.factory.build = &nw::build_default_network_schema2;
     return config;
 }
 

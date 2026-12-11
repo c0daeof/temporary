@@ -42,7 +42,8 @@ Status SimulationSession::create(const SimulationSessionConfig& config,
     }
 
     NetworkFactory factory = normalize_factory(config.factory);
-    if (factory.build != &build_default_network) {
+    if (factory.build != &build_default_network &&
+        factory.build != &build_default_network_schema2) {
         return Status::error(ErrorCode::InvalidArgument,
                              "simulation session v1 supports only default factory");
     }

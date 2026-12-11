@@ -120,6 +120,7 @@ SimulationSessionConfig make_session_config(std::uint32_t width = 256,
     config.config = make_config(width, height, seed);
     config.tuning = nw::kDefaultPhysiologyTuning;
     config.factory = NetworkFactory{};
+    config.factory.build = &nw::build_default_network_schema2;
     return config;
 }
 
@@ -466,10 +467,10 @@ TEST(snapshot_restore_signed_network_values) {
     NeuralController& controller =
         nw::SimulationSessionTestAccess::controller(source);
     Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
-    nw::NetworkTestAccess::neuron(network, 80).bias_q8_8 = -17;
-    nw::NetworkTestAccess::neuron(network, 80).output_q8_8 = -5;
+    nw::NetworkTestAccess::neuron(network, 64).bias_q8_8 = -17;
+    nw::NetworkTestAccess::neuron(network, 64).output_q8_8 = -5;
     const nw::NeuronId from = network.neuron_at_slot(0)->id;
-    const nw::NeuronId to = network.neuron_at_slot(80)->id;
+    const nw::NeuronId to = network.neuron_at_slot(64)->id;
     nw::SynapseId synapse_id{};
     CHECK(network.add_synapse(from, to, -257, synapse_id).ok());
     const auto bytes = snapshot_bytes(source);
@@ -480,7 +481,7 @@ TEST(snapshot_restore_signed_network_values) {
     const Network* restored = target.network(id);
     CHECK(restored != nullptr);
     if (restored != nullptr) {
-        const nw::Neuron* neuron = restored->neuron_at_slot(80);
+        const nw::Neuron* neuron = restored->neuron_at_slot(64);
         CHECK(neuron != nullptr);
         if (neuron != nullptr) {
             CHECK_EQ(neuron->bias_q8_8, -17);
@@ -542,6 +543,11 @@ TEST(snapshot_validate_header_errors) {
 
     bytes = base;
     put32(bytes, v2::kInputSchemaOffset, 1);
+    CHECK(validate_bytes(bytes) == SnapshotError::SchemaMismatch);
+
+    bytes = base;
+    put32(bytes, v2::kInputSchemaOffset, 3);
+    put32(bytes, v2::kOutputSchemaOffset, 3);
     CHECK(validate_bytes(bytes) == SnapshotError::SchemaMismatch);
 
     bytes = base;
@@ -1154,21 +1160,46 @@ TEST(snapshot_v2_rejects_late_active_neuron_slot) {
     reject_nonrepresentable(session);
 }
 
-TEST(snapshot_v2_schema3_default_roundtrip) {
+TEST(snapshot_v2_rejects_default_schema3_session) {
     SimulationSession source;
-    create_session(source);
+    SimulationSessionConfig config = make_session_config();
+    config.factory = nw::NetworkFactory{};
+    CHECK(SimulationSession::create(config, source).ok());
     OrganismId id{};
     CHECK(source.spawn_in_cave(make_physiology(), id).ok());
     CHECK(source.tick().ok());
+    reject_nonrepresentable(source);
+}
 
-    const auto bytes = snapshot_bytes(source);
-    SnapshotInfo info{};
-    CHECK(validate_bytes(bytes, &info) == SnapshotError::None);
-    CHECK_EQ(info.input_schema_version, 3U);
-    CHECK_EQ(info.output_schema_version, 3U);
+TEST(snapshot_v2_rejects_free_item_history_beyond_128) {
+    SimulationSession session;
+    create_session(session);
+    nw::World& world =
+        nw::SimulationTestAccess::world_mut(
+            nw::SimulationSessionTestAccess::simulation(session));
+    nw::WorldTestAccess::set_item_state(world, 128, 0);
+    nw::WorldTestAccess::set_item_generation(world, 128, 1);
+    reject_nonrepresentable(session);
+}
 
-    SimulationSession target;
-    CHECK(restore_bytes(bytes, target) == SnapshotError::None);
-    CHECK_EQ(target.state_hash(), source.state_hash());
-    CHECK(snapshot_bytes(target) == bytes);
+TEST(snapshot_v2_rejects_retired_item_history_beyond_128) {
+    SimulationSession session;
+    create_session(session);
+    nw::World& world =
+        nw::SimulationTestAccess::world_mut(
+            nw::SimulationSessionTestAccess::simulation(session));
+    nw::WorldTestAccess::set_item_state(world, 128, 2);
+    nw::WorldTestAccess::set_item_generation(world, 128, 0xFFFFFFFFU);
+    reject_nonrepresentable(session);
+}
+
+TEST(snapshot_v2_rejects_late_item_history) {
+    SimulationSession session;
+    create_session(session);
+    nw::World& world =
+        nw::SimulationTestAccess::world_mut(
+            nw::SimulationSessionTestAccess::simulation(session));
+    nw::WorldTestAccess::set_item_state(world, nw::kMaxItems - 1, 0);
+    nw::WorldTestAccess::set_item_generation(world, nw::kMaxItems - 1, 1);
+    reject_nonrepresentable(session);
 }
