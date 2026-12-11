@@ -7,7 +7,7 @@
 
 ## 1. Purpose and scope
 
-This document proposes the lifecycle and reference-targeting contract for
+This document records the lifecycle and reference-targeting contract for
 Stage 05-B:
 
 - Compact PlantSegment lifecycle;
@@ -21,8 +21,9 @@ Stage 05-B:
 Focus Fixed/Same-kind/Any-edible are already fixed **solely as methodology for
 reference experiments**. They are not biological behavior and not a
 Controller/Brain action-selection algorithm. Compact lifecycle and Uniform
-target formula remain **PROPOSED**. No new architectural or biological
-decision is approved by this document without explicit user confirmation.
+target formula are **FROZEN by explicit user confirmation**. No other new
+architectural or biological decision is approved by this document without
+explicit user confirmation.
 
 ## 2. Source evidence and limitations
 
@@ -51,8 +52,8 @@ Limitations:
 
 | Decision | Status | Recommendation |
 |---|---|---|
-| Compact lifecycle | **PROPOSED** | Freeze candidate |
-| Uniform target formula | **PROPOSED** | Freeze candidate |
+| Compact lifecycle | **FROZEN** | User-confirmed |
+| Uniform target formula | **FROZEN** | User-confirmed |
 | Fixed/Same-kind/Any-edible Focus strategies | **FROZEN** (test-only) | Reference methodology only |
 | Real organism target selection | **OPEN** | Controller/Brain responsibility |
 | Bite 250 | **OPEN** | Reference baseline only, not biological constant |
@@ -67,7 +68,7 @@ Limitations:
 
 ### 4.1 Rules
 
-**PROPOSED** (freeze candidate):
+**FROZEN** (user-confirmed):
 
 - Stem/Leaf with `tissue == 0` are removed in the Flora phase.
 - Remaining active segments shift left; relative order is preserved.
@@ -104,7 +105,7 @@ Root rules:
 | Design area | Status |
 |---|---|
 | PLANTS v3 active records contiguous | Compatible, **NOT_VERIFIED_IN_CORE** |
-| `segment_count` 1..8 active | Compatible, **PROPOSED** clarification |
+| `segment_count` 1..8 active | Compatible, **FROZEN** clarification |
 | Root/Stem/Leaf only | Compatible |
 | No tombstone encoding | Compatible |
 | Overlay derived | Compatible; rebuild required |
@@ -117,7 +118,7 @@ No static contradiction with PLANTS v3 was found. Runtime compatibility is
 
 ### 5.1 Formula
 
-**PROPOSED** (freeze candidate):
+**FROZEN** (user-confirmed):
 
 ```text
 organism_registry_slot = persistent Registry slot index
@@ -144,7 +145,7 @@ Rules:
 
 ### 5.2 Status boundaries
 
-- Formula is **PROPOSED**, not verified in Core.
+- Formula is **FROZEN** as a targeting contract, but **NOT_VERIFIED_IN_CORE**.
 - Registry slot index and counter behavior must be exercised by future
   conformance tests.
 - After Snapshot restore, original target sequence is not guaranteed unless a
@@ -209,7 +210,7 @@ Stage 05 tick order.
 
 ### Static structure
 
-**PROPOSED / NOT_VERIFIED_IN_CORE**:
+**FROZEN static contract / NOT_VERIFIED_IN_CORE**:
 
 - PLANTS v3 can store Compact active records contiguously.
 - `segment_count` = active count (1..8).
@@ -245,8 +246,8 @@ No Snapshot layout is changed by this document.
 
 | Parameter/rule | Category | Status |
 |---|---|---|
-| Compact lifecycle | Architecture | **PROPOSED** for FROZEN |
-| Uniform target formula | Controller contract | **PROPOSED** for FROZEN |
+| Compact lifecycle | Architecture | **FROZEN** |
+| Uniform target formula | Controller contract | **FROZEN** |
 | Focus Fixed/Same-kind/Any-edible | Test methodology | **FROZEN** (test-only) |
 | Real organism target selection | Biology/Controller | **OPEN** |
 | Bite biomass | Tuning | **OPEN** |
@@ -412,24 +413,22 @@ order.
 
 ## 11. Open decisions
 
-1. Approve Compact lifecycle as FROZEN.
-2. Approve Uniform formula as FROZEN.
-3. Decide real organism target selection policy (Controller/Brain).
-4. Decide bite250 vs500 or another value.
-5. Decide Growth/Regeneration exact semantics.
-6. Decide tuning values.
-7. Decide environment threshold policy (compile-time vs v4 persistent).
-8. Decide counter persistence for future persistent controllers.
-9. Decide Stable slots or reject it.
-10. Decide Snapshot rejection of stall state
-    (`biomass==max && sum==biomass && damaged`).
+1. Decide real organism target selection policy (Controller/Brain).
+2. Decide bite250 vs500 or another value.
+3. Decide Growth/Regeneration exact semantics.
+4. Decide tuning values.
+5. Decide environment threshold policy (compile-time vs v4 persistent).
+6. Decide counter persistence for future persistent controllers.
+7. Decide Stable slots or reject it.
+8. Decide Snapshot rejection of stall state
+   (`biomass==max && sum==biomass && damaged`).
 
 ## 12. Freeze recommendation
 
-- **Compact lifecycle:** propose FROZEN after user approval. No static
+- **Compact lifecycle:** **FROZEN by user confirmation**. No static
   contradiction with PLANTS v3 was found; runtime is not implemented.
-- **Uniform targeting formula:** propose FROZEN after user approval, with
-  conformance tests.
+- **Uniform targeting formula:** **FROZEN by user confirmation**, subject to
+  future Core conformance tests.
 - **Focus policies:** FROZEN as test-only methodology.
 - **Do not freeze** bite, growth/regen, tissue caps, initial biomass,
   nutrition, thresholds, or counter persistence.
