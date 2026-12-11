@@ -74,7 +74,7 @@ TEST(neural_factory_default_topology) {
         nw::build_default_network(network, context(1, 3, 7));
     CHECK(result.ok());
     CHECK(network.validate().ok());
-    CHECK_EQ(network.active_neuron_count(), 78u);
+    CHECK_EQ(network.active_neuron_count(), 94u);
     CHECK_EQ(network.active_synapse_count(), 0u);
 
     for (std::uint8_t channel = 0; channel < nw::kNeuralInputChannels;
@@ -88,14 +88,14 @@ TEST(neural_factory_default_topology) {
     }
 }
 
-TEST(neural_factory_schema_v2_capacity_and_hidden_slots) {
+TEST(neural_factory_schema_v3_capacity_and_hidden_slots) {
     Network network;
     CHECK(nw::build_default_network(network, context(1, 0, 1)).ok());
-    CHECK_EQ(network.input_schema_version(), 2U);
-    CHECK_EQ(network.output_schema_version(), 2U);
+    CHECK_EQ(network.input_schema_version(), 3U);
+    CHECK_EQ(network.output_schema_version(), 3U);
     CHECK(network.validate().ok());
 
-    for (std::uint16_t i = 0; i < 18; ++i) {
+    for (std::uint16_t i = 0; i < 34; ++i) {
         NeuronId id{};
         CHECK(network.add_neuron(NeuronKind::Hidden, Activation::Identity, 0,
                                  0, id)
@@ -143,7 +143,7 @@ TEST(neural_factory_clears_existing_network_and_preserves_generations) {
     CHECK_EQ(network.active_synapse_count(), 1u);
 
     CHECK(nw::build_default_network(network, context(0, 0, 1)).ok());
-    CHECK_EQ(network.active_neuron_count(), 78u);
+    CHECK_EQ(network.active_neuron_count(), 94u);
     CHECK_EQ(network.active_synapse_count(), 0u);
     CHECK(network.neuron(hidden_a) == nullptr);
     CHECK(network.neuron(hidden_b) == nullptr);
@@ -170,7 +170,7 @@ TEST(neural_factory_is_deterministic_and_ignores_context) {
 
     CHECK_EQ(first.active_neuron_count(), second.active_neuron_count());
     CHECK_EQ(first.active_synapse_count(), second.active_synapse_count());
-    for (std::uint16_t slot = 0; slot < 78; ++slot) {
+    for (std::uint16_t slot = 0; slot < 94; ++slot) {
         const nw::Neuron* a = first.neuron(NeuronId{slot, 1});
         const nw::Neuron* b = second.neuron(NeuronId{slot, 1});
         CHECK(neuron_equal(a, b));

@@ -9,12 +9,25 @@ namespace nw {
 
 class NeuralController;
 
-inline constexpr std::uint16_t kMaxNeuronsPerNetwork = 96;
+inline constexpr std::uint16_t kMaxNeuronsPerNetwork = 128;
 inline constexpr std::uint16_t kMaxSynapsesPerNetwork = 192;
 inline constexpr std::uint16_t kMaxGeneration = 0xFFFFu;
 inline constexpr std::uint16_t kInvalidNetworkSlot = 0xFFFFu;
-inline constexpr std::uint8_t kNeuralInputChannels = 64;
-inline constexpr std::uint8_t kNeuralOutputChannels = 14;
+
+// Schema-specific channel counts. Schema 1 and 2 remain historical and must
+// not inherit the larger Stage 05 capacity.
+inline constexpr std::uint8_t kSchema1InputChannels = 40;
+inline constexpr std::uint8_t kSchema1OutputChannels = 9;
+inline constexpr std::uint8_t kSchema2InputChannels = 64;
+inline constexpr std::uint8_t kSchema2OutputChannels = 14;
+inline constexpr std::uint8_t kSchema3InputChannels = 80;
+inline constexpr std::uint8_t kSchema3OutputChannels = 14;
+
+inline constexpr std::uint8_t kNeuralInputChannels = kSchema3InputChannels;
+inline constexpr std::uint8_t kNeuralOutputChannels = kSchema3OutputChannels;
+
+static_assert(kSchema3InputChannels <= kNeuralInputChannels,
+              "schema 3 must fit the current input capacity");
 inline constexpr std::int16_t kMaxWeightQ8_8 = 1024;
 inline constexpr std::int16_t kMaxBiasQ8_8 = 1024;
 inline constexpr std::int16_t kActionThresholdQ8_8 = 64;

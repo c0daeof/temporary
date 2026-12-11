@@ -184,7 +184,7 @@ TEST(simulation_session_spawn_and_neural_binding) {
     CHECK_EQ(bound.generation, id.generation);
     CHECK_EQ(nw::NeuralControllerTestAccess::network(nw::SimulationSessionTestAccess::controller(session), 0)
                  .active_neuron_count(),
-             78u);
+             94u);
 
     CHECK(session.tick().ok());
     CHECK(nw::NeuralControllerTestAccess::is_bound(nw::SimulationSessionTestAccess::controller(session), 0));
@@ -784,8 +784,8 @@ TEST(simulation_session_network_exposes_real_structure) {
     if (network == nullptr) {
         return;
     }
-    CHECK_EQ(network->input_schema_version(), 2u);
-    CHECK_EQ(network->output_schema_version(), 2u);
+    CHECK_EQ(network->input_schema_version(), 3u);
+    CHECK_EQ(network->output_schema_version(), 3u);
     CHECK_EQ(network->active_neuron_count(), nw::kNeuralInputChannels +
                                                 nw::kNeuralOutputChannels);
     CHECK_EQ(network->active_synapse_count(), 0u);

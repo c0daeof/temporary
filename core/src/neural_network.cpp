@@ -86,11 +86,21 @@ bool Network::valid_activation(Activation activation) noexcept {
 }
 
 std::uint8_t Network::input_channel_count(std::uint32_t schema) noexcept {
-    return schema == 1 ? 40 : (schema == 2 ? kNeuralInputChannels : 0);
+    switch (schema) {
+    case 1: return kSchema1InputChannels;
+    case 2: return kSchema2InputChannels;
+    case 3: return kSchema3InputChannels;
+    default: return 0;
+    }
 }
 
 std::uint8_t Network::output_channel_count(std::uint32_t schema) noexcept {
-    return schema == 1 ? 9 : (schema == 2 ? kNeuralOutputChannels : 0);
+    switch (schema) {
+    case 1: return kSchema1OutputChannels;
+    case 2: return kSchema2OutputChannels;
+    case 3: return kSchema3OutputChannels;
+    default: return 0;
+    }
 }
 
 bool Network::valid_channel(NeuronKind kind, std::uint8_t channel,
@@ -499,7 +509,8 @@ void Network::clear() noexcept {
 
 NetworkResult Network::validate() const noexcept {
     if (!((input_schema_version_ == 1 && output_schema_version_ == 1) ||
-          (input_schema_version_ == 2 && output_schema_version_ == 2))) {
+          (input_schema_version_ == 2 && output_schema_version_ == 2) ||
+          (input_schema_version_ == 3 && output_schema_version_ == 3))) {
         return make_error(NetworkError::InvalidSchemaVersion);
     }
     if (active_neurons_ > kMaxNeuronsPerNetwork ||

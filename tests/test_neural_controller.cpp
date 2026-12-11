@@ -256,7 +256,7 @@ TEST(neural_controller_default_factory_lazy_binding) {
              1u);
 
     Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
-    CHECK_EQ(network.active_neuron_count(), 78u);
+    CHECK_EQ(network.active_neuron_count(), 94u);
     CHECK_EQ(network.active_synapse_count(), 0u);
     CHECK(network.validate().ok());
 }
@@ -419,7 +419,7 @@ TEST(neural_controller_null_factory_normalizes_to_default) {
     CHECK(nw::NeuralControllerTestAccess::is_bound(controller, 0));
     CHECK_EQ(nw::NeuralControllerTestAccess::network(controller, 0)
                  .active_neuron_count(),
-             78u);
+             94u);
 }
 
 TEST(neural_controller_evaluation_error_keeps_binding) {
@@ -754,11 +754,11 @@ TEST(neural_controller_state_hash_network_metadata_sensitivity) {
     CHECK_NE(controller.state_hash(), previous);
     previous = controller.state_hash();
 
-    nw::NetworkTestAccess::input_schema(network) = 3;
+    nw::NetworkTestAccess::input_schema(network) = 4;
     CHECK_NE(controller.state_hash(), previous);
     previous = controller.state_hash();
 
-    nw::NetworkTestAccess::output_schema(network) = 3;
+    nw::NetworkTestAccess::output_schema(network) = 4;
     CHECK_NE(controller.state_hash(), previous);
 }
 

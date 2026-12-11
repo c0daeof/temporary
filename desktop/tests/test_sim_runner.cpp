@@ -594,9 +594,9 @@ void test_neural_network_data_is_read_only() {
     if (network == nullptr) {
         return;
     }
-    check(network->input_schema_version() == 2u,
+    check(network->input_schema_version() == 3u,
           "unexpected input schema version");
-    check(network->output_schema_version() == 2u,
+    check(network->output_schema_version() == 3u,
           "unexpected output schema version");
     check(network->active_neuron_count() ==
               nw::kNeuralInputChannels + nw::kNeuralOutputChannels,

@@ -87,6 +87,7 @@ Status Simulation::create(const Config& config, const PhysiologyTuning& tuning,
         return status;
     }
     out.tuning_ = tuning;
+    out.seed_ = config.seed;
     out.tick_count_ = 0;
     return Status::success();
 }

@@ -30,6 +30,7 @@ public:
 
     const World& world() const { return world_; }
     const PhysiologyTuning& physiology_tuning() const { return tuning_; }
+    std::uint64_t seed() const { return seed_; }
     std::uint64_t tick_count() const { return tick_count_; }
     std::size_t organism_count() const {
         return static_cast<std::size_t>(active_organisms_);
@@ -87,6 +88,9 @@ private:
     std::array<OrganismSlot, nw::kMaxOrganisms> organism_slots_{};
     std::uint32_t active_organisms_ = 0;
     PhysiologyTuning tuning_ = kDefaultPhysiologyTuning;
+    // Seed needed by the future derived Environment. It is intentionally not
+    // mixed into the current v2 state hash yet; Snapshot v3 will define that.
+    std::uint64_t seed_ = 0;
     std::uint64_t tick_count_ = 0;
 
     const OrganismSlot* find_slot(OrganismId id) const;

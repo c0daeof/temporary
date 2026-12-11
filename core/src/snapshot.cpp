@@ -24,6 +24,11 @@
 
 namespace nw {
 
+// Snapshot v2 historical capacities; intentionally independent from current
+// Stage 05 runtime limits.
+constexpr std::size_t kMaxItemsV2 = 128;
+constexpr std::size_t kMaxNeuronsV2 = 96;
+
 struct SnapshotAccess {
     // ---- session ----
     static bool initialized(const SimulationSession& session) {
@@ -220,12 +225,15 @@ struct SnapshotAccess {
     }
     static void set_network_fields(
         Network& network,
-        const std::array<Neuron, kMaxNeuronsPerNetwork>& neurons,
+        const std::array<Neuron, kMaxNeuronsV2>& neurons,
         const std::array<Synapse, kMaxSynapsesPerNetwork>& synapses,
         std::uint16_t active_neurons, std::uint16_t active_synapses,
         std::uint64_t topology_revision, std::uint32_t input_schema,
         std::uint32_t output_schema) {
-        network.neurons_ = neurons;
+        for (std::size_t i = 0; i < network.neurons_.size(); ++i) {
+            network.neurons_[i] =
+                i < neurons.size() ? neurons[i] : Neuron{};
+        }
         network.synapses_ = synapses;
         network.active_neurons_ = active_neurons;
         network.active_synapses_ = active_synapses;
@@ -235,7 +243,7 @@ struct SnapshotAccess {
     }
     static void set_network_for_slot(
         NeuralController& controller, std::size_t slot,
-        const std::array<Neuron, kMaxNeuronsPerNetwork>& neurons,
+        const std::array<Neuron, kMaxNeuronsV2>& neurons,
         const std::array<Synapse, kMaxSynapsesPerNetwork>& synapses,
         std::uint16_t active_neurons, std::uint16_t active_synapses,
         std::uint64_t topology_revision, std::uint32_t input_schema,
@@ -305,7 +313,7 @@ constexpr std::uint32_t kFixedSize = 145340; // without cells
 constexpr std::size_t kBodySlotCount = kMaxBodies;
 constexpr std::size_t kOrganismSlotCount = kMaxOrganisms;
 constexpr std::size_t kControllerSlotCount = kMaxOrganisms;
-constexpr std::size_t kItemSlotCount = kMaxItems;
+constexpr std::size_t kItemSlotCount = kMaxItemsV2;
 constexpr std::size_t kTuningFieldCount = 21;
 
 constexpr std::uint8_t kWorldFree = 0;
@@ -326,13 +334,13 @@ constexpr std::uint8_t kControllerFailed = 2;
 
 static_assert(kHeaderSize == 128, "v2 header size");
 static_assert(kWorldFixedSize == 16 + kMaxBodies * 21 + 4, "world size");
-static_assert(kItemSlotSize * kMaxItems + 4 == kItemSectionSize, "item size");
+static_assert(kItemSlotSize * kMaxItemsV2 + 4 == kItemSectionSize, "item size");
 static_assert(kSimulationSectionSize == 8 + kTuningFieldCount * 4 + 4 +
                                           kMaxOrganisms * kOrganismSlotSize,
               "simulation size");
 static_assert(kControllerSlotSize ==
                   1 + 4 + 4 + 2 + 2 + 8 + 4 + 4 +
-                      kMaxNeuronsPerNetwork * kNeuronSize +
+                      kMaxNeuronsV2 * kNeuronSize +
                       kMaxSynapsesPerNetwork * kSynapseSize,
               "controller slot size");
 static_assert(kControllerSlotSize * kMaxOrganisms == kControllerSectionSize,
@@ -986,8 +994,8 @@ SnapshotError parse_world(SourceReader& reader, const HeaderFields& h,
 
 SnapshotError parse_items(SourceReader& reader, const HeaderFields& h,
                           World& world) noexcept {
-    std::array<std::array<int, 2>, kMaxItems> ground_cells{};
-    std::array<std::uint8_t, kMaxItems> ground_count{};
+    std::array<std::array<int, 2>, kMaxItemsV2> ground_cells{};
+    std::array<std::uint8_t, kMaxItemsV2> ground_count{};
     std::uint32_t active_count = 0;
     for (std::size_t slot = 0; slot < kItemSlotCount; ++slot) {
         std::uint8_t state = 0;
@@ -1084,7 +1092,7 @@ SnapshotError parse_items(SourceReader& reader, const HeaderFields& h,
     if (error != SnapshotError::None) {
         return error;
     }
-    if (active != active_count || active > kMaxItems) {
+    if (active != active_count || active > kMaxItemsV2) {
         return SnapshotError::InvalidWorld;
     }
     SnapshotAccess::active_items_mut(world) = active;
@@ -1282,7 +1290,7 @@ SnapshotError parse_controller(SourceReader& reader, const HeaderFields& h,
             return error;
         }
 
-        std::array<Neuron, kMaxNeuronsPerNetwork> neurons{};
+        std::array<Neuron, kMaxNeuronsV2> neurons{};
         for (Neuron& neuron : neurons) {
             std::uint16_t id_slot = 0;
             std::uint16_t id_generation = 0;
@@ -1372,7 +1380,12 @@ SnapshotError parse_controller(SourceReader& reader, const HeaderFields& h,
             return SnapshotError::InvalidNetwork;
         }
         if (state == kControllerBound) {
-            if (input_schema != 2 || output_schema != 2) {
+            // Historical v2 snapshots are schema 2. During the Stage 05
+            // transition the same 96-neuron slot also holds a default schema 3
+            // network (94 neurons); layout and section size are unchanged.
+            const bool schema2 = input_schema == 2 && output_schema == 2;
+            const bool schema3 = input_schema == 3 && output_schema == 3;
+            if (!schema2 && !schema3) {
                 return SnapshotError::InvalidNetwork;
             }
         } else {
@@ -1431,7 +1444,7 @@ SnapshotError validate_ownership(const World& world,
         }
     }
 
-    std::array<std::uint8_t, kMaxItems> claimed{};
+    std::array<std::uint8_t, kMaxItemsV2> claimed{};
     for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
         if (SnapshotAccess::organism_state(simulation, slot) != kOrganismActive) {
             continue;
@@ -1442,7 +1455,7 @@ SnapshotError validate_ownership(const World& world,
             if (item_id_canonical_empty(id)) {
                 continue;
             }
-            if (!id.is_valid() || id.slot >= kMaxItems ||
+            if (!id.is_valid() || id.slot >= kMaxItemsV2 ||
                 id.generation == 0) {
                 return SnapshotError::InvalidOrganism;
             }
@@ -1613,7 +1626,10 @@ bool write_controller(SnapshotWriter& writer,
             !writer.write_u32(SnapshotAccess::output_schema(network))) {
             return false;
         }
-        for (const Neuron& neuron : SnapshotAccess::neurons(network)) {
+        const auto& neurons = SnapshotAccess::neurons(network);
+        for (std::size_t neuron_index = 0; neuron_index < kMaxNeuronsV2;
+             ++neuron_index) {
+            const Neuron& neuron = neurons[neuron_index];
             if (!writer.write_u16(neuron.id.slot) ||
                 !writer.write_u16(neuron.id.generation) ||
                 !writer.write_i16(neuron.bias_q8_8) ||

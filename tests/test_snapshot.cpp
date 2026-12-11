@@ -468,8 +468,8 @@ TEST(snapshot_write_sections_contain_state) {
     CHECK_EQ(static_cast<std::uint8_t>(sink.bytes[controller_offset]), 1U);
     CHECK_EQ(read_u32(sink.bytes, controller_offset + 1), id.slot);
     CHECK_EQ(read_u32(sink.bytes, controller_offset + 5), id.generation);
-    CHECK_EQ(read_u32(sink.bytes, controller_offset + 21), 2U);
-    CHECK_EQ(read_u32(sink.bytes, controller_offset + 25), 2U);
+    CHECK_EQ(read_u32(sink.bytes, controller_offset + 21), 3U);
+    CHECK_EQ(read_u32(sink.bytes, controller_offset + 25), 3U);
 }
 
 TEST(snapshot_write_item_slots_exact_and_free_canonical) {
@@ -623,13 +623,13 @@ TEST(snapshot_write_neuron_slots_exact) {
     NeuralController& controller =
         nw::SimulationSessionTestAccess::controller(session);
     Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
-    const nw::Neuron& output = *network.neuron_at_slot(64);
+    const nw::Neuron& output = *network.neuron_at_slot(80);
     nw::NetworkTestAccess::neuron(network, 95).id.generation = 9;
 
     CaptureSink sink;
     CHECK(snapshot_ok(session, sink));
     const std::size_t cells = session.simulation().world().cell_count();
-    const std::size_t active = v2::neuron_offset(cells, 0, 64);
+    const std::size_t active = v2::neuron_offset(cells, 0, 80);
     CHECK_EQ(read_u16(sink.bytes, active), output.id.slot);
     CHECK_EQ(read_u16(sink.bytes, active + 2), output.id.generation);
     CHECK_EQ(read_i16(sink.bytes, active + 4), output.bias_q8_8);
@@ -662,7 +662,7 @@ TEST(snapshot_write_synapse_slots_exact) {
         nw::SimulationSessionTestAccess::controller(session);
     Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
     const nw::NeuronId from = network.neuron_at_slot(0)->id;
-    const nw::NeuronId to = network.neuron_at_slot(64)->id;
+    const nw::NeuronId to = network.neuron_at_slot(80)->id;
     nw::SynapseId synapse_id{};
     CHECK(network.add_synapse(from, to, -257, synapse_id).ok());
     nw::NetworkTestAccess::synapse(network, 1).id.generation = 7;

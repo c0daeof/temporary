@@ -466,10 +466,10 @@ TEST(snapshot_restore_signed_network_values) {
     NeuralController& controller =
         nw::SimulationSessionTestAccess::controller(source);
     Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
-    nw::NetworkTestAccess::neuron(network, 64).bias_q8_8 = -17;
-    nw::NetworkTestAccess::neuron(network, 64).output_q8_8 = -5;
+    nw::NetworkTestAccess::neuron(network, 80).bias_q8_8 = -17;
+    nw::NetworkTestAccess::neuron(network, 80).output_q8_8 = -5;
     const nw::NeuronId from = network.neuron_at_slot(0)->id;
-    const nw::NeuronId to = network.neuron_at_slot(64)->id;
+    const nw::NeuronId to = network.neuron_at_slot(80)->id;
     nw::SynapseId synapse_id{};
     CHECK(network.add_synapse(from, to, -257, synapse_id).ok());
     const auto bytes = snapshot_bytes(source);
@@ -480,7 +480,7 @@ TEST(snapshot_restore_signed_network_values) {
     const Network* restored = target.network(id);
     CHECK(restored != nullptr);
     if (restored != nullptr) {
-        const nw::Neuron* neuron = restored->neuron_at_slot(64);
+        const nw::Neuron* neuron = restored->neuron_at_slot(80);
         CHECK(neuron != nullptr);
         if (neuron != nullptr) {
             CHECK_EQ(neuron->bias_q8_8, -17);

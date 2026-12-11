@@ -305,14 +305,14 @@ TEST(network_schema1_and_schema2_channel_boundaries) {
 
     Network schema2;
     schema2.set_schema_versions(2, 2);
-    for (std::uint8_t channel = 0; channel < nw::kNeuralInputChannels;
+    for (std::uint8_t channel = 0; channel < nw::kSchema2InputChannels;
          ++channel) {
         CHECK(schema2.add_neuron(NeuronKind::Input, Activation::Identity,
                                  channel, 0, id)
                   .ok());
     }
     CHECK(schema2.add_neuron(NeuronKind::Input, Activation::Identity,
-                             nw::kNeuralInputChannels, 0, id)
+                             nw::kSchema2InputChannels, 0, id)
               .error == NetworkError::InvalidChannel);
     for (std::uint8_t channel = 0; channel < nw::kNeuralOutputChannels;
          ++channel) {
