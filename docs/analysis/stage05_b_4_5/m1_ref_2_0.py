@@ -173,7 +173,18 @@ def discard_dead(world: World, plant: Plant, stats: Stats, all_plants: List[Plan
     plant.segs.clear()
     plant.bio = 0
     plant.active = False
+    post_death_invariants(world, plant)
     check_mass(all_plants, stats)
+
+
+def post_death_invariants(world: World, plant: Plant) -> None:
+    assert not plant.active
+    assert plant.bio == 0
+    assert plant.sumt() == 0
+    assert len(plant.segs) == 0
+    assert plant.root_count() == 0
+    assert len(plant.stems()) == 0 and len(plant.leaves()) == 0
+    assert all(owner is not plant for owner in world.cells.values())
 
 
 def choose_cell(world: World, plant: Plant) -> Optional[int]:
@@ -540,14 +551,34 @@ def main() -> None:
     rows.append(row("28_registry_order_reversed_input", st, ps, w,
                     checks="slot 0 wins same-cell conflict despite reversed input list"))
 
+    # Registry duplicate slot must be rejected by the reference pass guard
+    w, ps, st = setup([
+        (0, [("R", 0, idx(0, 0, 3)), ("S", 500, idx(0, 1, 3))], 1000),
+        (0, [("R", 0, idx(2, 0, 3)), ("S", 500, idx(2, 1, 3))], 1000),
+    ], width=3, height=3, maxb=3000, maxt=500, growth=0)
+    try:
+        process(w, ps, st)
+    except AssertionError as exc:
+        assert "processed twice in one Flora pass" in str(exc)
+    else:
+        raise AssertionError("duplicate Registry slot was not rejected")
+    assert st.process_count.get(0) == 1
+    rows.append(row("registry_duplicate_slot_rejected", st, ps, w,
+                    checks="duplicate Registry slot raises expected AssertionError; first plant processed once"))
+
     # 29: deterministic repeat without RNG
     def run_once():
         ww, pp, ss = one_plant([("R", 0, idx(2, 2)), ("S", 500, idx(2, 3))],
                                bio=1000, maxb=2000, maxt=500, growth=0)
         process(ww, pp, ss)
-        return [(s.kind, s.tissue, s.cell) for s in pp[0].segs]
-    assert run_once() == run_once()
-    rows.append(row("29_deterministic_no_rng", st, ps, w, True))
+        state = (pp[0].bio, pp[0].active,
+                 [(s.kind, s.tissue, s.cell) for s in pp[0].segs])
+        return state, ss, pp, ww
+    state_a, st_a, ps_a, w_a = run_once()
+    state_b, st_b, ps_b, w_b = run_once()
+    assert state_a == state_b
+    rows.append(row("29_deterministic_no_rng", st_b, ps_b, w_b,
+                    checks="own fixture; biomass, active, segment (kind,tissue,cell) equal across reruns"))
 
     # 30: zero Leaf removal preserves plant
     w, ps, st = one_plant([("R", 0, idx(2, 2)), ("S", 500, idx(2, 3)),

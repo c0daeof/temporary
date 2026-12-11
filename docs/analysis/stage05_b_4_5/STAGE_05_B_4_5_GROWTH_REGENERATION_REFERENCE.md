@@ -12,7 +12,7 @@ reference model.
 
 Deliverables:
 
-- M1-REF-2.0 simulator and 31 independent analytical scenarios;
+- M1-REF-2.0 simulator and 32 independent analytical scenarios;
 - updated biological contract;
 - exact mass accounting including death discard;
 - deterministic reproducibility artifacts.
@@ -51,7 +51,7 @@ Limitations:
 | Space | Binary free/never/from | Real grid, 8-neighborhood, occupied cells, multiple plants |
 | Death | No discard diagnostics | Explicit `biomass_discarded_on_death`, `tissue_discarded_on_death` |
 | Multi-plant | Not modelled | Persistent Registry slots, ascending processing, immediate occupancy, conflicts |
-| Tests | Consumer/Focus reference | 31 independent analytical Growth/Regeneration/geometry/lifecycle scenarios |
+| Tests | Consumer/Focus reference | 32 independent analytical Growth/Regeneration/geometry/lifecycle scenarios |
 
 Historical M1-REF-1.3 artifacts remain unchanged.
 
@@ -117,9 +117,9 @@ Run:
 python3 docs/analysis/stage05_b_4_5/m1_ref_2_0.py
 ```
 
-The script performs 31 independent analytical scenarios and asserts all
+The script performs 32 independent analytical scenarios and asserts all
 invariants and mass balances. Duplicate checkpoint rows were removed rather
-than counted as extra scenarios. Result: **31 / 31 pass**.
+than counted as extra scenarios. Result: **32 / 32 pass**.
 
 ### Groups
 
@@ -127,13 +127,13 @@ than counted as extra scenarios. Result: **31 / 31 pass**.
 |---|---|---|
 | Regeneration | full/partial Stem, priority, zero budget/headroom, max biomass, next tick, reserve independence | pass |
 | Growth | reserve flow, threshold, zero rate, max biomass, no free cell, one/tick, cap8, type | pass |
-| Geometry / multi-plant | min cell, duplicate candidates, same-cell conflict, freed cell, Registry order, no-reprocess, determinism | pass |
+| Geometry / multi-plant | min cell, duplicate candidates, same-cell conflict, freed cell, reversed Registry input, no-reprocess, duplicate-slot rejection, determinism | pass |
 | Consumption / lifecycle / death | damage, unsuitable Environment, zero Leaf, death cleanup/discard/mass, no post-death processing | pass |
 
 No checkpoint rows are counted as independent scenarios. Combined coverage:
 13 covers threshold creation; 10 covers add equality; 19 covers freed-cell
 reuse; 31 covers death cleanup/occupancy/discard/mass; 34 covers no processing
-after death.
+after death; `registry_duplicate_slot_rejected` covers the one-pass guard.
 
 ### Selected exact results
 
@@ -152,21 +152,21 @@ after death.
 | 15 growth_rate=0 with reserve | new segment 1; biomass unchanged 1000 |
 | 16 biomass=max with reserve | new segment 1; biomass 1000 |
 | 18 no free cell | no new segment; biomass 2000, tissue 1000 |
-| 19/26 freed cell same Flora | later plant uses freed cell |
+| 19 freed cell same Flora | later plant uses freed cell |
 | 20 one segment/tick | exactly 1 new segment |
 | 21 eight-segment cap | no new segment; occupancy 8 |
 | 25 two plants same cell | first claims; second chooses different cell |
+| registry duplicate slot | expected AssertionError; first plant processed once |
 | 31 last Stem death/cleanup/mass | occupancy 0; discarded 400/400; mass balance |
 | 32 unsuitable Environment | no Growth/Regeneration; no mass/occupancy change |
 | 33 consumption then regeneration | damage actual 100; regen selected; Growth not run |
 | 34 no processing after death | dead plant remains inactive; counters unchanged |
-| 35 no process after death | no Growth/Regeneration/new segments |
 
 Exact per-scenario fields are in `scenarios.csv`.
 
 ## 6. Mass balance
 
-The reference model asserts after every process step:
+The reference model checks mass balance and Plant invariants after damage, zero removal, death discard, each Regeneration, each Growth, each processed plant, and the completed Flora pass:
 
 ```text
 initial_biomass
@@ -197,7 +197,7 @@ Meaning:
 - dead plant remaining biomass/tissue is a separate discard flow;
 - no Item is created from discard.
 
-All 31 independent scenarios pass both equations. Example death scenario:
+All 32 independent scenarios pass both equations. Example death scenario:
 
 ```text
 initial 400/400; consumed 0; growth/regen 0;
@@ -208,7 +208,12 @@ discarded 400/400; final active 0/0
 
 - Repeated execution with identical inputs produced identical
   `scenarios.csv`; final SHA256 is
-  `41c613ce505de0f7626d13d34922acdc04afc92a575a13391fcc3139a423964f`.
+  `16c884b79be6e5f6569e0216233458bfe220dcd5b0a6809c48d9bd43bb900ece`.
+- Scenario 29 runs two separate fixtures and compares biomass, active state, and
+  segment `(kind,tissue,cell)`; its CSV row is derived from its own fixture, not
+  from a previous scenario.
+- Duplicate Registry slot is covered by a dedicated scenario that expects its
+  AssertionError and verifies one processing of the first plant.
 - No `random`, RNG import, wall-clock, FPS or platform-dependent operations are
   used in the reference script.
 - The same seed/configuration is therefore not applicable here: this analytical
@@ -217,6 +222,10 @@ discarded 400/400; final active 0/0
 ## 8. Snapshot v3 impact
 
 No Snapshot v3 layout change was made.
+
+M1 checks Segment occupancy only. Core-derived references and Desktop overlay
+refs are not present in M1; their cleanup/rebuild remains a future Core/Desktop
+conformance requirement and is not proven by M1.
 
 Consequences of the new rules:
 

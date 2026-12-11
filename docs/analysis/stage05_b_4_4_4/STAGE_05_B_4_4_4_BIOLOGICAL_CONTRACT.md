@@ -272,6 +272,9 @@ else: create Leaf
 
 - Death removes all remaining segments and derived refs; no Item is created.
 - Track `biomass_discarded_on_death` and `tissue_discarded_on_death`.
+  These are **diagnostic quantities of the analytical reference model**, used
+  for mass-balance and experiment reports. They are not persistent Core
+  counters, not Snapshot fields, and not a production runtime requirement.
 - Discarded mass is a separate flow from Eat consumption and zero-tissue
   removal.
 - `biomass==max_biomass && damaged==true` is a valid state; Regeneration may be
@@ -576,7 +579,7 @@ Growth/Regeneration contract. Do not change the main tick order.
 ### Analytical model test set (M1-REF-2.0) — not Core conformance
 
 The analytical scenarios are separate from the Core conformance table above.
-There are 31 independent scenarios; no synthetic checkpoint rows are counted
+There are 32 independent scenarios; no synthetic checkpoint rows are counted
 as scenarios. They are recorded in:
 
 ```text
@@ -595,9 +598,10 @@ Coverage:
   freed cell reused same Flora, Registry ordering with reversed input,
   per-slot no-reprocess, deterministic repeat.
 - Consumption/lifecycle: zero Leaf removal, last Stem death/cleanup/discard,
-  no processing after death, unsuitable Environment, damage then Regeneration.
+  no processing after death, unsuitable Environment, damage then Regeneration,
+  duplicate Registry slot rejected by the one-pass guard.
 
-All 31 independent analytical scenarios pass in the reference run; duplicate
+All 32 independent analytical scenarios pass in the reference run; duplicate
 checkpoint rows were removed. This is `NOT_VERIFIED_IN_CORE`.
 
 ## 11. Open decisions
