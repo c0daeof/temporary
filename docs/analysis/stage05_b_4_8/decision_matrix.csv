@@ -1,0 +1,28 @@
+Topic,Current status,Evidence,Confidence,Recommendation,Required next action
+Compact segment lifecycle,FROZEN,B.4.4.4 contract; B.4.5; B.4.7.1,High structural,Keep Compact active-contiguous records; no tombstones/segment IDs,Implement exactly; no further biological decision
+Uniform target formula,FROZEN,B.4.4.4 contract; B.4.7.1,High structural,constant Registry slot index; per-organism counter; current Compact edible order,Implement exactly; no further biological decision
+Growth/Regeneration selection and execution,FROZEN,B.4.5 contract; B.4.4.4 section 5A,High structural,damage => Regeneration; no damage => Growth; external biomass; no budget carry,Implement exactly; rate values remain OPEN
+Spatial candidate/occupancy/Registry ordering,FROZEN,B.4.4.4 section 5A; B.4.5 tests,Medium-high,"8-neighborhood, ascending cell_index, dedup, immediate Plant occupancy, Registry order",Implement exactly; M1 does not prove Body/Item/Soil
+Death/discard semantics,FROZEN,B.4.4.4 section 5A.5; B.4.5,High structural,remove remaining segments/occupancy; no Item; discard diagnostics are reference-only,Implement exactly; discarded counters not production Snapshot fields
+Snapshot v3 PLANTS layout,FROZEN,STAGE_05_DESIGN; B.4.4.3/B.4.4.4,High structural,unchanged PLANTS layout and Compact records,Implementation must preserve v3 layout
+Maximum active segments = 8,FROZEN,STAGE_05_DESIGN; B.4.4.4,High,8 including Root,Implement exactly
+Focus Fixed/Same-kind/Any-edible policies,FROZEN,B.4.4.4; B.4.5/B.4.7,Medium; test-only,"Use only for reference experiments, not organism behavior",Do not treat survival as biological proof
+Bite 250,PROPOSAL,B.4.4.3 CSV; B.4.7 216 scenarios; B.4.7.1,Medium-low,"Use as initial reference candidate; granular interaction, lower per-bite intake",User approval; rerun with Core/action cost/handling
+Bite 500,OPEN,B.4.4.3 CSV; B.4.7,Low-medium,Keep as sensitivity configuration only,User decision; needs Core/action-cost experiment
+Species A parameter set,OPEN,B.4.4.3; B.4.6; B.4.7,Low-medium,"Keep as candidate, not approved",Soak/consumer run in Core and M1-REF-2.0
+Species B parameter set,OPEN,B.4.4.3; B.4.6; B.4.7,Low-medium,"Keep as candidate, not approved",Soak/consumer run in Core and M1-REF-2.0
+Initial A/B segment composition,PROPOSAL,B.4.4.3; B.4.5 structural tests; Snapshot v3,"Medium structural, low ecological",Keep current 1R+1S+1L / 1R+1S+2L candidates,User approval; validate in Core
+Max biomass / max segment tissue / nutrition coefficient,OPEN,B.4.4.3; B.4.6,Low,Keep candidates; no confident replacement evidence,User approval after Core soak
+Growth rate A/B (8/4),OPEN,B.4.4.3 no-consumer; B.4.5,Low-medium,Keep candidates; A fast/B slow,Soak/consumer validation
+Regeneration rate A/B (40/20),OPEN,B.4.4.3; B.4.7.1 diagnostics,Low,Keep candidates; partial/blocked regeneration common,Core soak; examine partial/stall rates
+Environment threshold values 14000/22000/450,OPEN,B.4.6; exact 4411/6000 and 990-gap,Low ecological,Keep candidate values; not frozen,User choice; Core suitability test
+Environment threshold policy A vs B,OPEN,B.4.6; B.4.4.4,Medium structural for A,Option A compile-time constants recommended; Option B requires v4,User decision; do not change v3 layout
+"Day-cycle, precipitation period/intensity",OPEN,STAGE_05_DESIGN; B.4.6,Low ecological,Keep candidates; precipitation does not gate growth/regen,Separate tuning/experiment
+Real organism target selection,OPEN,B.4.4.4; B.4.7,Low,No real Controller/Brain policy defined,Controller/Brain implementation and tests
+Uniform counter persistence,OPEN,B.4.4.4; B.4.7,Low,Not a Snapshot v3 field; test-controller state,Future persistent-controller policy
+Stable slots,BLOCKED,B.4.4.4; B.4.7,High blocker,No tombstone encoding in v3,Separate design/format decision
+New plants during Flora,OPEN,B.4.4.4; B.4.7,Low,Not modelled,Separate biological/order decision
+Additional Snapshot validation / stalled damaged state,OPEN,B.4.4.4; B.4.5,Low-medium,biomass==max && damaged is biologically valid; parser policy unresolved,User decision; no v3 layout change
+No-free-cell A/B consumer baseline,OPEN,B.4.5/B.4.7,Low,M1 wrapper has no A/B no-free consumer baseline,Additional experiment
+Current Core v3 capacity/runtime implementation,BLOCKED,Current limits.h/network/snapshot audit,High,"kMaxItems=128, kMaxNeurons=96, no Plant/Flora v3 runtime",Implementation work before v3 verification
+Core runtime verification of M1 results,BLOCKED,All analytical models,High,No Core behavior exists yet,Implement and run Core conformance
