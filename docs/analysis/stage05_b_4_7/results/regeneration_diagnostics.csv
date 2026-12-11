@@ -1,5 +1,5 @@
 bite,species,scenarios,regen_selected,regen_no_repair,regen_rate_zero,regen_no_biomass_headroom,regen_partial_current,regen_completed,regen_blocked_next,maxbio_damaged_ticks,maxbio_damaged_events,reserve_damaged_ticks,reserve_damaged_events
-250,A,54,60955,7,0,0,55216,5732,14841,0,0,22451,3006
-250,B,54,35018,8,0,0,34380,630,10434,0,0,19667,629
-500,A,54,8893,8,0,0,8446,439,664,0,0,6490,439
-500,B,54,7154,9,0,0,7144,1,2924,0,0,645,1
+250,A,54,60948,0,0,0,55216,5732,15013,0,0,22451,3006
+250,B,54,35010,0,0,0,34380,630,10557,0,0,19667,629
+500,A,54,8885,0,0,0,8446,439,656,0,0,6490,439
+500,B,54,7145,0,0,0,7144,1,2946,0,0,645,1

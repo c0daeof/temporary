@@ -79,20 +79,27 @@ From `regeneration_diagnostics.csv`:
 
 | Bite | Sp | Selected | No repair | rate=0 | no bio headroom | partial current | completed | blocked next | maxbio damaged ticks/events | reserve damaged ticks/events |
 |---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 250 | A | 60,955 | 7 | 0 | 0 | 55,216 | 5,732 | 14,841 | 0 / 0 | 22,451 / 3,006 |
-| 250 | B | 35,018 | 8 | 0 | 0 | 34,380 | 630 | 10,434 | 0 / 0 | 19,667 / 629 |
-| 500 | A | 8,893 | 8 | 0 | 0 | 8,446 | 439 | 664 | 0 / 0 | 6,490 / 439 |
-| 500 | B | 7,154 | 9 | 0 | 0 | 7,144 | 1 | 2,924 | 0 / 0 | 645 / 1 |
+| 250 | A | 60,948 | 0 | 0 | 0 | 55,216 | 5,732 | 15,013 | 0 / 0 | 22,451 / 3,006 |
+| 250 | B | 35,010 | 0 | 0 | 0 | 34,380 | 630 | 10,557 | 0 / 0 | 19,667 / 629 |
+| 500 | A | 8,885 | 0 | 0 | 0 | 8,446 | 439 | 656 | 0 / 0 | 6,490 / 439 |
+| 500 | B | 7,145 | 0 | 0 | 0 | 7,144 | 1 | 2,946 | 0 / 0 | 645 / 1 |
 
 Definitions used by the wrapper:
 
-- `regen_selected`: suitable Flora tick with damaged tissue before processing;
-- `regen_no_repair`: selected but `regen_t` delta was zero;
-- `regen_partial_current`: repair occurred but the first/current damaged segment
-  remained below cap;
-- `regen_completed`: no damaged segment remained after processing;
-- `regen_blocked_next`: current damaged segment remained partial while a later
-  damaged segment also remained;
+- `regen_selected`: actual `stats.regen_inv` delta after `ref.process()`; death
+  before process selection does not count;
+- `regen_no_repair`: actual Regeneration invocation with zero `regen_t` delta;
+- `regen_partial_current`: actual repair occurred and at least one damaged
+  Stem/Leaf remained after processing;
+- `regen_completed`: actual repair occurred and no damaged Stem/Leaf remained;
+- `regen_blocked_next`: post-Flora priority order (Stem then Leaf, current
+  Compact order) has a partial first damaged segment and another damaged segment
+  after it.
+
+The earlier B.4.7 values counted pre-Flora zero-tissue segments as regeneration
+candidates. This produced 32 false `regen_selected` and 32 false
+`regen_no_repair` events. Corrected semantics use actual model counters and
+post-Flora state; see `STAGE_05_B_4_7_1_DIAGNOSTICS_CORRECTION.md`.
 - `maxbio damaged ticks/events`: `biomass==max_biomass && damaged`;
 - `reserve damaged ticks/events`: damaged tissue while `biomass > sum(tissue)`.
 
@@ -101,8 +108,11 @@ Observed:
 - `maxbio damaged` occurred **0 ticks / 0 events** in this consumer matrix.
 - `regen_rate_zero` and `regen_no_biomass_headroom` occurred **0** times because
   both species have positive regen and the matrix did not enter zero-headroom
-  state.
+  state; `regen_no_repair` is also 0 after correction.
 - Partial/blocked repair is common, especially for A.
+- `regen_blocked_next` changed versus the pre-correction report because it now
+  uses post-Flora state and the Stem-then-Leaf Compact order, not pre-Flora
+  object references.
 - The source model does not expose leftover regeneration budget, so
   "completed because budget exhausted" cannot be distinguished from "completed
   because all damage was repaired." `regen_completed` is the observable count.
@@ -250,16 +260,16 @@ docs/analysis/stage05_b_4_7/results/
 Files and SHA256:
 
 ```text
-38fe06c1cb3461e1a4dcc58fc1b040460405aedfc10d2a1b53a29f02a0302b51  consumer_scenarios.csv
+a65bca33f16f68f609a2490f0ddb90a5e94dedc83e2a4821d293fe2ce03a2803  consumer_scenarios.csv
 5398505370e0656089de9f5eafe04aaf6b360aa608eede17eca5d842f5754a54  consumer_aggregates.csv
-e8be0f563b3511cff377038c9a8f3bb565434568cd72f0977b1832280eb20995  regeneration_diagnostics.csv
+9486c664d5e28b7629fcd8311356a2aac5028e5c61622fcbbef42a89d867ec88  regeneration_diagnostics.csv
 44fa776664590d49b069b6859afa7359aecdd4a95d3162996e0060b799d8cad0  no_consumer_baselines.csv
 ```
 
 Combined CSV-set SHA256 (sorted file hashes):
 
 ```text
-0bf3812c6bb06591fadd9433f579487bd6ed0506efe595236d1f064446931c81
+ccafa731042595f441693749265ef6d78dbcc71f117dd8713ba2afb7b9f1101a
 ```
 
 Two consecutive runs produced identical hashes. No RNG/wall-clock/FPS used.

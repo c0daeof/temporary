@@ -121,18 +121,12 @@ def run(species: str, organisms: int, interval: int, start: int, policy: str,
                 else:
                     noop += 1
 
-        # state before Flora for diagnostics
+        # Diagnostics are based on actual source-model counters and post-state.
         before_bio = plant.bio if plant.active else 0
-        before_sum = plant.sumt() if plant.active else 0
-        damaged_before = [s for s in plant.segs
-                          if s.kind in ("S", "L") and s.tissue < s.cap]
-        first_damaged_before = damaged_before[0] if damaged_before else None
-        later_damaged_before = damaged_before[1:]
-        tissue_before = {id(s): s.tissue for s in damaged_before}
         bio_headroom_before = plant.maxb - plant.bio if plant.active else 0
-        reserve_before = plant.bio - plant.sumt() if plant.active else 0
-        reg_before = stats.regen_t
-        growth_before = stats.growth_added
+        reg_t_before = stats.regen_t
+        reg_inv_before = stats.regen_inv
+        growth_inv_before = stats.growth_inv
 
         ref.process(world, plants, stats, suitable=suitable(tick))
 
@@ -140,28 +134,38 @@ def run(species: str, organisms: int, interval: int, start: int, policy: str,
             death = tick
             break
 
-        made_repair = stats.regen_t > reg_before
-        if damaged_before and suitable(tick):
-            d.regen_selected += 1
-            if plant.regen == 0:
-                d.regen_rate_zero += 1
-            if bio_headroom_before == 0:
-                d.no_bio_headroom += 1
-            if stats.regen_t == reg_before:
+        reg_delta = stats.regen_inv - reg_inv_before
+        growth_delta = stats.growth_inv - growth_inv_before
+        assert not (reg_delta > 0 and growth_delta > 0), \
+            "Growth and Regeneration selected in same Flora call"
+        made_repair = stats.regen_t > reg_t_before
+        damaged_after_list = [
+            s for s in plant.segs
+            if s.kind in ("S", "L") and s.tissue < s.cap
+        ]
+        if reg_delta > 0:
+            d.regen_selected += reg_delta
+            if not made_repair:
                 d.regen_no_repair += 1
-            remaining = [s for s in damaged_before if s.kind in ("S", "L")
-                         and s.tissue < s.cap]
-            if made_repair and remaining:
-                d.partial_current += 1
-            if made_repair and not remaining:
-                d.completed_repair += 1
-            if first_damaged_before is not None and \
-                    first_damaged_before.tissue < first_damaged_before.cap and \
-                    any(s.tissue < s.cap for s in later_damaged_before):
-                d.blocked_next += 1
+                if plant.regen == 0:
+                    d.regen_rate_zero += 1
+                if bio_headroom_before == 0:
+                    d.no_bio_headroom += 1
+            if made_repair:
+                if damaged_after_list:
+                    d.partial_current += 1
+                else:
+                    d.completed_repair += 1
+            # Stem-first, then Leaf, in current Compact order.
+            ordered_damaged = ([s for s in damaged_after_list if s.kind == "S"] +
+                                [s for s in damaged_after_list if s.kind == "L"])
+            if len(ordered_damaged) >= 2:
+                first = ordered_damaged[0]
+                if first.tissue < first.cap and any(
+                        s.tissue < s.cap for s in ordered_damaged[1:]):
+                    d.blocked_next += 1
 
-        damaged_after = any(s.kind in ("S", "L") and s.tissue < s.cap
-                            for s in plant.segs)
+        damaged_after = bool(damaged_after_list)
         reserve_after = plant.bio - plant.sumt()
         if damaged_after:
             if plant.bio == plant.maxb:
@@ -196,6 +200,12 @@ def run(species: str, organisms: int, interval: int, start: int, policy: str,
         "S": sum(1 for s in plant.segs if s.kind == "S" and s.tissue > 0),
         "L": sum(1 for s in plant.segs if s.kind == "L" and s.tissue > 0),
     }
+    assert d.regen_selected == stats.regen_inv
+    assert d.regen_no_repair <= d.regen_selected
+    assert d.partial_current + d.completed_repair <= d.regen_selected
+    assert d.regen_rate_zero <= d.regen_selected
+    assert d.no_bio_headroom <= d.regen_selected
+    assert d.blocked_next <= d.regen_selected
 
     return {
         "scenario_id": f"{species}-m{organisms}-N{interval}-s{start}-{policy}-b{bite}",
