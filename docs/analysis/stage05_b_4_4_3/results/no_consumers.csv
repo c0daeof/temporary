@@ -1,0 +1,13 @@
+model_id,species,organisms,interval,start,policy,leaf_mode,bite,lifecycle,free_mode,free_tick,outcome,tick,final_bio,final_tissue,segments,eat_attempts,successful_eat_attempts,partial_bites,no_op_attempts,consumed_biomass_total,growth_biomass_added,regeneration_biomass_added,regeneration_tissue_added,growth_invocations,positive_growth_invocations,regeneration_invocations,regeneration_segment_ops,new_segments,new_segment_tissue,suitable_ticks,removed_zero_segments,removed_zero_tissue,max_unallocated,avg_unallocated,max_biomass_tick
+M1-REF-1.3,A,0,1,0,uniform,fixed,250,compact,always,0,alive,59999,24000,24000,"{'R': 1, 'S': 2, 'L': 2}",0,0,0,0,0,12000,0,0,44110,1500,0,0,2,12000,44110,0,0,5992,74,1999
+M1-REF-1.3,A,0,1,0,uniform,fixed,250,compact,never,0,alive,59999,24000,12000,"{'R': 1, 'S': 1, 'L': 1}",0,0,0,0,0,12000,0,0,44110,1500,0,0,0,0,44110,0,0,12000,11750,1999
+M1-REF-1.3,A,0,1,0,uniform,fixed,250,compact,from,30000,alive,59999,24000,24000,"{'R': 1, 'S': 2, 'L': 2}",0,0,0,0,0,12000,0,0,44110,1500,0,0,2,12000,44110,0,0,12000,5850,1999
+M1-REF-1.3,A,0,1,500,uniform,fixed,250,compact,always,0,alive,59999,24000,24000,"{'R': 1, 'S': 2, 'L': 2}",0,0,0,0,0,12000,0,0,44110,1500,0,0,2,12000,44110,0,0,5992,74,1999
+M1-REF-1.3,A,0,1,500,uniform,fixed,250,compact,never,0,alive,59999,24000,12000,"{'R': 1, 'S': 1, 'L': 1}",0,0,0,0,0,12000,0,0,44110,1500,0,0,0,0,44110,0,0,12000,11750,1999
+M1-REF-1.3,A,0,1,500,uniform,fixed,250,compact,from,30000,alive,59999,24000,24000,"{'R': 1, 'S': 2, 'L': 2}",0,0,0,0,0,12000,0,0,44110,1500,0,0,2,12000,44110,0,0,12000,5850,1999
+M1-REF-1.3,B,0,1,0,uniform,fixed,250,compact,always,0,alive,59999,63000,63000,"{'R': 1, 'S': 2, 'L': 5}",0,0,0,0,0,36000,0,0,44110,9000,0,0,4,36000,44110,0,0,8996,1126,12677
+M1-REF-1.3,B,0,1,0,uniform,fixed,250,compact,never,0,alive,59999,63000,27000,"{'R': 1, 'S': 1, 'L': 2}",0,0,0,0,0,36000,0,0,44110,9000,0,0,0,0,44110,0,0,36000,32318,12677
+M1-REF-1.3,B,0,1,0,uniform,fixed,250,compact,from,30000,alive,59999,63000,63000,"{'R': 1, 'S': 2, 'L': 5}",0,0,0,0,0,36000,0,0,44110,9000,0,0,4,36000,44110,0,0,36000,14619,12677
+M1-REF-1.3,B,0,1,500,uniform,fixed,250,compact,always,0,alive,59999,63000,63000,"{'R': 1, 'S': 2, 'L': 5}",0,0,0,0,0,36000,0,0,44110,9000,0,0,4,36000,44110,0,0,8996,1126,12677
+M1-REF-1.3,B,0,1,500,uniform,fixed,250,compact,never,0,alive,59999,63000,27000,"{'R': 1, 'S': 1, 'L': 2}",0,0,0,0,0,36000,0,0,44110,9000,0,0,0,0,44110,0,0,36000,32318,12677
+M1-REF-1.3,B,0,1,500,uniform,fixed,250,compact,from,30000,alive,59999,63000,63000,"{'R': 1, 'S': 2, 'L': 5}",0,0,0,0,0,36000,0,0,44110,9000,0,0,4,36000,44110,0,0,36000,14619,12677
