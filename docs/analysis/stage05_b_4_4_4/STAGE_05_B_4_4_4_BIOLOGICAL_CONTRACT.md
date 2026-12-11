@@ -30,7 +30,8 @@ explicit user confirmation.
 Evidence:
 
 - `STAGE_05_B_4_4_3_REFERENCE_MODEL.md` and `results/*.csv`;
-- M1-REF-1.3 integer-only simulator;
+- M1-REF-1.3 historical integer-only simulator;
+- M1-REF-2.0 Growth/Regeneration and real-grid reference simulator;
 - 108 consumer scenarios at bite250 and bite500;
 - 108 Focus variants;
 - 72 free-space scenarios;
@@ -58,11 +59,15 @@ Limitations:
 | Real organism target selection | **OPEN** | Controller/Brain responsibility |
 | Bite 250 | **OPEN** | Reference baseline only, not biological constant |
 | Bite 500 | **OPEN** | Sensitivity run only |
-| Growth/Regeneration exact semantics | **OPEN** | Requires separate approval |
+| Growth/Regeneration exact semantics | **FROZEN** | User-confirmed Stage 05-B.4.5 rules |
+| Spatial placement / conflicts | **FROZEN** | Real-grid contract |
+| Reference mass accounting / death discard | **FROZEN** | M1-REF-2.0 diagnostics only |
 | Segment tissue caps / rates / initial biomass / nutrition | **OPEN** | Tuning |
 | Environment thresholds | **OPEN** | Compile-time vs v4 persistent policy unresolved |
 | Counter persistence across Snapshot restore | **OPEN** | Future persistent-controller policy |
 | Stable slots | **BLOCKED** | No v3 tombstone contract |
+| New plants appearing during Flora | **OPEN** | Requires separate policy |
+| Extra Snapshot validation if rules require it | **OPEN** | Not part of v3 layout |
 
 ## 4. Compact lifecycle contract
 
@@ -150,6 +155,152 @@ Rules:
   conformance tests.
 - After Snapshot restore, original target sequence is not guaranteed unless a
   future controller-state policy is defined.
+
+## 5A. Growth / Regeneration and spatial contract — FROZEN
+
+**FROZEN by explicit user confirmation (Stage 05-B.4.5).** These rules are
+analytical contract; Core is `NOT_IMPLEMENTED` and `NOT_VERIFIED_IN_CORE`.
+
+### 5A.1 Process selection
+
+After zero-tissue removal and Compact, process plants by ascending persistent
+Registry slot:
+
+1. Check plant viability: at least one Root and one Stem.
+2. If dead, remove all remaining segments/derived refs; Growth/Regeneration do
+   not run.
+3. For a live plant, check Environment suitability.
+4. If unsuitable, neither Growth nor Regeneration runs.
+5. If suitable:
+   - if any Stem/Leaf is damaged (`tissue < cap`), select Regeneration;
+   - otherwise select Growth.
+
+Damage blocks Growth regardless of whether regeneration can actually repair
+anything. `regen_rate==0`, `biomass_headroom==0`, or inability to repair the
+current segment do not permit Growth. If Regeneration fully restores all
+damage, Growth waits until the next suitable Flora tick.
+
+### 5A.2 Regeneration
+
+Regeneration receives new biomass from Environment independently of the Growth
+reserve. The Growth reserve is not consumed by Regeneration.
+
+For each damaged segment, in this order:
+
+1. damaged Stems by ascending current Compact index;
+2. damaged Leaves by ascending current Compact index.
+
+For the current segment:
+
+```text
+segment_headroom = segment_capacity - tissue
+biomass_headroom = max_biomass - biomass
+add = min(remaining_regen_budget, segment_headroom, biomass_headroom)
+
+tissue += add
+biomass += add
+remaining_regen_budget -= add
+```
+
+`add_tissue == add_biomass == add`.
+
+If the current segment is not fully restored, Regeneration stops immediately;
+later Stem/Leaf segments are not processed. Leftover budget is not carried to
+the next tick.
+
+If budget is zero, total capacity is zero, or another limit prevents repair,
+Regeneration is still the selected process and Growth does not run.
+
+### 5A.3 Growth
+
+Growth receives new biomass from Environment:
+
+```text
+new_biomass = min(growth_rate, max_biomass - biomass)
+biomass += new_biomass
+reserve = biomass - sum(segment.tissue)
+```
+
+A new segment is created at most once per Growth tick when all conditions hold:
+
+- no damaged Stem/Leaf;
+- active segment count < 8;
+- reserve >= max_segment_tissue;
+- a valid free adjacent cell exists.
+
+New segment tissue is full `max_segment_tissue`:
+
+```text
+reserve -= max_segment_tissue
+sum(segment.tissue) += max_segment_tissue
+biomass unchanged by segment creation
+```
+
+`growth_rate` controls only biomass inflow. If `growth_rate==0`, segment
+creation is allowed when the accumulated reserve is sufficient. Reaching
+`biomass==max_biomass` does not block creation from existing reserve.
+
+If no free cell exists, Growth continues to accumulate biomass up to max; the
+reserve remains; partial segments are not created; search repeats on the next
+Growth tick.
+
+New segment type:
+
+```text
+if stem_count < 2 and leaf_count >= 2: create Stem
+else: create Leaf
+```
+
+### 5A.4 Spatial placement and conflicts
+
+- Consider 8-neighbor cells of the plant's segments.
+- Sort candidates by ascending `cell_index`.
+- Exclude occupied and duplicate cells.
+- Choose the first free candidate.
+- No RNG.
+- Plants are processed by ascending persistent Registry slot.
+- Occupancy changes are immediate.
+- A cell freed by an earlier plant's Compact removal can be used by a later
+  plant in the same Flora tick.
+- If multiple plants compete for one cell, the earlier Registry slot claims it;
+  later plants see it occupied and choose the next candidate.
+- Earlier processed plants are not re-run.
+- A segment created during Flora is not available to Interaction in that tick;
+  earliest interaction is the next tick.
+
+### 5A.5 Death and discarded mass
+
+- Death removes all remaining segments and derived refs; no Item is created.
+- Track `biomass_discarded_on_death` and `tissue_discarded_on_death`.
+- Discarded mass is a separate flow from Eat consumption and zero-tissue
+  removal.
+- `biomass==max_biomass && damaged==true` is a valid state; Regeneration may be
+  blocked by zero biomass headroom, and Growth remains forbidden.
+
+### 5A.6 Mass accounting
+
+Reference model accounting:
+
+```text
+initial_biomass
++ growth_biomass_added
++ regeneration_biomass_added
+- consumed_biomass_total
+- biomass_discarded_on_death
+== final_active_biomass
+```
+
+```text
+initial_tissue
++ regeneration_tissue_added
++ new_segment_tissue
+- consumed_tissue
+- removed_zero_tissue
+- tissue_discarded_on_death
+== final_active_tissue
+```
+
+These are reference-model equations; Core adaptation is `NOT_IMPLEMENTED`.
 
 ## 6. Focus experiment policies
 
@@ -251,6 +402,9 @@ No Snapshot layout is changed by this document.
 | Focus Fixed/Same-kind/Any-edible | Test methodology | **FROZEN** (test-only) |
 | Real organism target selection | Biology/Controller | **OPEN** |
 | Bite biomass | Tuning | **OPEN** |
+| Growth/Regeneration exact rules | Architecture | **FROZEN** |
+| Spatial placement/conflicts | Architecture | **FROZEN** |
+| Reference mass/death accounting | Analytical reference | **FROZEN** |
 | Growth rate A/B | Tuning | **OPEN** |
 | Regeneration rate A/B | Tuning | **OPEN** |
 | Segment tissue caps | Tuning | **OPEN** |
@@ -259,6 +413,8 @@ No Snapshot layout is changed by this document.
 | Environment thresholds | Architecture/tuning policy | **OPEN** |
 | Counter persistence for future persistent controllers | Persistence policy | **OPEN** |
 | Stable slots | Lifecycle alternative | **BLOCKED** for v3 |
+| New plants during Flora | Biology | **OPEN** |
+| Extra Snapshot validation | Persistence | **OPEN** |
 
 Bite250 is a reference baseline only. Bite500 is a sensitivity run; neither is
 an approved biological constant.
@@ -315,7 +471,7 @@ invariant: tissue=0 immediately unavailable; no double consumption
 
 Subsystem: Simulation Interaction + Plant Registry + Flora death.
 
-### Test 6 details — append after removal (conditional on Growth contract)
+### Test 6 details — append after removal (future Core conformance)
 
 Setup preconditions:
 
@@ -350,9 +506,9 @@ segment_count <= 8; sum(tissue) <= biomass;
 no tombstone; relative order of survivors preserved.
 ```
 
-Status: **conditional/OPEN** because exact Growth mechanics and numeric
-thresholds are not frozen. Do not assert exact creation timing until Growth
-contract is approved.
+Status: **FROZEN mechanics; NOT_IMPLEMENTED in Core**. Exact numeric values
+are supplied by the test configuration; creation happens in the same Flora
+tick when the FROZEN Growth conditions are met.
 
 ### Test 16 details — mass balance (reference equations)
 
@@ -363,7 +519,8 @@ initial_biomass
 + growth_biomass_added
 + regeneration_biomass_added
 - consumed_biomass_total
-== final_biomass
+- biomass_discarded_on_death
+== final_active_biomass
 ```
 
 - `growth_biomass_added`: sum of actual positive biomass deltas during Growth;
@@ -379,7 +536,8 @@ initial_tissue
 + new_segment_tissue
 - consumed_tissue
 - removed_zero_tissue
-== final_tissue
+- tissue_discarded_on_death
+== final_active_tissue
 ```
 
 - `regeneration_tissue_added`: sum of actual `add_t` during Regeneration;
@@ -388,6 +546,9 @@ initial_tissue
 - `consumed_tissue`: actual tissue removed by Eat; in M1 Eat consumes the same
   number from biomass and tissue, but the balances remain separate;
 - `removed_zero_tissue`: tissue lost by zero-tissue removal; normally 0.
+- `biomass_discarded_on_death`: biomass remaining in a dead plant at death.
+- `tissue_discarded_on_death`: tissue remaining in a dead plant at death.
+- No Item is created from discarded mass.
 - Do not mix biomass balance with tissue balance.
 
 Status: these are **reference-model equations** and must be adapted to the
@@ -407,21 +568,48 @@ finally approved Growth/Regeneration semantics before Core implementation.
 8. Physiology runs after Flora.
 9. New segments cannot be targeted by Eat in their creation tick.
 
-Status: checkpoints 1-5 and 7-9 follow the Stage 05 order; checkpoint 6 depends
-on the still-OPEN Growth/Regeneration contract. Do not change the main tick
-order.
+Status: checkpoints 1-6 and 7-9 follow the Stage 05 order and the FROZEN
+Growth/Regeneration contract. Do not change the main tick order.
+
+### Analytical model test set (M1-REF-2.0) — not Core conformance
+
+The analytical scenarios are separate from the Core conformance table above.
+They are recorded in:
+
+```text
+docs/analysis/stage05_b_4_5/results/scenarios.csv
+```
+
+Coverage:
+
+- Regeneration: full/partial Stem restore, multiple Stem/Leaf priority, zero
+  regen, zero biomass headroom, max biomass + damage, full restore without
+  same-tick Growth, next-tick Growth, reserve independence, add_t==add_b.
+- Growth: zero/sufficient reserve, threshold same tick, growth_rate=0,
+  biomass=max, insufficient reserve, no free cell, one segment/tick, capacity
+  8, type selection.
+- Geometry: minimum cell index, duplicate candidates, two plants same cell,
+  freed cell reused same Flora, Registry ordering, deterministic repeat.
+- Lifecycle: zero Leaf removal, last Stem death, discard diagnostics,
+  occupancy release, no Growth/Regeneration after death, mass balance on death.
+
+All 36 analytical scenario rows pass in the reference run; this is
+`NOT_VERIFIED_IN_CORE`.
 
 ## 11. Open decisions
 
 1. Decide real organism target selection policy (Controller/Brain).
 2. Decide bite250 vs500 or another value.
-3. Decide Growth/Regeneration exact semantics.
-4. Decide tuning values.
-5. Decide environment threshold policy (compile-time vs v4 persistent).
-6. Decide counter persistence for future persistent controllers.
-7. Decide Stable slots or reject it.
-8. Decide Snapshot rejection of stall state
+3. Decide tuning values (species parameters, rates, caps, initial biomass,
+   nutrition).
+4. Decide environment threshold policy (compile-time vs v4 persistent).
+5. Decide counter persistence for future persistent controllers.
+6. Decide Stable slots or reject it.
+7. Decide Snapshot rejection of stall state
    (`biomass==max && sum==biomass && damaged`).
+8. Decide behavior for new plants appearing during Flora update.
+9. Decide whether additional Snapshot validation is required by the new rules,
+   without changing v3 layout.
 
 ## 12. Freeze recommendation
 
@@ -430,8 +618,9 @@ order.
 - **Uniform targeting formula:** **FROZEN by user confirmation**, subject to
   future Core conformance tests.
 - **Focus policies:** FROZEN as test-only methodology.
-- **Do not freeze** bite, growth/regen, tissue caps, initial biomass,
-  nutrition, thresholds, or counter persistence.
+- **FROZEN** Growth/Regeneration and spatial rules from Stage 05-B.4.5.
+- **Do not freeze** bite, tissue caps, initial biomass, nutrition, species
+  rates/parameter values, thresholds, or counter persistence.
 - **Do not choose** Stable slots under current v3.
 
 ## 13. Git and change report
