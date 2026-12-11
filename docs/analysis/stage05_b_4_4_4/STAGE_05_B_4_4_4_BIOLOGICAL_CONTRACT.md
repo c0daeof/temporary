@@ -18,8 +18,11 @@ Stage 05-B:
 - architecture-versus-tuning decision table;
 - required Core conformance tests.
 
-No item below is FROZEN by this document. Items proposed for freeze require
-explicit user approval.
+Focus Fixed/Same-kind/Any-edible are already fixed **solely as methodology for
+reference experiments**. They are not biological behavior and not a
+Controller/Brain action-selection algorithm. Compact lifecycle and Uniform
+target formula remain **PROPOSED**. No new architectural or biological
+decision is approved by this document without explicit user confirmation.
 
 ## 2. Source evidence and limitations
 
@@ -76,7 +79,15 @@ Limitations:
 - Historical creations are not limited by the current count, as long as active
   count ≤ 8.
 
-Root remains at its current record; Root tissue is always 0.
+Root rules:
+
+- Root is not removed by Eat and is not regenerated.
+- Root preserves its relative order among surviving segments.
+- A Compact removal before Root can change Root's segment index.
+- Segment index is not a persistent identifier for Root or any other segment.
+- After any Compact mutation, all derived overlay references must correspond to
+  the new indices; no persistent segment ID is introduced.
+- Root tissue is always 0.
 
 ### 4.2 Consequences
 
@@ -272,8 +283,132 @@ All tests below are **NOT_IMPLEMENTED** until Stage 05-B implementation.
 | 13 | Reused Registry slot | remove org, new org same slot | first Eat | counter=0 | no stale counter | Controller/Test |
 | 14 | New segment same tick | create at Flora T | Eat at T | not selectable | earliest T+1 | Flora/Interaction |
 | 15 | Deterministic replay | same seed/config/commands | replay | identical hashes/results | deterministic | Simulation |
-| 16 | Mass balance | Eat/Growth/Regen | run | balance equation holds | biomass/tissue conservation | Simulation |
-| 17 | Full tick order | plant death/Eat | full tick | death after Flora structure | matches §9 | Simulation |
+| 16 | Mass balance (reference equations) | Eat/Growth/Regen | run | both balances hold | biomass/tissue conservation | Simulation |
+| 17 | Full tick order checkpoints | plant death/Eat | full tick | checkpoints 1-9 hold | matches §9 | Simulation |
+
+### Test 3 details — multiple organisms, same segment
+
+Test 3a (partial first bite, then remainder):
+
+```text
+setup: one Stem with tissue=500; bite=250; two organisms in Registry slots 0,1;
+       both target the same Stem; Interaction ascending slot
+slot 0 action: bite=min(250,500)=250; Stem tissue 250; biomass -250
+slot 1 action: bite=min(250,250)=250; Stem tissue 0; biomass -250
+Flora: Stem removed; plant death if no other Stem
+expected: two successful bites; tissue=0; no negative tissue; death after Flora
+invariant: sum(tissue) <= biomass; tissue >= 0
+```
+
+Test 3b (first bite zeroes, second no-op):
+
+```text
+setup: one Stem with tissue=250; bite=250; two organisms in Registry slots 0,1;
+       both target the same Stem
+slot 0 action: bite=250; Stem tissue=0; biomass -250
+slot 1 action: target tissue=0 -> no-op; no biomass change
+Flora: Stem removed; plant death if no other Stem
+expected: one successful Eat, one no-op; death after Flora
+invariant: tissue=0 immediately unavailable; no double consumption
+```
+
+Subsystem: Simulation Interaction + Plant Registry + Flora death.
+
+### Test 6 details — append after removal (conditional on Growth contract)
+
+Setup preconditions:
+
+```text
+plant remains alive after removal (Root + at least one Stem);
+Environment suitable;
+active segment count < 8;
+approved Growth contract reaches its new-segment condition;
+biomass headroom meets the approved threshold;
+a valid adjacent Empty cell exists.
+```
+
+Action:
+
+```text
+remove a zero-tissue Leaf/Stem in Flora (Compact shift);
+then execute the approved Growth/new-segment step.
+```
+
+Expected:
+
+```text
+new segment appends at the end; no hole is created;
+segment_count increases by 1;
+new segment is not targetable in the creation tick.
+```
+
+Invariants:
+
+```text
+segment_count <= 8; sum(tissue) <= biomass;
+no tombstone; relative order of survivors preserved.
+```
+
+Status: **conditional/OPEN** because exact Growth mechanics and numeric
+thresholds are not frozen. Do not assert exact creation timing until Growth
+contract is approved.
+
+### Test 16 details — mass balance (reference equations)
+
+Biomass balance:
+
+```text
+initial_biomass
++ growth_biomass_added
++ regeneration_biomass_added
+- consumed_biomass_total
+== final_biomass
+```
+
+- `growth_biomass_added`: sum of actual positive biomass deltas during Growth;
+- `regeneration_biomass_added`: sum of actual biomass deltas during Regeneration;
+- `consumed_biomass_total`: sum of actual bite amounts (not the number of bites);
+- `final_biomass`: biomass after the final Eat/Flora state being checked.
+
+Tissue balance:
+
+```text
+initial_tissue
++ regeneration_tissue_added
++ new_segment_tissue
+- consumed_tissue
+- removed_zero_tissue
+== final_tissue
+```
+
+- `regeneration_tissue_added`: sum of actual `add_t` during Regeneration;
+- `new_segment_tissue`: tissue of newly created segments (taken from
+  unallocated biomass, not added to biomass);
+- `consumed_tissue`: actual tissue removed by Eat; in M1 Eat consumes the same
+  number from biomass and tissue, but the balances remain separate;
+- `removed_zero_tissue`: tissue lost by zero-tissue removal; normally 0.
+- Do not mix biomass balance with tissue balance.
+
+Status: these are **reference-model equations** and must be adapted to the
+finally approved Growth/Regeneration semantics before Core implementation.
+
+### Test 17 details — full tick order checkpoints
+
+1. Eat immediately reduces biomass and target tissue.
+2. tissue=0 is immediately unavailable to subsequent Eat attempts in the same
+   Interaction phase.
+3. Segment Registry record and overlay refs are not physically removed in the
+   middle of Interaction.
+4. Flora removes zero-tissue segments and performs Compact shift.
+5. Plant death is determined after structural segment update.
+6. Growth/Regeneration runs in the approved order after zero removal.
+7. Overlay is updated/valid before the corresponding stabilize.
+8. Physiology runs after Flora.
+9. New segments cannot be targeted by Eat in their creation tick.
+
+Status: checkpoints 1-5 and 7-9 follow the Stage 05 order; checkpoint 6 depends
+on the still-OPEN Growth/Regeneration contract. Do not change the main tick
+order.
 
 ## 11. Open decisions
 
