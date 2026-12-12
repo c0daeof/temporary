@@ -66,7 +66,12 @@ public:
 
     // Read-only derived Plant overlay access. Overlay mutation is owned by the
     // Plant registry/lifecycle layer inside Simulation.
+    // Raw overlay reference. Invalid/reserved refs are returned verbatim;
+    // use Simulation::plant_at_cell for validated Plant identity.
     std::uint16_t flora_ref(int x, int y) const;
+    // Raw range classifier for the overlay value (None/Plant). This does not
+    // resolve Registry identity; callers requiring an actual Plant must use
+    // Simulation::plant_at_cell. Reserved/invalid values classify as None.
     FloraType flora_type(int x, int y) const;
     bool plant_overlay_is_empty() const noexcept;
 

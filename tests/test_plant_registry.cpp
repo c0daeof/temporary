@@ -332,7 +332,7 @@ TEST(plant_preflight_rejects_invalid_tissue) {
     CHECK(!simulation.tick(controller).ok());
 }
 
-TEST(plant_blocks_soil_movement_and_supports_soil) {
+TEST(plant_blocks_soil_movement) {
     Simulation simulation;
     CHECK(Simulation::create(make_config(), simulation).ok());
     std::uint32_t anchor = 0;
@@ -340,31 +340,117 @@ TEST(plant_blocks_soil_movement_and_supports_soil) {
     int ax = 0;
     int ay = 0;
     simulation.world().coords_of(anchor, ax, ay);
-    CHECK(ay > 0);
     PlantId id{};
     CHECK(simulation.spawn_plant(0, anchor, id).ok());
+    const Plant* plant = simulation.plant(id);
+    CHECK(plant != nullptr);
+    if (plant == nullptr) return;
     nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
 
-    int source_x = ax - 1;
-    if (source_x < 0 ||
-        world.cell(source_x, ay) != CellType::Empty ||
-        world.body_at(source_x, ay, nullptr) ||
-        world.item_at(source_x, ay, nullptr) ||
-        world.flora_ref(source_x, ay) != 0xFFFFU) {
-        source_x = ax + 1;
+    int source_x = -1;
+    int source_y = -1;
+    const int dxs[4] = {0, 0, -1, 1};
+    const int dys[4] = {-1, 1, 0, 0};
+    for (int i = 0; i < 4; ++i) {
+        const int sx = ax + dxs[i];
+        const int sy = ay + dys[i];
+        if (sx < 0 || sy < 0 ||
+            sx >= static_cast<int>(world.width()) ||
+            sy >= static_cast<int>(world.height()) ||
+            world.cell(sx, sy) != CellType::Empty ||
+            world.body_at(sx, sy, nullptr) ||
+            world.item_at(sx, sy, nullptr) ||
+            world.flora_ref(sx, sy) != 0xFFFFU) {
+            continue;
+        }
+        source_x = sx;
+        source_y = sy;
+        break;
     }
-    CHECK(source_x >= 0 &&
-          source_x < static_cast<int>(world.width()));
-    CHECK(nw::WorldTestAccess::set_cell(world, source_x, ay, CellType::Soil));
-    CHECK(world.move_soil(source_x, ay, ax, ay).code ==
+    CHECK(source_x >= 0);
+    if (source_x < 0) return;
+    CHECK(nw::WorldTestAccess::set_cell(world, source_x, source_y,
+                                        CellType::Soil));
+    CHECK(world.move_soil(source_x, source_y, ax, ay).code ==
           nw::ErrorCode::InvalidArgument);
-
-    CHECK(nw::WorldTestAccess::set_cell(world, ax, ay - 1, CellType::Soil));
-    CHECK(world.stabilize().ok());
-    CHECK_EQ(world.cell(ax, ay - 1), CellType::Soil);
-
     CHECK(simulation.remove_plant(id).ok());
     CHECK_EQ(world.flora_ref(ax, ay), 0xFFFFU);
+}
+
+TEST(plant_supports_soil) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(64, 64, 13), simulation).ok());
+    PlantId selected{};
+    int support_x = -1;
+    int support_y = -1;
+    const nw::World& world = simulation.world();
+    for (int y = 1; y + 1 < static_cast<int>(world.height()); ++y) {
+        for (int x = 1; x + 1 < static_cast<int>(world.width()); ++x) {
+            if (world.cell(x, y) != CellType::Empty ||
+                world.body_at(x, y, nullptr) ||
+                world.item_at(x, y, nullptr) ||
+                world.flora_ref(x, y) != 0xFFFFU) {
+                continue;
+            }
+            PlantId candidate{};
+            if (!simulation.spawn_plant(0, static_cast<std::uint32_t>(
+                                               world.index_of(x, y)),
+                                        candidate)
+                     .ok()) {
+                continue;
+            }
+            const Plant* plant = simulation.plant(candidate);
+            if (plant == nullptr) {
+                continue;
+            }
+            bool found = false;
+            for (std::uint8_t i = 0; i < plant->segment_count; ++i) {
+                int sx = 0;
+                int sy = 0;
+                world.coords_of(plant->segments[i].cell_index, sx, sy);
+                if (sy <= 0 || world.cell(sx, sy - 1) != CellType::Empty ||
+                    world.body_at(sx, sy - 1, nullptr) ||
+                    world.item_at(sx, sy - 1, nullptr) ||
+                    world.flora_ref(sx, sy - 1) != 0xFFFFU) {
+                    continue;
+                }
+                bool above_is_plant = false;
+                for (std::uint8_t j = 0; j < plant->segment_count; ++j) {
+                    int px = 0;
+                    int py = 0;
+                    world.coords_of(plant->segments[j].cell_index, px, py);
+                    if (px == sx && py == sy - 1) {
+                        above_is_plant = true;
+                        break;
+                    }
+                }
+                if (!above_is_plant) {
+                    selected = candidate;
+                    support_x = sx;
+                    support_y = sy - 1;
+                    found = true;
+                    break;
+                }
+            }
+            if (found) {
+                break;
+            }
+            CHECK(simulation.remove_plant(candidate).ok());
+        }
+        if (support_x >= 0) {
+            break;
+        }
+    }
+    CHECK(selected.is_valid());
+    CHECK(support_x >= 0);
+    if (!selected.is_valid() || support_x < 0) {
+        return;
+    }
+    nw::World& mutable_world = nw::SimulationTestAccess::world_mut(simulation);
+    CHECK(nw::WorldTestAccess::set_cell(mutable_world, support_x, support_y,
+                                        CellType::Soil));
+    CHECK(mutable_world.stabilize().ok());
+    CHECK_EQ(mutable_world.cell(support_x, support_y), CellType::Soil);
 }
 
 TEST(plant_capacity_is_fixed) {
@@ -393,4 +479,90 @@ TEST(plant_hash_scaffolding_preserves_public_v2_hash) {
     spawn_a(simulation, id);
     CHECK_EQ(simulation.state_hash(), v2_before);
     CHECK_NE(nw::SimulationTestAccess::state_hash_v3(simulation), v3_before);
+}
+
+TEST(plant_spawn_and_remove_reject_stale_overlay_without_mutation) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(), simulation).ok());
+    PlantId id{};
+    spawn_a(simulation, id);
+    const Plant before = *simulation.plant(id);
+
+    std::uint32_t unrelated = 0;
+    CHECK(find_anchor_cell(simulation, unrelated));
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    nw::WorldTestAccess::set_overlay_ref(world, unrelated, 0x00F0U);
+    const std::uint64_t hash_after_corruption =
+        nw::SimulationTestAccess::state_hash_v3(simulation);
+
+    PlantId spawned{};
+    CHECK(!simulation.spawn_plant(0, unrelated, spawned).ok());
+    CHECK(same_plant(before, *simulation.plant(id)));
+    CHECK_EQ(nw::SimulationTestAccess::state_hash_v3(simulation),
+             hash_after_corruption);
+    CHECK_EQ(simulation.plant_count(), 1U);
+
+    CHECK(!simulation.remove_plant(id).ok());
+    CHECK(same_plant(before, *simulation.plant(id)));
+    CHECK_EQ(nw::SimulationTestAccess::state_hash_v3(simulation),
+             hash_after_corruption);
+    CHECK_EQ(simulation.plant_count(), 1U);
+    CHECK_EQ(world.flora_ref(static_cast<int>(unrelated % world.width()),
+                             static_cast<int>(unrelated / world.width())),
+             0x00F0U);
+}
+
+TEST(plant_flora_type_is_raw_classifier) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(), simulation).ok());
+    PlantId id{};
+    spawn_a(simulation, id);
+    const Plant* plant = simulation.plant(id);
+    CHECK(plant != nullptr);
+    if (plant == nullptr) return;
+    int px = 0;
+    int py = 0;
+    simulation.world().coords_of(plant->segments[0].cell_index, px, py);
+    CHECK(simulation.world().flora_type(px, py) == nw::FloraType::Plant);
+
+    std::uint32_t empty = 0;
+    CHECK(find_anchor_cell(simulation, empty));
+    int ex = 0;
+    int ey = 0;
+    simulation.world().coords_of(empty, ex, ey);
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    nw::WorldTestAccess::set_overlay_ref(world, empty, 0x00F0U);
+    CHECK(world.flora_type(ex, ey) == nw::FloraType::Plant);
+    CHECK(simulation.plant_at_cell(empty) == nullptr);
+
+    nw::WorldTestAccess::set_overlay_ref(world, empty, 0x0100U);
+    CHECK(world.flora_type(ex, ey) == nw::FloraType::None);
+    nw::WorldTestAccess::set_overlay_ref(world, empty, 0x0300U);
+    CHECK(world.flora_type(ex, ey) == nw::FloraType::None);
+}
+
+TEST(plant_direct_world_add_body_and_item_are_blocked) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(), simulation).ok());
+    PlantId id{};
+    spawn_a(simulation, id);
+    const Plant* plant = simulation.plant(id);
+    CHECK(plant != nullptr);
+    if (plant == nullptr) return;
+    int x = 0;
+    int y = 0;
+    simulation.world().coords_of(plant->segments[0].cell_index, x, y);
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    nw::BodyId body_id{};
+    CHECK(!world.add_body(nw::Body{x, y, 1, 1}, body_id).ok());
+    nw::ItemValue food{};
+    food.category = nw::ItemCategory::Food;
+    food.kind = nw::ItemKind::TestFood;
+    food.quantity = 1;
+    food.unit_mass = 10;
+    food.unit_nutrition = 10;
+    food.freshness = 1000;
+    nw::ItemId item{};
+    CHECK(!world.add_item(food, x, y, item).ok());
+    CHECK(world.flora_ref(x, y) != 0xFFFFU);
 }

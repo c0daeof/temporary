@@ -429,6 +429,10 @@ Status World::add_item(const ItemValue& value, int x, int y, ItemId& out) {
         return Status::error(ErrorCode::InvalidArgument,
                              "item position is occupied by another item");
     }
+    if (overlay_[index_of(x, y)] != 0xFFFFU) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "item position is occupied by flora");
+    }
 
     for (std::uint32_t i = 0; i < nw::kMaxItems; ++i) {
         ItemSlot& slot = item_slots_[i];

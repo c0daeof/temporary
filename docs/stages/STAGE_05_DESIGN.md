@@ -671,16 +671,16 @@ current runtime limits. The three concepts are separate:
 
 | Constant | Snapshot v2 historical | Snapshot v3 design | Current Core runtime |
 |---|---:|---:|---:|
-| Item slots | **128** | **256** | **128** (`kMaxItems`) |
+| Item slots | **128** | **256** | **256** (`kMaxItems`) |
 | Item record size | 38 B | 38 B | 38 B |
 | ITEMS section | **4868 B** (`4+128*38`) | **9732 B** (`4+256*38`) | v2 = 4868 B |
-| Neurons per network | **96** | **128** | **96** (`kMaxNeuronsPerNetwork`) |
+| Neurons per network | **96** | **128** | **128** (`kMaxNeuronsPerNetwork`) |
 | Synapses per network | 192 | 192 | 192 |
 | Controller slot | **4253 B** (`29+96*12+192*16`) | **4637 B** (`29+128*12+192*16`) | v2 = 4253 B |
 | CONTROLLER section | **136096 B** (`32*4253`) | **148384 B** (`32*4637`) | v2 = 136096 B |
 | Organism record | **87 B** | **91 B** (counter at +87) | v2 = 87 B |
 | SIMULATION section | **2880 B** | **3104 B** (`192+32*91`) | v2 = 2880 B |
-| Input channels | 64 | 80 | 64 |
+| Input channels | 64 | 80 | 80 |
 | Output channels | 14 | 14 | 14 |
 
 Arithmetic checks:

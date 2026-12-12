@@ -521,9 +521,9 @@ Status Simulation::spawn_plant(std::uint8_t species,
         return Status::error(ErrorCode::InvalidArgument,
                              "invalid plant spawn arguments");
     }
-    if (!plant_registry_is_valid() || !flora_tuning_is_valid(flora_tuning_)) {
-        return Status::error(ErrorCode::InvalidArgument,
-                             "invalid plant registry or tuning");
+    const Status preflight_status = validate_plants();
+    if (!preflight_status.ok()) {
+        return preflight_status;
     }
 
     int anchor_x = 0;
@@ -667,6 +667,10 @@ Status Simulation::spawn_plant(std::uint8_t species,
 }
 
 Status Simulation::remove_plant(PlantId id) {
+    const Status preflight_status = validate_plants();
+    if (!preflight_status.ok()) {
+        return preflight_status;
+    }
     Plant* plant = find_plant(id);
     if (plant == nullptr) {
         return Status::error(ErrorCode::InvalidArgument,
