@@ -93,6 +93,12 @@ public:
     // and deterministic; returns false when the cell is empty.
     bool organism_at_cell(int x, int y, OrganismId& out) const;
 
+    // Plant lifecycle controls. These call the real Core Simulation registry
+    // and are used by the Viewer's explicit manual spawn/remove controls.
+    Status spawn_plant(std::uint8_t species, std::uint32_t anchor_cell,
+                       PlantId& out);
+    Status remove_plant(PlantId id);
+
     // Read-only Snapshot v2 diagnostics. Calls Core snapshot_measure on the
     // underlying session without mutating it. No save/load UI is provided.
     struct SnapshotDiagnostics {

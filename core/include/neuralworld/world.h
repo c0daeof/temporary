@@ -22,6 +22,13 @@ enum class CellType : std::uint8_t {
     Soil = 1,
 };
 
+// Derived flora occupancy type. Stage 05-B implements only Plant; reserved
+// fungus values are rejected by validation.
+enum class FloraType : std::uint8_t {
+    None = 0,
+    Plant = 1,
+};
+
 struct Body {
     int x = 0;
     int y = 0;
@@ -56,6 +63,12 @@ public:
     CellType cell(int x, int y) const; // Empty if out of bounds
     bool is_empty(int x, int y) const;
     bool is_solid(int x, int y) const; // Soil or out of bounds (wall)
+
+    // Read-only derived Plant overlay access. Overlay mutation is owned by the
+    // Plant registry/lifecycle layer inside Simulation.
+    std::uint16_t flora_ref(int x, int y) const;
+    FloraType flora_type(int x, int y) const;
+    bool plant_overlay_is_empty() const noexcept;
 
     // Remove soil at (x, y). Triggers a full-map stability pass.
     Status dig(int x, int y);
@@ -151,6 +164,8 @@ private:
     std::uint32_t width_ = 0;
     std::uint32_t height_ = 0;
     std::vector<CellType> cells_;
+    std::vector<std::uint16_t> overlay_;
+    std::vector<std::uint16_t> overlay_scratch_;
     std::array<BodySlot, nw::kMaxBodies> body_slots_{};
     std::array<ItemSlot, nw::kMaxItems> item_slots_{};
     std::uint32_t active_bodies_ = 0;
@@ -178,7 +193,8 @@ private:
 
     bool unstable(int x, int y) const;
 
-    // Test-only access seam for generation-wrap retirement. Not public API.
+    // Registry/overlay mutation authority. Not a public API.
+    friend class Simulation;
     friend struct WorldTestAccess;
     friend struct SnapshotAccess;
 };

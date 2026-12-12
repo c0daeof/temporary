@@ -337,6 +337,10 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                         bool& world_ready,
                         nw::OrganismId& selected,
                         bool& has_selection,
+                        nw::PlantId& selected_plant,
+                        bool& has_plant_selection,
+                        bool& has_selected_cell,
+                        int selected_cell_x, int selected_cell_y,
                         int& manual_action,
                         int& manual_direction,
                         std::string& action_error,
@@ -344,8 +348,8 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
     const nw::Simulation& simulation = runner.simulation();
     ImGui::TextColored(ImVec4(0.86F, 0.90F, 0.96F, 1.0F), "NeuralWorld");
     ImGui::SameLine();
-    ImGui::TextDisabled("Stage 04.5");
-    ImGui::TextDisabled("Food Decay / Fatigue / Rest");
+    ImGui::TextDisabled("Stage 05-B");
+    ImGui::TextDisabled("Plant infrastructure (static)");
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -395,6 +399,94 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                                        snapshot_error_name(snapshot.error));
     }
     ImGui::TextDisabled("Save/Load UI is not part of Stage 04.6.");
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    ImGui::TextDisabled("PLANT INFRASTRUCTURE");
+    draw_status_row("Plants", std::to_string(simulation.plant_count()) + " / " +
+                                std::to_string(nw::kMaxPlants));
+    if (has_selected_cell) {
+        draw_status_row("Selected cell",
+                        std::to_string(selected_cell_x) + ", " +
+                            std::to_string(selected_cell_y));
+        ImGui::BeginDisabled(runner.running());
+        if (ImGui::Button("Spawn Species A here")) {
+            nw::PlantId spawned{};
+            const std::uint32_t cell = static_cast<std::uint32_t>(
+                simulation.world().index_of(selected_cell_x, selected_cell_y));
+            const nw::Status status = runner.spawn_plant(0, cell, spawned);
+            if (!status.ok()) {
+                action_error = status.message;
+            } else {
+                selected_plant = spawned;
+                has_plant_selection = true;
+                has_selection = false;
+                action_error.clear();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Spawn Species B here")) {
+            nw::PlantId spawned{};
+            const std::uint32_t cell = static_cast<std::uint32_t>(
+                simulation.world().index_of(selected_cell_x, selected_cell_y));
+            const nw::Status status = runner.spawn_plant(1, cell, spawned);
+            if (!status.ok()) {
+                action_error = status.message;
+            } else {
+                selected_plant = spawned;
+                has_plant_selection = true;
+                has_selection = false;
+                action_error.clear();
+            }
+        }
+        ImGui::EndDisabled();
+        if (runner.running()) {
+            ImGui::TextDisabled("Pause the simulation to spawn plants.");
+        }
+    } else {
+        ImGui::TextDisabled("Click an empty world cell to choose a spawn anchor.");
+    }
+    if (has_plant_selection) {
+        const nw::Plant* plant = simulation.plant(selected_plant);
+        if (plant == nullptr) {
+            ImGui::TextDisabled("Selected plant is no longer active.");
+            has_plant_selection = false;
+        } else {
+            ImGui::Separator();
+            ImGui::Text("Plant: %u / %u", selected_plant.slot,
+                        selected_plant.generation);
+            ImGui::Text("Species: %s",
+                        plant->species == 0 ? "A" : "B");
+            ImGui::Text("Biomass: %d / %d", plant->biomass_milli,
+                        plant->max_biomass_milli);
+            ImGui::Text("Segments: %u", plant->segment_count);
+            for (std::uint8_t i = 0; i < plant->segment_count; ++i) {
+                const nw::PlantSegment& segment = plant->segments[i];
+                const char* kind = segment.kind == nw::PlantSegmentKind::Root
+                                       ? "Root"
+                                       : (segment.kind == nw::PlantSegmentKind::Stem
+                                              ? "Stem"
+                                              : "Leaf");
+                ImGui::BulletText("%u: %s cell=%u tissue=%u", i, kind,
+                                  segment.cell_index,
+                                  segment.remaining_tissue_milli);
+            }
+            ImGui::BeginDisabled(runner.running());
+            if (ImGui::Button("Remove selected plant")) {
+                const nw::Status status = runner.remove_plant(selected_plant);
+                if (!status.ok()) {
+                    action_error = status.message;
+                } else {
+                    has_plant_selection = false;
+                    action_error.clear();
+                }
+            }
+            ImGui::EndDisabled();
+        }
+    }
+    ImGui::TextDisabled("Static stage: no Growth, Regeneration or Eat yet.");
 
     ImGui::Spacing();
     ImGui::Separator();
@@ -736,6 +828,7 @@ struct CaptureOptions {
     bool enabled = false;
     bool carry_scenario = false;
     bool physiology_scenario = false;
+    bool plant_scenario = false;
     std::string directory;
 };
 
@@ -767,6 +860,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.enabled = true;
             out.capture.carry_scenario = false;
             out.capture.physiology_scenario = false;
+            out.capture.plant_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -781,6 +875,15 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.enabled = true;
             out.capture.carry_scenario = false;
             out.capture.physiology_scenario = true;
+            out.capture.plant_scenario = false;
+            out.capture.directory = argv[++i];
+            continue;
+        }
+        if (argument == "--capture-plants" && i + 1 < argc) {
+            out.capture.enabled = true;
+            out.capture.carry_scenario = false;
+            out.capture.physiology_scenario = false;
+            out.capture.plant_scenario = true;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -813,7 +916,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr,
                      "usage: neuralworld_desktop [--frames N] "
                      "[--capture DIR] [--capture-carry DIR] "
-                     "[--capture-physiology DIR] [--help]\n");
+                     "[--capture-physiology DIR] [--capture-plants DIR] "
+                     "[--help]\n");
         return 2;
     }
     if (command_line.show_help) {
@@ -823,6 +927,8 @@ int main(int argc, char** argv) {
                     "  --capture D       Stage 04.3-W.1 capture sequence into D\n"
                     "  --capture-carry D Stage 04.4 pickup/drop capture into D\n"
                     "  --capture-physiology D Stage 04.5 decay/fatigue/rest "
+                    "capture into D\n"
+                    "  --capture-plants D     Phase 1.2.1 static Plant "
                     "capture into D\n"
                     "  --help            show this help\n");
         return 0;
@@ -920,16 +1026,40 @@ int main(int argc, char** argv) {
         std::uint64_t rendered_tick = ~static_cast<std::uint64_t>(0);
         nw::OrganismId selected{};
         bool has_selection = false;
+        nw::PlantId selected_plant{};
+        bool has_plant_selection = false;
+        bool has_selected_cell = false;
+        int selected_cell_x = 0;
+        int selected_cell_y = 0;
         int manual_action = 0;    // 0 Pickup, 1 Drop
         int manual_direction = 2; // E
 
         auto select_at_cell = [&](int cell_x, int cell_y) {
+            selected_cell_x = cell_x;
+            selected_cell_y = cell_y;
+            has_selected_cell = true;
             nw::OrganismId found{};
             if (runner.organism_at_cell(cell_x, cell_y, found)) {
                 selected = found;
                 has_selection = true;
+                has_plant_selection = false;
+                return;
+            }
+            has_selection = false;
+            const nw::World& world = runner.simulation().world();
+            if (!world.in_bounds(cell_x, cell_y)) {
+                has_plant_selection = false;
+                return;
+            }
+            const std::uint32_t cell = static_cast<std::uint32_t>(
+                world.index_of(cell_x, cell_y));
+            const nw::Plant* plant = runner.simulation().plant_at_cell(cell);
+            if (plant != nullptr) {
+                const std::uint16_t ref = world.flora_ref(cell_x, cell_y);
+                selected_plant = nw::PlantId{ref / 8U, plant->generation};
+                has_plant_selection = true;
             } else {
-                has_selection = false;
+                has_plant_selection = false;
             }
         };
 
@@ -957,7 +1087,10 @@ int main(int argc, char** argv) {
             ImGui::BeginChild("##controls", ImVec2(kControlPanelWidth, 0.0F),
                               ImGuiChildFlags_Borders);
             draw_control_panel(runner, world_view, world_ready, selected,
-                               has_selection, manual_action, manual_direction,
+                               has_selection, selected_plant,
+                               has_plant_selection, has_selected_cell,
+                               selected_cell_x, selected_cell_y,
+                               manual_action, manual_direction,
                                action_error, render_error);
             ImGui::EndChild();
             ImGui::SameLine();
@@ -973,7 +1106,8 @@ int main(int argc, char** argv) {
             }
             const nw::desktop::WorldViewPick pick = world_view.draw(
                 runner.simulation(), runner.organism_ids(),
-                has_selection ? &selected : nullptr);
+                has_selection ? &selected : nullptr,
+                has_plant_selection ? &selected_plant : nullptr);
             if (pick.clicked) {
                 select_at_cell(pick.cell_x, pick.cell_y);
             }
@@ -1566,6 +1700,57 @@ int main(int argc, char** argv) {
             const std::string prefix = command_line.capture.directory + "/";
             const std::uint64_t initial_hash =
                 runner.simulation().state_hash();
+
+            if (command_line.capture.plant_scenario) {
+                auto find_anchor = [&](std::uint32_t& cell) -> bool {
+                    const nw::World& world = runner.simulation().world();
+                    const nw::World::CellRect cave = world.start_cave();
+                    for (int y = cave.y; y < cave.y + cave.height; ++y) {
+                        for (int x = cave.x; x < cave.x + cave.width; ++x) {
+                            if (x < 0 || y < 0 ||
+                                x >= static_cast<int>(world.width()) ||
+                                y >= static_cast<int>(world.height())) {
+                                continue;
+                            }
+                            if (world.cell(x, y) != nw::CellType::Empty ||
+                                world.body_at(x, y, nullptr) ||
+                                world.item_at(x, y, nullptr) ||
+                                world.flora_ref(x, y) != 0xFFFFU) {
+                                continue;
+                            }
+                            cell = static_cast<std::uint32_t>(
+                                world.index_of(x, y));
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                std::uint32_t anchor_a = 0;
+                std::uint32_t anchor_b = 0;
+                nw::PlantId plant_a{};
+                nw::PlantId plant_b{};
+                if (!find_anchor(anchor_a) ||
+                    !runner.spawn_plant(0, anchor_a, plant_a).ok()) {
+                    std::fprintf(stderr, "plant capture spawn A failed\n");
+                    return 1;
+                }
+                if (!find_anchor(anchor_b) ||
+                    !runner.spawn_plant(1, anchor_b, plant_b).ok()) {
+                    std::fprintf(stderr, "plant capture spawn B failed\n");
+                    return 1;
+                }
+                selected_plant = plant_a;
+                has_plant_selection = true;
+                has_selection = false;
+                const nw::Plant* shown = runner.simulation().plant(plant_a);
+                if (shown != nullptr) {
+                    int px = 0;
+                    int py = 0;
+                    runner.simulation().world().coords_of(
+                        shown->segments[0].cell_index, px, py);
+                    world_view.focus_on_cell(px, py, 16.0);
+                }
+            }
 
             render_frame();
             render_frame();

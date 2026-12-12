@@ -8,7 +8,10 @@
 #include "neuralworld/config.h"
 #include "neuralworld/controller.h"
 #include "neuralworld/limits.h"
+#include "neuralworld/environment_tuning.h"
+#include "neuralworld/flora_tuning.h"
 #include "neuralworld/organism.h"
+#include "neuralworld/plant.h"
 #include "neuralworld/world.h"
 
 namespace nw {
@@ -30,13 +33,29 @@ public:
 
     const World& world() const { return world_; }
     const PhysiologyTuning& physiology_tuning() const { return tuning_; }
+    const FloraTuning& flora_tuning() const { return flora_tuning_; }
+    const EnvironmentTuning& environment_tuning() const {
+        return environment_tuning_;
+    }
     std::uint64_t seed() const { return seed_; }
     std::uint64_t tick_count() const { return tick_count_; }
     std::size_t organism_count() const {
         return static_cast<std::size_t>(active_organisms_);
     }
+    std::size_t plant_count() const {
+        return static_cast<std::size_t>(active_plants_);
+    }
 
     const Organism* organism(OrganismId id) const;
+    const Plant* plant(PlantId id) const;
+    bool plant_id_at_slot(std::uint32_t slot, PlantId& out) const;
+    const Plant* plant_at_cell(std::uint32_t cell_index) const;
+
+    // Deterministic atomic Plant lifecycle. Registry and overlay are updated
+    // as one logical operation.
+    Status spawn_plant(std::uint8_t species, std::uint32_t anchor_cell,
+                       PlantId& out);
+    Status remove_plant(PlantId id);
 
     // Deterministic cave-first single spawn.
     Status spawn_in_cave(const Physiology& initial, OrganismId& out);
@@ -86,8 +105,12 @@ private:
 
     World world_{};
     std::array<OrganismSlot, nw::kMaxOrganisms> organism_slots_{};
+    std::array<Plant, nw::kMaxPlants> plant_slots_{};
     std::uint32_t active_organisms_ = 0;
+    std::uint32_t active_plants_ = 0;
     PhysiologyTuning tuning_ = kDefaultPhysiologyTuning;
+    FloraTuning flora_tuning_ = kDefaultFloraTuning;
+    EnvironmentTuning environment_tuning_ = kDefaultEnvironmentTuning;
     // Seed needed by the future derived Environment. It is intentionally not
     // mixed into the current v2 state hash yet; Snapshot v3 will define that.
     std::uint64_t seed_ = 0;
@@ -95,8 +118,18 @@ private:
 
     const OrganismSlot* find_slot(OrganismId id) const;
     OrganismSlot* find_slot(OrganismId id);
+    const Plant* find_plant(PlantId id) const;
+    Plant* find_plant(PlantId id);
 
     std::uint32_t usable_organism_slots() const;
+    bool plant_registry_is_valid() const noexcept;
+    bool rebuild_plant_overlay_scratch() noexcept;
+    bool plant_overlay_matches() const noexcept;
+    bool plant_overlay_is_pristine() const noexcept;
+    std::uint64_t state_hash_v3() const noexcept;
+    Status validate_plants();
+    Status install_plant_overlay(std::uint32_t slot, const Plant& plant);
+    void clear_plant_overlay(std::uint32_t slot, const Plant& plant) noexcept;
     bool allocate_slot(OrganismId& out);
 
     static bool rects_overlap(const Body& a, const Body& b);

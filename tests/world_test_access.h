@@ -58,6 +58,20 @@ struct WorldTestAccess {
         world.cells_[world.index_of(x, y)] = type;
         return true;
     }
+
+    static void set_overlay_ref(World& world, std::size_t cell_index,
+                                std::uint16_t ref) {
+        if (cell_index < world.overlay_.size()) {
+            world.overlay_[cell_index] = ref;
+        }
+    }
+
+    static std::uint16_t overlay_ref(const World& world,
+                                     std::size_t cell_index) {
+        return cell_index < world.overlay_.size()
+                   ? world.overlay_[cell_index]
+                   : 0xFFFFU;
+    }
 };
 
 } // namespace nw

@@ -53,6 +53,23 @@ struct SimulationTestAccess {
 
     static World& world_mut(Simulation& sim) { return sim.world_; }
 
+    static Plant& plant_slot(Simulation& sim, std::uint32_t slot) {
+        return sim.plant_slots_[slot];
+    }
+
+    static const Plant& plant_slot(const Simulation& sim,
+                                   std::uint32_t slot) {
+        return sim.plant_slots_[slot];
+    }
+
+    static std::uint32_t plant_count(const Simulation& sim) {
+        return sim.active_plants_;
+    }
+
+    static std::uint64_t state_hash_v3(const Simulation& sim) {
+        return sim.state_hash_v3();
+    }
+
     static Organism* organism_slot(Simulation& sim, std::uint32_t slot) {
         if (slot >= nw::kMaxOrganisms) {
             return nullptr;

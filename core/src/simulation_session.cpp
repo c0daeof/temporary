@@ -176,4 +176,21 @@ Status SimulationSession::remove_item(ItemId id) {
     return simulation_.remove_item(id);
 }
 
+Status SimulationSession::spawn_plant(std::uint8_t species,
+                                      std::uint32_t anchor_cell,
+                                      PlantId& out) {
+    if (!initialized_) {
+        out = PlantId{};
+        return invalid_session();
+    }
+    return simulation_.spawn_plant(species, anchor_cell, out);
+}
+
+Status SimulationSession::remove_plant(PlantId id) {
+    if (!initialized_) {
+        return invalid_session();
+    }
+    return simulation_.remove_plant(id);
+}
+
 } // namespace nw

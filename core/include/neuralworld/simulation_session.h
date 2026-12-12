@@ -10,6 +10,7 @@
 #include "neuralworld/neural_controller.h"
 #include "neuralworld/neural_factory.h"
 #include "neuralworld/organism.h"
+#include "neuralworld/plant.h"
 #include "neuralworld/physiology_tuning.h"
 #include "neuralworld/simulation.h"
 #include "neuralworld/status.h"
@@ -57,6 +58,11 @@ public:
     // deterministic scenes through the canonical integration API.
     Status spawn_item(const ItemValue& value, int x, int y, ItemId& out);
     Status remove_item(ItemId id);
+
+    // Plant lifecycle passthroughs to the canonical Simulation registry.
+    Status spawn_plant(std::uint8_t species, std::uint32_t anchor_cell,
+                       PlantId& out);
+    Status remove_plant(PlantId id);
 
     const Simulation& simulation() const noexcept { return simulation_; }
 

@@ -43,6 +43,10 @@ Status World::create(std::uint32_t width, std::uint32_t height,
     World world;
     world.width_ = width;
     world.height_ = height;
+    const std::size_t cell_count =
+        static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+    world.overlay_.assign(cell_count, 0xFFFFU);
+    world.overlay_scratch_.assign(cell_count, 0xFFFFU);
     generate(world, rng);
     // Initial generated world must already be stable under the current rule.
     (void)world.stabilize();
@@ -91,6 +95,30 @@ bool World::is_solid(int x, int y) const {
     return cells_[index_of(x, y)] == CellType::Soil;
 }
 
+std::uint16_t World::flora_ref(int x, int y) const {
+    if (!in_bounds(x, y)) {
+        return 0xFFFFU;
+    }
+    return overlay_[index_of(x, y)];
+}
+
+FloraType World::flora_type(int x, int y) const {
+    const std::uint16_t ref = flora_ref(x, y);
+    if (ref <= 0x00FFU) {
+        return FloraType::Plant;
+    }
+    return FloraType::None;
+}
+
+bool World::plant_overlay_is_empty() const noexcept {
+    for (const std::uint16_t ref : overlay_) {
+        if (ref != 0xFFFFU) {
+            return false;
+        }
+    }
+    return true;
+}
+
 Status World::dig(int x, int y) {
     if (!in_bounds(x, y)) {
         return Status::error(ErrorCode::InvalidArgument, "dig out of bounds");
@@ -128,6 +156,10 @@ Status World::move_soil(int from_x, int from_y, int to_x, int to_y) {
         return Status::error(ErrorCode::InvalidArgument,
                              "move_soil target is occupied by an item");
     }
+    if (overlay_[to_idx] != 0xFFFFU) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "move_soil target is occupied by flora");
+    }
     cells_[from_idx] = CellType::Empty;
     cells_[to_idx] = CellType::Soil;
     return stabilize();
@@ -151,11 +183,15 @@ bool World::unstable(int x, int y) const {
     // on both sides. This keeps cave ceilings (soil above) stable while
     // still allowing unsupported overhangs to collapse.
     const bool above_soil = (y > 0) && (cells_[index_of(x, y - 1)] == CellType::Soil);
-    const bool left_empty = (x > 0) ? (cells_[index_of(x - 1, y)] == CellType::Empty)
-                                    : true;
-    const bool right_empty = (x + 1 < static_cast<int>(width_))
-                                 ? (cells_[index_of(x + 1, y)] == CellType::Empty)
-                                 : true;
+    const bool left_empty =
+        (x > 0) ? (cells_[index_of(x - 1, y)] == CellType::Empty &&
+                   overlay_[index_of(x - 1, y)] == 0xFFFFU)
+                : true;
+    const bool right_empty =
+        (x + 1 < static_cast<int>(width_))
+            ? (cells_[index_of(x + 1, y)] == CellType::Empty &&
+               overlay_[index_of(x + 1, y)] == 0xFFFFU)
+            : true;
     if (above_soil && !(left_empty && right_empty)) {
         return false;
     }
@@ -312,6 +348,9 @@ bool World::can_place_item(int x, int y) const {
         return false;
     }
     if (item_at(x, y, nullptr)) {
+        return false;
+    }
+    if (overlay_[index_of(x, y)] != 0xFFFFU) {
         return false;
     }
     return true;
@@ -489,6 +528,9 @@ bool World::blocks_soil(int x, int y) const {
     if (item_at(x, y, nullptr)) {
         return true;
     }
+    if (overlay_[index_of(x, y)] != 0xFFFFU) {
+        return true;
+    }
     return body_at_internal(x, y, BodyId{}, nullptr);
 }
 
@@ -518,6 +560,9 @@ bool World::can_place_body(const Body& b, BodyId ignore) const {
                 return false;
             }
             if (item_at(ix, iy, nullptr)) {
+                return false;
+            }
+            if (overlay_[index_of(ix, iy)] != 0xFFFFU) {
                 return false;
             }
         }

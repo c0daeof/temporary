@@ -14,6 +14,7 @@ add_executable(nw_tests
     test_neural_factory.cpp
     test_neural_controller.cpp
     test_organism.cpp
+    test_plant_registry.cpp
     test_rng.cpp
     test_sensors.cpp
     test_simulation.cpp

@@ -25,6 +25,11 @@ constexpr ImU32 kFoodSpoiledBorder = IM_COL32(170, 140, 96, 255);
 constexpr ImU32 kMaterialFill = IM_COL32(120, 150, 205, 255);
 constexpr ImU32 kMaterialBorder = IM_COL32(186, 208, 244, 255);
 
+constexpr ImU32 kPlantAFill = IM_COL32(68, 168, 104, 255);
+constexpr ImU32 kPlantABorder = IM_COL32(150, 238, 166, 255);
+constexpr ImU32 kPlantBFill = IM_COL32(126, 112, 196, 255);
+constexpr ImU32 kPlantBBorder = IM_COL32(198, 186, 255, 255);
+
 constexpr ImU32 kCaveBorder = IM_COL32(96, 120, 140, 200);
 
 ImU32 mix_color(ImU32 fresh, ImU32 spoiled, std::uint32_t freshness) {
@@ -168,7 +173,8 @@ void WorldView::clamp_camera(float fit_scale, const ImVec2& available) {
 
 WorldViewPick WorldView::draw(const Simulation& simulation,
                               const std::vector<OrganismId>& organism_ids,
-                              const OrganismId* selected) {
+                              const OrganismId* selected,
+                              const PlantId* selected_plant) {
     if (texture_ == nullptr || texture_width_ <= 0 || texture_height_ <= 0) {
         ImGui::TextDisabled("World texture is not available.");
         return WorldViewPick{};
@@ -328,6 +334,37 @@ WorldViewPick WorldView::draw(const Simulation& simulation,
                  : kMaterialBorder;
         draw_list->AddRectFilled(item_min, item_max, fill);
         draw_list->AddRect(item_min, item_max, border);
+    }
+
+    for (std::uint32_t y = 0; y < world.height(); ++y) {
+        for (std::uint32_t x = 0; x < world.width(); ++x) {
+            const std::uint16_t ref = world.flora_ref(
+                static_cast<int>(x), static_cast<int>(y));
+            if (ref == 0xFFFFU || ref > 0x00FFU) {
+                continue;
+            }
+            const std::uint32_t cell = static_cast<std::uint32_t>(
+                world.index_of(static_cast<int>(x), static_cast<int>(y)));
+            const Plant* plant = simulation.plant_at_cell(cell);
+            if (plant == nullptr) {
+                continue;
+            }
+            const ImVec2 cell_min = to_screen(static_cast<int>(x),
+                                               static_cast<int>(y));
+            const ImVec2 cell_max = to_screen(static_cast<int>(x) + 1,
+                                               static_cast<int>(y) + 1);
+            const bool species_b = plant->species == 1;
+            const ImU32 fill = species_b ? kPlantBFill : kPlantAFill;
+            const ImU32 border = species_b ? kPlantBBorder : kPlantABorder;
+            draw_list->AddRectFilled(cell_min, cell_max, fill);
+            draw_list->AddRect(cell_min, cell_max, border);
+            if (selected_plant != nullptr &&
+                selected_plant->slot == ref / 8U &&
+                selected_plant->generation == plant->generation) {
+                draw_list->AddRect(cell_min, cell_max,
+                                   IM_COL32(245, 248, 255, 255), 0.0F, 0, 2.0F);
+            }
+        }
     }
 
     for (const OrganismId id : organism_ids) {

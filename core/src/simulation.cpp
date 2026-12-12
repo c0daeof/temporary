@@ -19,6 +19,12 @@ void mix_byte(std::uint64_t& hash, std::uint8_t byte) {
     hash *= kFnvPrime;
 }
 
+void mix_u16(std::uint64_t& hash, std::uint16_t value) {
+    for (int i = 0; i < 2; ++i) {
+        mix_byte(hash, static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFU));
+    }
+}
+
 void mix_u32(std::uint64_t& hash, std::uint32_t value) {
     for (int i = 0; i < 4; ++i) {
         mix_byte(hash, static_cast<std::uint8_t>((value >> (8 * i)) & 0xFFU));
@@ -117,6 +123,73 @@ Simulation::OrganismSlot* Simulation::find_slot(OrganismId id) {
 const Organism* Simulation::organism(OrganismId id) const {
     const OrganismSlot* slot = find_slot(id);
     return slot == nullptr ? nullptr : &slot->organism;
+}
+
+const Plant* Simulation::find_plant(PlantId id) const {
+    if (id.slot >= nw::kMaxPlants || !id.is_valid()) {
+        return nullptr;
+    }
+    const Plant& plant = plant_slots_[id.slot];
+    if (plant.state != PlantState::Active ||
+        plant.generation != id.generation) {
+        return nullptr;
+    }
+    return &plant;
+}
+
+Plant* Simulation::find_plant(PlantId id) {
+    if (id.slot >= nw::kMaxPlants || !id.is_valid()) {
+        return nullptr;
+    }
+    Plant& plant = plant_slots_[id.slot];
+    if (plant.state != PlantState::Active ||
+        plant.generation != id.generation) {
+        return nullptr;
+    }
+    return &plant;
+}
+
+const Plant* Simulation::plant(PlantId id) const {
+    return find_plant(id);
+}
+
+bool Simulation::plant_id_at_slot(std::uint32_t slot, PlantId& out) const {
+    out = PlantId{};
+    if (slot >= nw::kMaxPlants) {
+        return false;
+    }
+    const Plant& plant = plant_slots_[slot];
+    if (plant.state != PlantState::Active) {
+        return false;
+    }
+    out = PlantId{slot, plant.generation};
+    return true;
+}
+
+const Plant* Simulation::plant_at_cell(std::uint32_t cell_index) const {
+    if (world_.cell_count() == 0 || cell_index >= world_.cell_count()) {
+        return nullptr;
+    }
+    int x = 0;
+    int y = 0;
+    world_.coords_of(cell_index, x, y);
+    const std::uint16_t ref = world_.flora_ref(x, y);
+    if (ref > 0x00FFU) {
+        return nullptr;
+    }
+    const std::uint32_t slot = ref / nw::kMaxPlantSegments;
+    const std::uint8_t segment_index =
+        static_cast<std::uint8_t>(ref % nw::kMaxPlantSegments);
+    if (slot >= nw::kMaxPlants) {
+        return nullptr;
+    }
+    const Plant& plant = plant_slots_[slot];
+    if (plant.state != PlantState::Active ||
+        segment_index >= plant.segment_count ||
+        plant.segments[segment_index].cell_index != cell_index) {
+        return nullptr;
+    }
+    return &plant;
 }
 
 std::uint32_t Simulation::usable_organism_slots() const {
@@ -278,6 +351,336 @@ Status Simulation::spawn_initial_group(const Physiology& initial,
         out_ids[i] = created[i];
     }
     return Status::success();
+}
+
+bool Simulation::plant_registry_is_valid() const noexcept {
+    if (!flora_tuning_is_valid(flora_tuning_)) {
+        return false;
+    }
+    std::uint32_t active = 0;
+    const std::uint32_t max_generation =
+        std::numeric_limits<std::uint32_t>::max();
+    for (const Plant& plant : plant_slots_) {
+        switch (plant.state) {
+        case PlantState::Free:
+            if (plant.generation == max_generation ||
+                !plant_inactive_payload_is_canonical(plant)) {
+                return false;
+            }
+            break;
+        case PlantState::Retired:
+            if (plant.generation != max_generation ||
+                !plant_inactive_payload_is_canonical(plant)) {
+                return false;
+            }
+            break;
+        case PlantState::Active:
+            if (plant.generation == 0 || plant.generation == max_generation ||
+                !plant_is_valid(plant, flora_tuning_, static_cast<std::uint32_t>(world_.cell_count()))) {
+                return false;
+            }
+            ++active;
+            break;
+        default:
+            return false;
+        }
+    }
+    return active == active_plants_;
+}
+
+bool Simulation::rebuild_plant_overlay_scratch() noexcept {
+    std::vector<std::uint16_t>& scratch = world_.overlay_scratch_;
+    for (std::uint16_t& ref : scratch) {
+        ref = 0xFFFFU;
+    }
+    for (std::uint32_t slot = 0; slot < nw::kMaxPlants; ++slot) {
+        const Plant& plant = plant_slots_[slot];
+        if (plant.state != PlantState::Active) {
+            continue;
+        }
+        for (std::uint8_t segment_index = 0;
+             segment_index < plant.segment_count; ++segment_index) {
+            const PlantSegment& segment = plant.segments[segment_index];
+            if (segment.cell_index >= world_.cell_count()) {
+                return false;
+            }
+            int x = 0;
+            int y = 0;
+            world_.coords_of(segment.cell_index, x, y);
+            if (world_.cell(x, y) != CellType::Empty ||
+                world_.body_at(x, y, nullptr) ||
+                world_.item_at(x, y, nullptr)) {
+                return false;
+            }
+            if (scratch[segment.cell_index] != 0xFFFFU) {
+                return false;
+            }
+            scratch[segment.cell_index] =
+                static_cast<std::uint16_t>(slot * nw::kMaxPlantSegments +
+                                           segment_index);
+        }
+    }
+    return true;
+}
+
+bool Simulation::plant_overlay_matches() const noexcept {
+    if (world_.overlay_.size() != world_.overlay_scratch_.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < world_.overlay_.size(); ++i) {
+        if (world_.overlay_[i] != world_.overlay_scratch_[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Simulation::plant_overlay_is_pristine() const noexcept {
+    if (active_plants_ != 0) {
+        return false;
+    }
+    for (const Plant& plant : plant_slots_) {
+        if (plant.state != PlantState::Free || plant.generation != 0 ||
+            !plant_inactive_payload_is_canonical(plant)) {
+            return false;
+        }
+    }
+    return world_.plant_overlay_is_empty();
+}
+
+Status Simulation::validate_plants() {
+    if (!plant_registry_is_valid()) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid plant registry");
+    }
+    if (!rebuild_plant_overlay_scratch()) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid plant overlay rebuild");
+    }
+    if (!plant_overlay_matches()) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "plant overlay mismatch");
+    }
+    return Status::success();
+}
+
+Status Simulation::install_plant_overlay(std::uint32_t slot,
+                                         const Plant& plant) {
+    if (slot >= nw::kMaxPlants) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid plant slot");
+    }
+    for (std::uint8_t segment_index = 0;
+         segment_index < plant.segment_count; ++segment_index) {
+        const std::uint32_t cell_index =
+            plant.segments[segment_index].cell_index;
+        if (cell_index >= world_.overlay_.size() ||
+            world_.overlay_[cell_index] != 0xFFFFU) {
+            for (std::uint8_t undo = 0; undo < segment_index; ++undo) {
+                const std::uint32_t undo_cell =
+                    plant.segments[undo].cell_index;
+                if (undo_cell < world_.overlay_.size() &&
+                    world_.overlay_[undo_cell] ==
+                        static_cast<std::uint16_t>(
+                            slot * nw::kMaxPlantSegments + undo)) {
+                    world_.overlay_[undo_cell] = 0xFFFFU;
+                }
+            }
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "cannot install plant overlay");
+        }
+        world_.overlay_[cell_index] = static_cast<std::uint16_t>(
+            slot * nw::kMaxPlantSegments + segment_index);
+    }
+    return Status::success();
+}
+
+void Simulation::clear_plant_overlay(std::uint32_t slot,
+                                     const Plant& plant) noexcept {
+    for (std::uint8_t segment_index = 0;
+         segment_index < plant.segment_count; ++segment_index) {
+        const std::uint32_t cell_index =
+            plant.segments[segment_index].cell_index;
+        if (cell_index < world_.overlay_.size()) {
+            const std::uint16_t expected = static_cast<std::uint16_t>(
+                slot * nw::kMaxPlantSegments + segment_index);
+            if (world_.overlay_[cell_index] == expected) {
+                world_.overlay_[cell_index] = 0xFFFFU;
+            }
+        }
+    }
+}
+
+Status Simulation::spawn_plant(std::uint8_t species,
+                               std::uint32_t anchor_cell,
+                               PlantId& out) {
+    out = PlantId{};
+    if (world_.cell_count() == 0 ||
+        anchor_cell >= world_.cell_count() ||
+        species >= flora_tuning_.species_count) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid plant spawn arguments");
+    }
+    if (!plant_registry_is_valid() || !flora_tuning_is_valid(flora_tuning_)) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid plant registry or tuning");
+    }
+
+    int anchor_x = 0;
+    int anchor_y = 0;
+    world_.coords_of(anchor_cell, anchor_x, anchor_y);
+    auto cell_free = [this](std::uint32_t cell_index) -> bool {
+        if (cell_index >= world_.cell_count()) {
+            return false;
+        }
+        int x = 0;
+        int y = 0;
+        world_.coords_of(cell_index, x, y);
+        return world_.cell(x, y) == CellType::Empty &&
+               !world_.body_at(x, y, nullptr) &&
+               !world_.item_at(x, y, nullptr) &&
+               world_.flora_ref(x, y) == 0xFFFFU;
+    };
+    if (!cell_free(anchor_cell)) {
+        return Status::error(ErrorCode::PlacementFailed,
+                             "plant anchor is occupied");
+    }
+
+    const FloraSpeciesTuning& species_tuning =
+        flora_tuning_.species[species];
+    std::uint8_t segment_count = 0;
+    std::array<PlantSegmentKind, nw::kMaxPlantSegments> kinds{};
+    kinds[0] = PlantSegmentKind::Root;
+    kinds[1] = PlantSegmentKind::Stem;
+    if (species == 0) {
+        kinds[2] = PlantSegmentKind::Leaf;
+        segment_count = 3;
+    } else {
+        kinds[2] = PlantSegmentKind::Leaf;
+        kinds[3] = PlantSegmentKind::Leaf;
+        segment_count = 4;
+    }
+
+    Plant plant{};
+    plant.state = PlantState::Active;
+    plant.species = species;
+    plant.max_biomass_milli = species_tuning.max_biomass_milli;
+    plant.segment_count = segment_count;
+    plant.segments[0] = PlantSegment{anchor_cell, PlantSegmentKind::Root,
+                                     0, 0};
+
+    std::array<std::uint32_t, nw::kMaxPlantSegments * 8> candidates{};
+    for (std::uint8_t segment_index = 1; segment_index < segment_count;
+         ++segment_index) {
+        std::size_t candidate_count = 0;
+        for (std::uint8_t placed = 0; placed < segment_index; ++placed) {
+            int x = 0;
+            int y = 0;
+            world_.coords_of(plant.segments[placed].cell_index, x, y);
+            for (int dy = -1; dy <= 1; ++dy) {
+                for (int dx = -1; dx <= 1; ++dx) {
+                    if (dx == 0 && dy == 0) {
+                        continue;
+                    }
+                    const int nx = x + dx;
+                    const int ny = y + dy;
+                    if (!world_.in_bounds(nx, ny)) {
+                        continue;
+                    }
+                    const std::uint32_t cell = static_cast<std::uint32_t>(
+                        world_.index_of(nx, ny));
+                    bool duplicate = false;
+                    for (std::size_t i = 0; i < candidate_count; ++i) {
+                        if (candidates[i] == cell) {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if (!duplicate &&
+                        candidate_count < candidates.size()) {
+                        candidates[candidate_count++] = cell;
+                    }
+                }
+            }
+        }
+        std::sort(candidates.begin(),
+                  candidates.begin() + static_cast<std::ptrdiff_t>(
+                                          candidate_count));
+        std::uint32_t chosen = 0;
+        bool found = false;
+        for (std::size_t i = 0; i < candidate_count; ++i) {
+            if (i != 0 && candidates[i] == candidates[i - 1]) {
+                continue;
+            }
+            bool overlaps_plant = false;
+            for (std::uint8_t placed = 0; placed < segment_index; ++placed) {
+                if (plant.segments[placed].cell_index == candidates[i]) {
+                    overlaps_plant = true;
+                    break;
+                }
+            }
+            if (!overlaps_plant && cell_free(candidates[i])) {
+                chosen = candidates[i];
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            return Status::error(ErrorCode::PlacementFailed,
+                                 "no free cell for initial plant segment");
+        }
+        const std::uint16_t tissue = static_cast<std::uint16_t>(
+            species_tuning.max_segment_tissue_milli);
+        plant.segments[segment_index] =
+            PlantSegment{chosen, kinds[segment_index], 0, tissue};
+        plant.biomass_milli += tissue;
+    }
+
+    std::uint32_t slot = nw::kMaxPlants;
+    for (std::uint32_t i = 0; i < nw::kMaxPlants; ++i) {
+        if (plant_slots_[i].state == PlantState::Free &&
+            plant_slots_[i].generation !=
+                std::numeric_limits<std::uint32_t>::max()) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot == nw::kMaxPlants) {
+        return Status::error(ErrorCode::CapacityExhausted,
+                             "plant capacity exhausted");
+    }
+
+    const std::uint32_t generation = plant_slots_[slot].generation + 1;
+    plant.generation = generation;
+    if (!plant_is_valid(plant, flora_tuning_, static_cast<std::uint32_t>(world_.cell_count()))) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid initial plant");
+    }
+    const Status overlay_status = install_plant_overlay(slot, plant);
+    if (!overlay_status.ok()) {
+        return overlay_status;
+    }
+    plant_slots_[slot] = plant;
+    ++active_plants_;
+    out = PlantId{slot, generation};
+    return Status::success();
+}
+
+Status Simulation::remove_plant(PlantId id) {
+    Plant* plant = find_plant(id);
+    if (plant == nullptr) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid or stale plant id");
+    }
+    const std::uint32_t slot = id.slot;
+    const std::uint32_t generation = plant->generation;
+    clear_plant_overlay(slot, *plant);
+    Plant cleared{};
+    cleared.state = PlantState::Free;
+    cleared.generation = generation;
+    *plant = cleared;
+    --active_plants_;
+    return world_.stabilize();
 }
 
 bool Simulation::find_death_drop_cell(const Body& body, int& out_x,
@@ -719,6 +1122,10 @@ Status Simulation::tick(Controller& controller) {
                                  "organism body must be 3x3");
         }
     }
+    const Status plant_preflight = validate_plants();
+    if (!plant_preflight.ok()) {
+        return plant_preflight;
+    }
 
     std::array<Sensors, nw::kMaxOrganisms> sensors{};
     std::array<ActionCommand, nw::kMaxOrganisms> commands{};
@@ -1061,6 +1468,65 @@ std::uint64_t Simulation::state_hash() const noexcept {
         for (const ItemId& item : slot.organism.inventory.slots()) {
             mix_u32(hash, item.slot);
             mix_u32(hash, item.generation);
+        }
+    }
+    return hash;
+}
+
+std::uint64_t Simulation::state_hash_v3() const noexcept {
+    // Private Phase 1.2 scaffolding. Public state_hash() remains the historical
+    // v2-compatible hash until the Snapshot v3 cutover.
+    std::uint64_t hash = state_hash();
+    for (const std::uint16_t ref : world_.overlay_) {
+        mix_u16(hash, ref);
+    }
+    mix_u64(hash, seed_);
+    mix_u32(hash, static_cast<std::uint32_t>(flora_tuning_.bite_biomass_milli));
+    mix_u32(hash, static_cast<std::uint32_t>(
+                      flora_tuning_.seed_viability_loss_per_tick_milli));
+    mix_u16(hash, flora_tuning_.seed_germination_rate_q8);
+    mix_byte(hash, flora_tuning_.species_count);
+    mix_byte(hash, flora_tuning_.reserved);
+    for (const FloraSpeciesTuning& species : flora_tuning_.species) {
+        mix_u32(hash, static_cast<std::uint32_t>(species.max_biomass_milli));
+        mix_u32(hash, static_cast<std::uint32_t>(
+                          species.max_segment_tissue_milli));
+        mix_u32(hash, static_cast<std::uint32_t>(species.growth_rate_milli));
+        mix_u32(hash, static_cast<std::uint32_t>(species.regen_rate_milli));
+        mix_u32(hash, static_cast<std::uint32_t>(
+                          species.nutrition_per_1000_biomass_milli));
+        mix_u32(hash, species.flags);
+    }
+    mix_u32(hash, environment_tuning_.day_cycle_ticks);
+    mix_u32(hash, static_cast<std::uint32_t>(
+                      environment_tuning_.temperature_base_milli));
+    mix_u32(hash, static_cast<std::uint32_t>(
+                      environment_tuning_.temperature_amplitude_milli));
+    mix_u32(hash, static_cast<std::uint32_t>(
+                      environment_tuning_.humidity_base_milli));
+    mix_u32(hash, static_cast<std::uint32_t>(
+                      environment_tuning_.humidity_amplitude_milli));
+    mix_u32(hash, environment_tuning_.precipitation_period_ticks);
+    mix_u16(hash, environment_tuning_.precipitation_intensity_milli);
+    mix_u16(hash, environment_tuning_.reserved);
+    for (const Plant& plant : plant_slots_) {
+        mix_byte(hash, static_cast<std::uint8_t>(plant.state));
+        mix_u32(hash, plant.generation);
+        if (plant.state != PlantState::Active) {
+            continue;
+        }
+        mix_byte(hash, plant.species);
+        mix_byte(hash, plant.flags);
+        mix_u32(hash, plant.age_ticks);
+        mix_u32(hash, static_cast<std::uint32_t>(plant.biomass_milli));
+        mix_u32(hash, static_cast<std::uint32_t>(plant.max_biomass_milli));
+        mix_byte(hash, plant.segment_count);
+        for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+            const PlantSegment& segment = plant.segments[i];
+            mix_u32(hash, segment.cell_index);
+            mix_byte(hash, static_cast<std::uint8_t>(segment.kind));
+            mix_byte(hash, segment.flags);
+            mix_u16(hash, segment.remaining_tissue_milli);
         }
     }
     return hash;

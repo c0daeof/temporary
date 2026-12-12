@@ -8,9 +8,11 @@ OPEN/PROPOSAL. Stage 05-B Phase 0, Phase 0.1 и Phase 0.2
 документационный аудит этих фаз завершён успешно; критических противоречий
 не обнаружено. Документационная подготовка перед реализацией завершена.
 Документ не означает окончательное утверждение всех деталей Stage 05.
-Реализация Stage 05-B не начата; commit не создавался. Переход к Phase 1
-требует отдельного явного разрешения пользователя; проверка программной
-реализации остаётся будущим этапом.
+Stage 05-B Phase 1.1 принят и зафиксирован commit
+`227927de51aed733c321db2489b7c497c473273f`. Phase 1.2.1 (Plant overlay,
+registry, initial spawn, preflight and static Viewer) реализован и ожидает
+независимого аудита; commit для Phase 1.2.1 не создавался. Phase 1.2.2 не
+начата.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
@@ -1776,5 +1778,25 @@ categories, eating model, capacities) больше не открыты: они �
 
 Численные значения Species A/B, Bite250, Growth/Regeneration и suitability
 thresholds синхронизированы и FROZEN. Открытые вопросы §15 не меняют эти
-значения. Реализацию 05-B не начинать до независимого аудита и отдельного
-подтверждения.
+значения. Phase 1.1 принята; Phase 1.2.1 ожидает независимого аудита.
+Phase 1.2.2 не начинать до отдельного подтверждения.
+
+## 18. Phase 1.2.1 implementation status
+
+Реализовано в Core:
+
+- фиксированный Plant registry (`kMaxPlants=32`) внутри `Simulation`;
+- производный World overlay `uint16`: `0xFFFF` empty, plant refs
+  `plant_slot*8+segment_index`;
+- read-only World accessors `flora_ref`, `flora_type`, `plant_overlay_is_empty`;
+- deterministic Species A/B initial spawn, atomic spawn/remove;
+- Registry/overlay preflight rebuild/compare;
+- Plant occupancy integration with Body/Item placement and soil stabilization;
+- private version-aware v3 hash scaffolding; public v2 hash unchanged;
+- v2 Snapshot representability rejection for plant/non-empty overlay state;
+- static Desktop Viewer Plant rendering, selected-Plant panel and explicit
+  manual spawn/remove controls.
+
+Не реализовано в 1.2.1: Environment calculations, Flora update, Growth,
+Regeneration, Plant sensors, Plant Eat/Uniform, Snapshot v3, fungi or
+reproduction.

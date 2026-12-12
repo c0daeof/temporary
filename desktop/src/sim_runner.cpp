@@ -586,6 +586,25 @@ bool SimulationRunner::organism_at_cell(int x, int y, OrganismId& out) const {
     return false;
 }
 
+Status SimulationRunner::spawn_plant(std::uint8_t species,
+                                     std::uint32_t anchor_cell,
+                                     PlantId& out) {
+    if (!initialized_ || has_error()) {
+        out = PlantId{};
+        return Status::error(ErrorCode::InvalidArgument,
+                             "simulation runner is not initialized");
+    }
+    return session_.spawn_plant(species, anchor_cell, out);
+}
+
+Status SimulationRunner::remove_plant(PlantId id) {
+    if (!initialized_ || has_error()) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "simulation runner is not initialized");
+    }
+    return session_.remove_plant(id);
+}
+
 void SimulationRunner::set_error(std::string error) {
     error_ = std::move(error);
 }

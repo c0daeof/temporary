@@ -69,6 +69,10 @@ struct SnapshotAccess {
                                std::uint32_t height) {
         world.width_ = width;
         world.height_ = height;
+        const std::size_t cell_count =
+            static_cast<std::size_t>(width) * height;
+        world.overlay_.assign(cell_count, 0xFFFFU);
+        world.overlay_scratch_.assign(cell_count, 0xFFFFU);
     }
     static std::uint8_t body_state(const World& world, std::size_t slot) {
         return static_cast<std::uint8_t>(world.body_slots_[slot].state);
@@ -143,6 +147,21 @@ struct SnapshotAccess {
     }
     static std::uint32_t& active_organisms_mut(Simulation& simulation) {
         return simulation.active_organisms_;
+    }
+    static bool plant_state_is_pristine(const Simulation& simulation) {
+        if (simulation.active_plants_ != 0) {
+            return false;
+        }
+        for (const Plant& plant : simulation.plant_slots_) {
+            if (plant.state != PlantState::Free || plant.generation != 0 ||
+                !plant_inactive_payload_is_canonical(plant)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    static bool overlay_is_empty(const World& world) {
+        return world.plant_overlay_is_empty();
     }
     static const PhysiologyTuning& simulation_tuning(
         const Simulation& simulation) {
@@ -1668,6 +1687,13 @@ bool session_representable_in_v2(const SimulationSession& session,
     // schema 3 factory that would change future network creation after restore.
     if (SnapshotAccess::factory_build(SnapshotAccess::controller(session)) !=
         &build_default_network_schema2) {
+        error = SnapshotError::SchemaMismatch;
+        return false;
+    }
+    if (!SnapshotAccess::plant_state_is_pristine(
+            SnapshotAccess::simulation(session)) ||
+        !SnapshotAccess::overlay_is_empty(
+            SnapshotAccess::world(SnapshotAccess::simulation(session)))) {
         error = SnapshotError::SchemaMismatch;
         return false;
     }

@@ -45,7 +45,8 @@ public:
 
     WorldViewPick draw(const Simulation& simulation,
                        const std::vector<OrganismId>& organism_ids,
-                       const OrganismId* selected);
+                       const OrganismId* selected,
+                       const PlantId* selected_plant = nullptr);
 
     double zoom_pixels_per_cell() const { return zoom_; }
 
