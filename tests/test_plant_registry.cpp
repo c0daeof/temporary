@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 
 #include "neuralworld/controller.h"
 #include "neuralworld/neural_factory.h"
@@ -104,6 +105,84 @@ bool same_overlay(const nw::World& a, const nw::World& b) {
         }
     }
     return true;
+}
+
+bool cell_is_clean(const nw::World& world, std::uint32_t cell) {
+    if (cell >= world.cell_count()) {
+        return false;
+    }
+    int x = 0;
+    int y = 0;
+    world.coords_of(cell, x, y);
+    return world.cell(x, y) == CellType::Empty &&
+           !world.body_at(x, y, nullptr) &&
+           !world.item_at(x, y, nullptr) &&
+           world.flora_ref(x, y) == 0xFFFFU;
+}
+
+int cell_chebyshev_distance(const nw::World& world, std::uint32_t a,
+                            std::uint32_t b) {
+    int ax = 0;
+    int ay = 0;
+    int bx = 0;
+    int by = 0;
+    world.coords_of(a, ax, ay);
+    world.coords_of(b, bx, by);
+    const int dx = std::abs(ax - bx);
+    const int dy = std::abs(ay - by);
+    return dx > dy ? dx : dy;
+}
+
+bool cell_is_far_from_plant(const nw::World& world, const Plant& plant,
+                            std::uint32_t cell, int min_distance) {
+    for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+        if (cell_chebyshev_distance(world, cell,
+                                    plant.segments[i].cell_index) <
+            min_distance) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool find_clean_cell_far(const Simulation& simulation, const Plant& plant,
+                         std::uint32_t avoid, int min_distance,
+                         std::uint32_t& out) {
+    const nw::World& world = simulation.world();
+    for (std::uint32_t cell = 0; cell < world.cell_count(); ++cell) {
+        if (cell == avoid || !cell_is_clean(world, cell) ||
+            !cell_is_far_from_plant(world, plant, cell, min_distance) ||
+            cell_chebyshev_distance(world, cell, avoid) < min_distance) {
+            continue;
+        }
+        out = cell;
+        return true;
+    }
+    return false;
+}
+
+bool find_spawnable_anchor(Simulation& simulation, const Plant& plant,
+                           std::uint32_t& out) {
+    const nw::World& world = simulation.world();
+    for (std::uint32_t cell = 0; cell < world.cell_count(); ++cell) {
+        if (!cell_is_clean(world, cell) ||
+            !cell_is_far_from_plant(world, plant, cell, 3)) {
+            continue;
+        }
+        PlantId probe{};
+        if (!simulation.spawn_plant(0, cell, probe).ok()) {
+            continue;
+        }
+        if (!simulation.remove_plant(probe).ok()) {
+            return false;
+        }
+        if (!cell_is_clean(simulation.world(), cell)) {
+            continue;
+        }
+        out = cell;
+        return true;
+    }
+    return false;
 }
 
 } // namespace
@@ -381,6 +460,7 @@ TEST(plant_supports_soil) {
     Simulation simulation;
     CHECK(Simulation::create(make_config(64, 64, 13), simulation).ok());
     PlantId selected{};
+    std::uint32_t support_segment_cell = 0;
     int support_x = -1;
     int support_y = -1;
     const nw::World& world = simulation.world();
@@ -408,7 +488,8 @@ TEST(plant_supports_soil) {
                 int sx = 0;
                 int sy = 0;
                 world.coords_of(plant->segments[i].cell_index, sx, sy);
-                if (sy <= 0 || world.cell(sx, sy - 1) != CellType::Empty ||
+                if (sy < 2 || world.cell(sx, sy - 1) != CellType::Empty ||
+                    world.cell(sx, sy - 2) != CellType::Empty ||
                     world.body_at(sx, sy - 1, nullptr) ||
                     world.item_at(sx, sy - 1, nullptr) ||
                     world.flora_ref(sx, sy - 1) != 0xFFFFU) {
@@ -426,6 +507,7 @@ TEST(plant_supports_soil) {
                 }
                 if (!above_is_plant) {
                     selected = candidate;
+                    support_segment_cell = plant->segments[i].cell_index;
                     support_x = sx;
                     support_y = sy - 1;
                     found = true;
@@ -451,6 +533,13 @@ TEST(plant_supports_soil) {
                                         CellType::Soil));
     CHECK(mutable_world.stabilize().ok());
     CHECK_EQ(mutable_world.cell(support_x, support_y), CellType::Soil);
+
+    CHECK(nw::WorldTestAccess::overlay_ref(mutable_world,
+                                           support_segment_cell) != 0xFFFFU);
+    nw::WorldTestAccess::set_overlay_ref(mutable_world, support_segment_cell,
+                                         0xFFFFU);
+    CHECK(mutable_world.stabilize().ok());
+    CHECK(mutable_world.cell(support_x, support_y) != CellType::Soil);
 }
 
 TEST(plant_capacity_is_fixed) {
@@ -488,15 +577,20 @@ TEST(plant_spawn_and_remove_reject_stale_overlay_without_mutation) {
     spawn_a(simulation, id);
     const Plant before = *simulation.plant(id);
 
-    std::uint32_t unrelated = 0;
-    CHECK(find_anchor_cell(simulation, unrelated));
+    std::uint32_t clean_anchor = 0;
+    CHECK(find_spawnable_anchor(simulation, before, clean_anchor));
+    std::uint32_t corrupt_cell = 0;
+    CHECK(find_clean_cell_far(simulation, before, clean_anchor, 3,
+                              corrupt_cell));
+    CHECK(clean_anchor != corrupt_cell);
+
     nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
-    nw::WorldTestAccess::set_overlay_ref(world, unrelated, 0x00F0U);
+    nw::WorldTestAccess::set_overlay_ref(world, corrupt_cell, 0x00F0U);
     const std::uint64_t hash_after_corruption =
         nw::SimulationTestAccess::state_hash_v3(simulation);
 
     PlantId spawned{};
-    CHECK(!simulation.spawn_plant(0, unrelated, spawned).ok());
+    CHECK(!simulation.spawn_plant(0, clean_anchor, spawned).ok());
     CHECK(same_plant(before, *simulation.plant(id)));
     CHECK_EQ(nw::SimulationTestAccess::state_hash_v3(simulation),
              hash_after_corruption);
@@ -507,9 +601,47 @@ TEST(plant_spawn_and_remove_reject_stale_overlay_without_mutation) {
     CHECK_EQ(nw::SimulationTestAccess::state_hash_v3(simulation),
              hash_after_corruption);
     CHECK_EQ(simulation.plant_count(), 1U);
-    CHECK_EQ(world.flora_ref(static_cast<int>(unrelated % world.width()),
-                             static_cast<int>(unrelated / world.width())),
-             0x00F0U);
+    int cx = 0;
+    int cy = 0;
+    world.coords_of(corrupt_cell, cx, cy);
+    CHECK_EQ(world.flora_ref(cx, cy), 0x00F0U);
+}
+
+TEST(plant_spawn_and_remove_reject_invalid_high_overlay_without_mutation) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(), simulation).ok());
+    PlantId id{};
+    spawn_a(simulation, id);
+    const Plant before = *simulation.plant(id);
+
+    std::uint32_t clean_anchor = 0;
+    CHECK(find_spawnable_anchor(simulation, before, clean_anchor));
+    std::uint32_t corrupt_cell = 0;
+    CHECK(find_clean_cell_far(simulation, before, clean_anchor, 3,
+                              corrupt_cell));
+    CHECK(clean_anchor != corrupt_cell);
+
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    nw::WorldTestAccess::set_overlay_ref(world, corrupt_cell, 0x0300U);
+    const std::uint64_t hash_after_corruption =
+        nw::SimulationTestAccess::state_hash_v3(simulation);
+
+    PlantId spawned{};
+    CHECK(!simulation.spawn_plant(0, clean_anchor, spawned).ok());
+    CHECK(same_plant(before, *simulation.plant(id)));
+    CHECK_EQ(nw::SimulationTestAccess::state_hash_v3(simulation),
+             hash_after_corruption);
+    CHECK_EQ(simulation.plant_count(), 1U);
+
+    CHECK(!simulation.remove_plant(id).ok());
+    CHECK(same_plant(before, *simulation.plant(id)));
+    CHECK_EQ(nw::SimulationTestAccess::state_hash_v3(simulation),
+             hash_after_corruption);
+    CHECK_EQ(simulation.plant_count(), 1U);
+    int cx = 0;
+    int cy = 0;
+    world.coords_of(corrupt_cell, cx, cy);
+    CHECK_EQ(world.flora_ref(cx, cy), 0x0300U);
 }
 
 TEST(plant_flora_type_is_raw_classifier) {

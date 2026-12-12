@@ -667,7 +667,7 @@ current runtime limits. The three concepts are separate:
 
 1. historical Snapshot v2 layout;
 2. designed Snapshot v3 layout;
-3. current Core runtime limits (Stage 04.6 audit state).
+3. current Core runtime limits (Phase 1.1 runtime capacities).
 
 | Constant | Snapshot v2 historical | Snapshot v3 design | Current Core runtime |
 |---|---:|---:|---:|
