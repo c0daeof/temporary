@@ -853,6 +853,7 @@ struct CaptureOptions {
     bool carry_scenario = false;
     bool physiology_scenario = false;
     bool plant_scenario = false;
+    bool environment_scenario = false;
     std::string directory;
 };
 
@@ -885,6 +886,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.carry_scenario = false;
             out.capture.physiology_scenario = false;
             out.capture.plant_scenario = false;
+            out.capture.environment_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -892,6 +894,8 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.enabled = true;
             out.capture.carry_scenario = true;
             out.capture.physiology_scenario = false;
+            out.capture.plant_scenario = false;
+            out.capture.environment_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -900,6 +904,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.carry_scenario = false;
             out.capture.physiology_scenario = true;
             out.capture.plant_scenario = false;
+            out.capture.environment_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -908,6 +913,16 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.carry_scenario = false;
             out.capture.physiology_scenario = false;
             out.capture.plant_scenario = true;
+            out.capture.environment_scenario = false;
+            out.capture.directory = argv[++i];
+            continue;
+        }
+        if (argument == "--capture-environment" && i + 1 < argc) {
+            out.capture.enabled = true;
+            out.capture.carry_scenario = false;
+            out.capture.physiology_scenario = false;
+            out.capture.plant_scenario = false;
+            out.capture.environment_scenario = true;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -941,7 +956,7 @@ int main(int argc, char** argv) {
                      "usage: neuralworld_desktop [--frames N] "
                      "[--capture DIR] [--capture-carry DIR] "
                      "[--capture-physiology DIR] [--capture-plants DIR] "
-                     "[--help]\n");
+                     "[--capture-environment DIR] [--help]\n");
         return 2;
     }
     if (command_line.show_help) {
@@ -953,6 +968,8 @@ int main(int argc, char** argv) {
                     "  --capture-physiology D Stage 04.5 decay/fatigue/rest "
                     "capture into D\n"
                     "  --capture-plants D     Phase 1.2.1 static Plant "
+                    "capture into D\n"
+                    "  --capture-environment D Phase 1.2.2 Environment "
                     "capture into D\n"
                     "  --help            show this help\n");
         return 0;
@@ -1709,6 +1726,75 @@ int main(int argc, char** argv) {
             }
 
             (void)initial_hash;
+            return 0;
+        }
+
+        if (command_line.capture.enabled &&
+            command_line.capture.environment_scenario) {
+            std::error_code directory_error;
+            std::filesystem::create_directories(
+                command_line.capture.directory, directory_error);
+            if (directory_error) {
+                std::fprintf(stderr, "cannot create capture directory: %s\n",
+                             directory_error.message().c_str());
+                return 1;
+            }
+            const std::string prefix = command_line.capture.directory + "/";
+            const nw::World::CellRect cave =
+                runner.simulation().world().start_cave();
+            world_view.focus_on_cell(cave.x + cave.width / 2,
+                                     cave.y + cave.height / 2, 16.0);
+
+            auto log_environment = [&](const char* label) {
+                const nw::Environment environment =
+                    runner.simulation().environment();
+                std::printf(
+                    "%s tick=%" PRIu64 " day_phase=%u temperature_milli=%d "
+                    "humidity_milli=%d precipitation_milli=%u\n",
+                    label, runner.simulation().tick_count(),
+                    environment.day_phase, environment.temperature_milli,
+                    environment.humidity_milli,
+                    environment.precipitation_milli);
+            };
+
+            render_frame();
+            render_frame();
+            log_scene("environment_initial");
+            log_environment("environment_initial");
+            if (!save_screenshot(renderer,
+                                 prefix + "01_environment_tick0.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            constexpr int kEnvironmentCaptureTicks = 3000;
+            for (int i = 0; i < kEnvironmentCaptureTicks; ++i) {
+                std::string error;
+                if (!runner.step(error)) {
+                    std::fprintf(stderr, "environment step failed: %s\n",
+                                 error.c_str());
+                    return 1;
+                }
+            }
+            if (runner.simulation().tick_count() !=
+                static_cast<std::uint64_t>(kEnvironmentCaptureTicks)) {
+                std::fprintf(stderr, "environment capture tick mismatch: %" PRIu64
+                                     "\n",
+                             runner.simulation().tick_count());
+                return 1;
+            }
+
+            render_frame();
+            render_frame();
+            log_scene("environment_tick3000");
+            log_environment("environment_tick3000");
+            if (!save_screenshot(renderer,
+                                 prefix + "02_environment_tick3000.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
             return 0;
         }
 

@@ -144,9 +144,10 @@ baselines; Phase 0.2 фиксирует target list только для раст
 и increment counter при каждом processed Eat, включая Item-food. Независимый
 аудит Phase 0/0.1/0.2 завершён; Phase 1.1 принята commit
 `227927de51aed733c321db2489b7c497c473273f`. Phase 1.2.1 (Plant overlay,
-registry, initial spawn, preflight, static Viewer) реализован и ожидает
-независимого аудита; Phase 1.2.2 не начата; остальные открытые
-tuning-значения не меняют утверждённые.
+registry, initial spawn, preflight, static Viewer) принята. Phase 1.2.2.1–1.2.2.3
+(Environment derivation, Simulation query, Viewer panel) приняты; Phase 1.2.2.4
+(capture/evidence/documentation) реализована и ожидает review. Phase 1.2.3 не
+начата; остальные открытые tuning-значения не меняют утверждённые.
 
 ### Stage 06. Генетика и размножение
 Генетические элементы с ID, симметричное скрещивание, уникальные и совпадающие гены, мутации, совместимость, активное спаривание, яйца, взросление, старение и смерть.

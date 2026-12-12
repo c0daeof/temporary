@@ -155,6 +155,14 @@ Core получил минимальную перегрузку `SimulationSessi
   переносимая масса, исполненные тики за кадр, `state_hash`. Все значения
   читаются из публичного Core API. Food на карте окрашивается по реальной
   freshness (зелёный → коричневый), без фиктивных анимаций.
+- **ENVIRONMENT**: read-only секция после `SIMULATION`, показывает поля
+  `Environment` из `Simulation::environment()` на текущем тике:
+  `Day phase` (`0..999 / 1000`), `Temperature` (точное значение
+  `temperature_milli`, отформатированное как `X.XXX °C`), `Humidity`
+  (`humidity_milli / 1000`) и `Precipitation`
+  (`precipitation_milli / 1000`). Desktop не вычисляет Environment
+  самостоятельно, не кэширует его между кадрами и не использует погодную
+  анимацию.
 - Тёмный инженерный стиль, прямоугольные панели без скруглений.
 
 ## Сборка и запуск (Linux)
@@ -172,6 +180,8 @@ cmake --build --preset linux-native-desktop-deps
 --capture D        серия снимков Stage 04.3-W.1 в каталог D
 --capture-carry D  серия снимков Stage 04.4 (Pickup/Drop) в каталог D
 --capture-physiology D серия снимков Stage 04.5 (decay/fatigue/rest) в каталог D
+--capture-plants D Phase 1.2.1 static Plant capture into D
+--capture-environment D Phase 1.2.2 Environment capture into D
 --help             справка
 ```
 
@@ -266,3 +276,16 @@ SDL_VIDEODRIVER=offscreen ./build/linux-native-desktop-deps/desktop/neuralworld_
 относятся к коммиту того этапа. После Stage 04.5 initial hash текущей сборки —
 `06E082DD5805DD61` (demo Food имеет `decay_per_tick=5`, поэтому hash отличается
 от Stage 04.4; evidence Stage 04.4 остаётся историческим).
+
+Снимки Stage 05-B Phase 1.2.2.4 (Environment) лежат в
+`evidence/stage-05-b/phase-1.2.2.4/`:
+
+- `01_environment_tick0.bmp` — tick 0, Environment panel;
+- `02_environment_tick3000.bmp` — tick 3000 после 3000 реальных Core ticks;
+- `README.md` — команда, seed, ticks, значения Environment и checksums.
+
+Команда воспроизведения Environment-серии:
+
+```sh
+./build/linux-native-desktop-deps/desktop/neuralworld_desktop   --capture-environment evidence/stage-05-b/phase-1.2.2.4
+```

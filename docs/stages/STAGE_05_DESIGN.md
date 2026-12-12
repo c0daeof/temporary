@@ -10,9 +10,10 @@ OPEN/PROPOSAL. Stage 05-B Phase 0, Phase 0.1 и Phase 0.2
 Документ не означает окончательное утверждение всех деталей Stage 05.
 Stage 05-B Phase 1.1 принят и зафиксирован commit
 `227927de51aed733c321db2489b7c497c473273f`. Phase 1.2.1 (Plant overlay,
-registry, initial spawn, preflight and static Viewer) реализован и ожидает
-независимого аудита; commit для Phase 1.2.1 не создавался. Phase 1.2.2 не
-начата.
+registry, initial spawn, preflight and static Viewer) принята. Phase 1.2.2.1
+(pure Environment derivation), 1.2.2.2 (Simulation query) и 1.2.2.3 (Viewer
+panel) приняты. Phase 1.2.2.4 (capture/evidence/documentation) реализована и
+ожидает review; commit для Phase 1.2 не создавался. Phase 1.2.3 не начата.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
@@ -1778,8 +1779,9 @@ categories, eating model, capacities) больше не открыты: они �
 
 Численные значения Species A/B, Bite250, Growth/Regeneration и suitability
 thresholds синхронизированы и FROZEN. Открытые вопросы §15 не меняют эти
-значения. Phase 1.1 принята; Phase 1.2.1 ожидает независимого аудита.
-Phase 1.2.2 не начинать до отдельного подтверждения.
+значения. Phase 1.1 принята; Phase 1.2.1 принята. Phase 1.2.2.1–1.2.2.3
+приняты; Phase 1.2.2.4 реализована и ожидает review. Phase 1.2.3 не начинать
+до отдельного подтверждения.
 
 ## 18. Phase 1.2.1 implementation status
 
@@ -1800,3 +1802,21 @@ Phase 1.2.2 не начинать до отдельного подтвержде
 Не реализовано в 1.2.1: Environment calculations, Flora update, Growth,
 Regeneration, Plant sensors, Plant Eat/Uniform, Snapshot v3, fungi or
 reproduction.
+
+## 19. Phase 1.2.2 Environment implementation status
+
+Реализовано и принято:
+
+- Phase 1.2.2.1 — pure `derive_environment(seed, tick, tuning)` with integer
+  triangle, day phase and exact PREP FNV-1a event hash;
+- Phase 1.2.2.2 — `Simulation::environment()` derived from current seed, tick
+  and tuning, without cache or mutation;
+- Phase 1.2.2.3 — read-only ENVIRONMENT panel in the Desktop Viewer.
+
+Phase 1.2.2.4 реализована: `--capture-environment` produces real Viewer BMP
+screenshots at tick 0 and tick 3000; evidence is stored under
+`evidence/stage-05-b/phase-1.2.2.4/`. Documentation is updated in
+`docs/architecture/DESKTOP_WORLD_VIEWER.md`. Subphase awaiting review.
+
+Не реализовано: Environment effects on plant growth/regeneration, suitability
+consumers, new climate systems, Snapshot changes, or any Phase 1.2.3 work.
