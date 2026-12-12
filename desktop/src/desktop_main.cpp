@@ -66,6 +66,17 @@ void draw_status_row(const char* label, const std::string& value) {
     ImGui::TextUnformatted(value.c_str());
 }
 
+std::string format_milli_celsius(std::int32_t milli) {
+    const bool negative = milli < 0;
+    const std::uint32_t magnitude = static_cast<std::uint32_t>(
+        negative ? -static_cast<std::int64_t>(milli) : milli);
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%s%u.%03u °C",
+                  negative ? "-" : "", magnitude / 1000U,
+                  magnitude % 1000U);
+    return std::string(buffer);
+}
+
 void draw_swatch(const char* id, const ImVec4& color, const char* label) {
     ImGui::ColorButton(id, color, ImGuiColorEditFlags_NoTooltip,
                        ImVec2(12.0F, 12.0F));
@@ -386,6 +397,19 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
     std::snprintf(hash_text, sizeof(hash_text), "%016" PRIX64,
                   simulation.state_hash());
     draw_status_row("State hash", hash_text);
+
+    ImGui::Spacing();
+    ImGui::TextDisabled("ENVIRONMENT");
+    const nw::Environment environment = simulation.environment();
+    draw_status_row("Day phase",
+                    std::to_string(environment.day_phase) + " / 1000");
+    draw_status_row("Temperature",
+                    format_milli_celsius(environment.temperature_milli));
+    draw_status_row("Humidity",
+                    std::to_string(environment.humidity_milli) + " / 1000");
+    draw_status_row("Precipitation",
+                    std::to_string(environment.precipitation_milli) +
+                        " / 1000");
 
     ImGui::TextDisabled("SNAPSHOT");
     const nw::desktop::SimulationRunner::SnapshotDiagnostics snapshot =

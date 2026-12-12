@@ -1054,6 +1054,39 @@ void test_wander_does_not_eat_or_rest_autonomously() {
           "autonomous movement changed Food quantity");
 }
 
+bool same_environment(const nw::Environment& a, const nw::Environment& b) {
+    return a.day_phase == b.day_phase &&
+           a.temperature_milli == b.temperature_milli &&
+           a.humidity_milli == b.humidity_milli &&
+           a.precipitation_milli == b.precipitation_milli;
+}
+
+void test_environment_refresh_tracks_active_simulation() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::Environment initial = runner.simulation().environment();
+    check(runner.simulation().tick_count() == 0,
+          "initial Environment was not read at tick zero");
+    check(same_environment(initial,
+                           nw::derive_environment(runner.seed(), 0,
+                                                  nw::kDefaultEnvironmentTuning)),
+          "initial Environment did not match Core derivation");
+
+    std::string error;
+    check(runner.step(error), "Environment refresh step failed");
+    check(runner.simulation().tick_count() == 1,
+          "Environment refresh step did not advance one tick");
+    const nw::Environment stepped = runner.simulation().environment();
+    check(!same_environment(initial, stepped),
+          "Environment did not change at the stepped tick");
+
+    check(runner.reset(error), "Environment refresh reset failed");
+    check(runner.simulation().tick_count() == 0,
+          "Environment refresh reset did not clear the tick");
+    check(same_environment(initial, runner.simulation().environment()),
+          "Environment did not return to the initial state after reset");
+}
+
 void test_snapshot_diagnostics_are_read_only() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
@@ -1118,6 +1151,7 @@ int main() {
     test_rest_at_zero_fatigue_charges_basal_only();
     test_manual_rest_rejected_while_running();
     test_wander_does_not_eat_or_rest_autonomously();
+    test_environment_refresh_tracks_active_simulation();
     test_snapshot_diagnostics_are_read_only();
     if (failures != 0) {
         std::fprintf(stderr, "%d desktop runner check(s) failed\n", failures);
