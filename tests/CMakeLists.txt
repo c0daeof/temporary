@@ -4,6 +4,7 @@ add_executable(nw_tests
     test_carry.cpp
     test_decay_rest.cpp
     test_controller.cpp
+    test_environment.cpp
     test_log.cpp
     test_hash.cpp
     test_inventory.cpp

@@ -57,6 +57,10 @@ constexpr bool environment_tuning_is_valid(
            tuning.reserved == 0;
 }
 
+// Precondition: environment_tuning_is_valid(tuning) is true.
+Environment derive_environment(std::uint64_t seed, std::uint64_t tick,
+                               const EnvironmentTuning& tuning) noexcept;
+
 } // namespace nw
 
 #endif // NEURALWORLD_ENVIRONMENT_TUNING_H
