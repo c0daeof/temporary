@@ -2,7 +2,9 @@
 
 #include <cstdint>
 
+#include "neuralworld/controller.h"
 #include "neuralworld/environment_tuning.h"
+#include "neuralworld/simulation.h"
 
 namespace {
 
@@ -19,6 +21,28 @@ void check_environment(const nw::Environment& environment,
     CHECK_EQ(environment.temperature_milli, temperature_milli);
     CHECK_EQ(environment.humidity_milli, humidity_milli);
     CHECK_EQ(environment.precipitation_milli, precipitation_milli);
+}
+
+bool same_environment(const nw::Environment& a, const nw::Environment& b) {
+    return a.day_phase == b.day_phase &&
+           a.temperature_milli == b.temperature_milli &&
+           a.humidity_milli == b.humidity_milli &&
+           a.precipitation_milli == b.precipitation_milli;
+}
+
+struct NoopController final : nw::Controller {
+    nw::ActionCommand decide(const nw::Sensors&,
+                             const nw::Organism&) const noexcept override {
+        return nw::ActionCommand{};
+    }
+};
+
+nw::Config make_config(std::uint64_t seed) {
+    nw::Config config{};
+    config.seed = seed;
+    config.world_width = 32;
+    config.world_height = 32;
+    return config;
 }
 
 } // namespace
@@ -151,4 +175,80 @@ TEST(environment_is_deterministic_and_seed_only_affects_precipitation) {
     CHECK_EQ(d.humidity_milli, e.humidity_milli);
     CHECK_EQ(d.precipitation_milli, 169);
     CHECK_EQ(e.precipitation_milli, 318);
+}
+
+TEST(environment_simulation_initial_matches_derivation) {
+    const nw::Config config = make_config(0);
+    nw::Simulation first;
+    nw::Simulation second;
+    CHECK(nw::Simulation::create(config, first).ok());
+    CHECK(nw::Simulation::create(config, second).ok());
+    CHECK_EQ(first.tick_count(), 0U);
+    const nw::Environment initial = first.environment();
+    const nw::Environment expected =
+        nw::derive_environment(config.seed, 0, nw::kDefaultEnvironmentTuning);
+    CHECK(same_environment(initial, expected));
+    CHECK(same_environment(initial, second.environment()));
+}
+
+TEST(environment_simulation_uses_current_tick) {
+    const nw::Config config = make_config(0);
+    nw::Simulation simulation;
+    CHECK(nw::Simulation::create(config, simulation).ok());
+
+    const nw::Environment at_zero = simulation.environment();
+    NoopController controller;
+    CHECK(simulation.tick(controller).ok());
+    CHECK_EQ(simulation.tick_count(), 1U);
+
+    const nw::Environment expected =
+        nw::derive_environment(config.seed, 1, nw::kDefaultEnvironmentTuning);
+    const nw::Environment at_one = simulation.environment();
+    CHECK(same_environment(at_one, expected));
+    CHECK(!same_environment(at_zero, at_one));
+}
+
+TEST(environment_simulation_query_is_pure) {
+    nw::Simulation simulation;
+    CHECK(nw::Simulation::create(make_config(0), simulation).ok());
+    const std::uint64_t tick_before = simulation.tick_count();
+    const std::uint64_t hash_before = simulation.state_hash();
+
+    const nw::Environment first = simulation.environment();
+    const nw::Environment second = simulation.environment();
+    const nw::Environment third = simulation.environment();
+
+    CHECK(same_environment(first, second));
+    CHECK(same_environment(first, third));
+    CHECK_EQ(simulation.tick_count(), tick_before);
+    CHECK_EQ(simulation.state_hash(), hash_before);
+}
+
+TEST(environment_simulation_repeatability_and_seed) {
+    const nw::Config config_a = make_config(0);
+    const nw::Config config_b = make_config(1);
+    nw::Simulation first;
+    nw::Simulation second;
+    nw::Simulation other_seed;
+    CHECK(nw::Simulation::create(config_a, first).ok());
+    CHECK(nw::Simulation::create(config_a, second).ok());
+    CHECK(nw::Simulation::create(config_b, other_seed).ok());
+
+    const nw::Environment seed_zero_initial = first.environment();
+    const nw::Environment seed_one_initial = other_seed.environment();
+    CHECK_EQ(seed_zero_initial.day_phase, seed_one_initial.day_phase);
+    CHECK_EQ(seed_zero_initial.temperature_milli,
+             seed_one_initial.temperature_milli);
+    CHECK_EQ(seed_zero_initial.humidity_milli, seed_one_initial.humidity_milli);
+    CHECK_EQ(seed_zero_initial.precipitation_milli, 169U);
+    CHECK_EQ(seed_one_initial.precipitation_milli, 318U);
+
+    NoopController controller;
+    CHECK(first.tick(controller).ok());
+    CHECK(second.tick(controller).ok());
+
+    const nw::Environment a = first.environment();
+    const nw::Environment b = second.environment();
+    CHECK(same_environment(a, b));
+    CHECK(same_environment(a, first.environment()));
 }

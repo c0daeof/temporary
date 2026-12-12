@@ -98,6 +98,10 @@ Status Simulation::create(const Config& config, const PhysiologyTuning& tuning,
     return Status::success();
 }
 
+Environment Simulation::environment() const noexcept {
+    return derive_environment(seed_, tick_count_, environment_tuning_);
+}
+
 const Simulation::OrganismSlot* Simulation::find_slot(OrganismId id) const {
     if (id.slot >= nw::kMaxOrganisms) {
         return nullptr;

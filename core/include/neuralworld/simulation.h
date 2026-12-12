@@ -39,6 +39,7 @@ public:
     }
     std::uint64_t seed() const { return seed_; }
     std::uint64_t tick_count() const { return tick_count_; }
+    Environment environment() const noexcept;
     std::size_t organism_count() const {
         return static_cast<std::size_t>(active_organisms_);
     }
