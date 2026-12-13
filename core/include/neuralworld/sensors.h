@@ -10,6 +10,7 @@
 namespace nw {
 
 class World;
+class Simulation;
 
 // Index order for the eight sensor probes.
 inline constexpr std::array<MoveDir, 8> kSensorDirections = {
@@ -31,6 +32,8 @@ struct Sensors {
     std::array<std::uint8_t, 8> item_present{};   // ground item at probe
     std::array<std::uint8_t, 8> item_is_food{};   // 1 if ground item is food
     std::array<std::uint8_t, 8> item_freshness{}; // normalized 0..255
+    std::array<std::uint8_t, 8> plant_present{};  // live Plant segment at probe
+    std::array<std::uint8_t, 8> plant_edible{};   // normalized 0..255
 
     std::int32_t body_x = 0;
     std::int32_t body_y = 0;
@@ -61,6 +64,13 @@ struct Sensors {
 // supplied World or does not reference a 3x3 body.
 bool gather_sensors(
     const World& world, const Organism& self, Sensors& out,
+    const PhysiologyTuning& tuning = kDefaultPhysiologyTuning);
+
+// Flora-aware overload. Fills plant_present/plant_edible from the selected
+// plant segment in each probe cell. The World-only overload above leaves both
+// arrays zero, preserving standalone callers and historical behavior.
+bool gather_sensors(
+    const Simulation& simulation, const Organism& self, Sensors& out,
     const PhysiologyTuning& tuning = kDefaultPhysiologyTuning);
 
 } // namespace nw

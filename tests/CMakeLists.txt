@@ -18,6 +18,7 @@ add_executable(nw_tests
     test_plant_eat.cpp
     test_plant_growth.cpp
     test_plant_registry.cpp
+    test_plant_sensors.cpp
     test_rng.cpp
     test_sensors.cpp
     test_simulation.cpp

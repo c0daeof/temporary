@@ -15,8 +15,8 @@ registry, initial spawn, preflight and static Viewer) принята. Phase 1.2.
 panel) и Phase 1.2.2.4 (capture/evidence/documentation) приняты, включая
 подтверждённую владельцем Windows Runtime проверку 1.2.2.4. Phase 1.2.3.1
 (Flora update + Growth/Regeneration) принята. Phase 1.2.3.2 (Plant Eat +
-Uniform counter) реализована и ожидает review; commit для Phase 1.2 не
-создавался. Phase 1.2.3.3 не начата.
+Uniform counter) принята. Phase 1.2.3.3 (Plant Sensors) реализована и ожидает
+review; commit для Phase 1.2 не создавался. Phase 1.2.4 не начата.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
@@ -1783,9 +1783,9 @@ categories, eating model, capacities) больше не открыты: они �
 Численные значения Species A/B, Bite250, Growth/Regeneration и suitability
 thresholds синхронизированы и FROZEN. Открытые вопросы §15 не меняют эти
 значения. Phase 1.1 принята; Phase 1.2.1 принята. Phase 1.2.2.1–1.2.2.4
-приняты, включая Windows Runtime 1.2.2.4. Phase 1.2.3.1 принята; Phase 1.2.3.2
-реализована и ожидает review. Phase 1.2.3.3 не начинать до отдельного
-подтверждения.
+приняты, включая Windows Runtime 1.2.2.4. Phase 1.2.3.1–1.2.3.2 приняты;
+Phase 1.2.3.3 реализована и ожидает review. Phase 1.2.4 не начинать до
+отдельного подтверждения.
 
 ## 18. Phase 1.2.1 implementation status
 
@@ -1866,5 +1866,20 @@ were not part of 1.2.3.1.
   effects;
 - real `--capture-eat` evidence under `evidence/stage-05-b/phase-1.2.3.2/`.
 
-Subphase awaiting review. Plant sensors, Snapshot v3, fungi, seeds, reproduction
-and Phase 1.2.3.3 are not implemented.
+Phase 1.2.3.2 принята. Plant sensors were not part of 1.2.3.2.
+
+## 22. Phase 1.2.3.3 implementation status
+
+Реализовано в Core:
+
+- `Sensors::plant_present[8]` and `Sensors::plant_edible[8]`;
+- Flora-aware `gather_sensors(Simulation, ...)`, while the World-only overload
+  leaves plant channels zero;
+- exact 0..255 edible normalization using frozen species capacity, with
+  `max_available == 0` guarded before division;
+- schema3 neural encoding channels 64..71 (present) and 72..79 (edible);
+- Viewer Plant Sensors table with raw values and encoded schema3 values;
+- `--capture-sensors` evidence under `evidence/stage-05-b/phase-1.2.3.3/`.
+
+Subphase awaiting review. Snapshot v3, fungi, seeds, reproduction and
+Phase 1.2.4 are not implemented.

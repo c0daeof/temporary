@@ -162,6 +162,11 @@ Core получил минимальную перегрузку `SimulationSessi
   переносимая масса, исполненные тики за кадр, `state_hash`. Все значения
   читаются из публичного Core API. Food на карте окрашивается по реальной
   freshness (зелёный → коричневый), без фиктивных анимаций.
+- **PLANT SENSORS**: read-only таблица для выбранного организма при активной
+  schema3: направления `kSensorDirections`, `plant_present`, `plant_edible`
+  (0..255), encoded present/edible schema3 `NeuralInputs` (0..256). Для
+  schema 1/2 честно показывается, что каналы 64–79 неактивны; значения не
+  вычисляются Desktop-кодом.
 - **ENVIRONMENT**: read-only секция после `SIMULATION`, показывает поля
   `Environment` из `Simulation::environment()` на текущем тике:
   `Day phase` (`0..999 / 1000`), `Temperature` (точное значение
@@ -191,6 +196,7 @@ cmake --build --preset linux-native-desktop-deps
 --capture-environment D Phase 1.2.2 Environment capture into D
 --capture-flora D Phase 1.2.3.1 Growth capture into D
 --capture-eat D   Phase 1.2.3.2 Plant Eat capture into D
+--capture-sensors D Phase 1.2.3.3 Plant Sensors capture into D
 --help             справка
 ```
 
@@ -331,4 +337,19 @@ SDL_VIDEODRIVER=offscreen ./build/linux-native-desktop-deps/desktop/neuralworld_
 ```sh
 ./build/linux-native-desktop-deps/desktop/neuralworld_desktop \
   --capture-eat evidence/stage-05-b/phase-1.2.3.2
+```
+
+Снимки Stage 05-B Phase 1.2.3.3 (Plant Sensors) лежат в
+`evidence/stage-05-b/phase-1.2.3.3/`:
+
+- `01_sensors_no_plant.bmp` — все plant-каналы нулевые;
+- `02_sensors_root.bmp` — живой Root: present=1, edible=0;
+- `03_sensors_edible.bmp` — Stem/Leaf: present=1, edible=255;
+- `README.md` — команда, seed, ticks, значения Sensors/NeuralInputs и checksums.
+
+Команда воспроизведения Sensors-серии:
+
+```sh
+./build/linux-native-desktop-deps/desktop/neuralworld_desktop \
+  --capture-sensors evidence/stage-05-b/phase-1.2.3.3
 ```

@@ -1410,7 +1410,7 @@ Status Simulation::tick(Controller& controller) {
         if (slot.state != SlotState::Active || !slot.organism.phys.alive) {
             continue;
         }
-        if (!gather_sensors(world_, slot.organism, sensors[i], tuning_)) {
+        if (!gather_sensors(*this, slot.organism, sensors[i], tuning_)) {
             return Status::error(ErrorCode::InvalidArgument,
                                  "failed to gather sensors");
         }

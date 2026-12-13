@@ -112,6 +112,15 @@ void encode_sensors(const Sensors& sensors, NeuralInputs& out) noexcept {
     const std::uint32_t normalized = (freshness * 256U + 127U) / 255U;
     out.values[56 + direction] = static_cast<NeuralValue>(
         normalized > kQ8One ? kQ8One : normalized);
+    out.values[64 + direction] =
+        sensors.plant_present[direction] != 0 ? kQ8One : 0;
+    const std::uint64_t edible =
+        static_cast<std::uint64_t>(sensors.plant_edible[direction]) *
+            256ULL +
+        127ULL;
+    const std::uint64_t encoded = edible / 255ULL;
+    out.values[72 + direction] = static_cast<NeuralValue>(
+        encoded > 256ULL ? 256ULL : encoded);
   }
 }
 

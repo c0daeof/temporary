@@ -15,6 +15,9 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 
+#include "neuralworld/neural_io.h"
+#include "neuralworld/sensors.h"
+
 #include "sim_runner.h"
 #include "world_view.h"
 
@@ -434,6 +437,59 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                     std::to_string(environment.precipitation_milli) +
                         " / 1000");
 
+    if (has_selection) {
+        const nw::Organism* sensor_organism = simulation.organism(selected);
+        if (sensor_organism != nullptr && sensor_organism->phys.alive) {
+            ImGui::Spacing();
+            ImGui::TextDisabled("PLANT SENSORS (selected organism)");
+            const nw::Network* sensor_network = runner.network(selected);
+            if (sensor_network == nullptr) {
+                ImGui::TextDisabled(
+                    "No bound network: schema3 plant channels are inactive.");
+            } else if (sensor_network->input_schema_version() != 3) {
+                ImGui::TextDisabled(
+                    "Plant channels 64-79 are inactive for schema %u.",
+                    sensor_network->input_schema_version());
+            } else {
+                nw::Sensors sensors{};
+                if (!nw::gather_sensors(simulation, *sensor_organism, sensors,
+                                        simulation.physiology_tuning())) {
+                    ImGui::TextDisabled("Sensors unavailable.");
+                } else {
+                    nw::NeuralInputs encoded{};
+                    nw::encode_sensors(sensors, encoded);
+                    if (ImGui::BeginTable("##plant_sensors", 5,
+                                          ImGuiTableFlags_Borders |
+                                              ImGuiTableFlags_RowBg |
+                                              ImGuiTableFlags_SizingFixedFit)) {
+                        ImGui::TableSetupColumn("Dir");
+                        ImGui::TableSetupColumn("Present");
+                        ImGui::TableSetupColumn("Edible");
+                        ImGui::TableSetupColumn("NPres");
+                        ImGui::TableSetupColumn("NEdible");
+                        ImGui::TableHeadersRow();
+                        for (std::size_t i = 0;
+                             i < nw::kSensorDirections.size(); ++i) {
+                            ImGui::TableNextRow();
+                            ImGui::TableNextColumn();
+                            ImGui::TextUnformatted(
+                                move_dir_name(nw::kSensorDirections[i]));
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%u", sensors.plant_present[i]);
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%u", sensors.plant_edible[i]);
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%d", encoded.values[64 + i]);
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%d", encoded.values[72 + i]);
+                        }
+                        ImGui::EndTable();
+                    }
+                }
+            }
+        }
+    }
+
     ImGui::TextDisabled("SNAPSHOT");
     const nw::desktop::SimulationRunner::SnapshotDiagnostics snapshot =
         runner.snapshot_diagnostics();
@@ -591,6 +647,7 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                             organism->uniform_attempt_counter);
                 ImGui::Text("Last intent: %s",
                             move_dir_name(organism->intent));
+
                 ImGui::Text("Inventory: %zu / %d",
                             organism->inventory.size(),
                             static_cast<int>(nw::kInventoryCapacity));
@@ -904,6 +961,7 @@ struct CaptureOptions {
     bool environment_scenario = false;
     bool flora_scenario = false;
     bool eat_scenario = false;
+    bool sensors_scenario = false;
     std::string directory;
 };
 
@@ -939,6 +997,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.environment_scenario = false;
             out.capture.flora_scenario = false;
             out.capture.eat_scenario = false;
+            out.capture.sensors_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -950,6 +1009,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.environment_scenario = false;
             out.capture.flora_scenario = false;
             out.capture.eat_scenario = false;
+            out.capture.sensors_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -961,6 +1021,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.environment_scenario = false;
             out.capture.flora_scenario = false;
             out.capture.eat_scenario = false;
+            out.capture.sensors_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -972,6 +1033,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.environment_scenario = false;
             out.capture.flora_scenario = false;
             out.capture.eat_scenario = false;
+            out.capture.sensors_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -983,6 +1045,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.environment_scenario = true;
             out.capture.flora_scenario = false;
             out.capture.eat_scenario = false;
+            out.capture.sensors_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -994,6 +1057,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.environment_scenario = false;
             out.capture.flora_scenario = true;
             out.capture.eat_scenario = false;
+            out.capture.sensors_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -1005,6 +1069,19 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.environment_scenario = false;
             out.capture.flora_scenario = false;
             out.capture.eat_scenario = true;
+            out.capture.sensors_scenario = false;
+            out.capture.directory = argv[++i];
+            continue;
+        }
+        if (argument == "--capture-sensors" && i + 1 < argc) {
+            out.capture.enabled = true;
+            out.capture.carry_scenario = false;
+            out.capture.physiology_scenario = false;
+            out.capture.plant_scenario = false;
+            out.capture.environment_scenario = false;
+            out.capture.flora_scenario = false;
+            out.capture.eat_scenario = false;
+            out.capture.sensors_scenario = true;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -1039,7 +1116,8 @@ int main(int argc, char** argv) {
                      "[--capture DIR] [--capture-carry DIR] "
                      "[--capture-physiology DIR] [--capture-plants DIR] "
                      "[--capture-environment DIR] [--capture-flora DIR] "
-                     "[--capture-eat DIR] [--help]\n");
+                     "[--capture-eat DIR] [--capture-sensors DIR] "
+                     "[--help]\n");
         return 2;
     }
     if (command_line.show_help) {
@@ -1057,6 +1135,8 @@ int main(int argc, char** argv) {
                     "  --capture-flora D      Phase 1.2.3.1 Growth capture "
                     "into D\n"
                     "  --capture-eat D        Phase 1.2.3.2 Eat capture into D\n"
+                    "  --capture-sensors D    Phase 1.2.3.3 Plant Sensors capture "
+                    "into D\n"
                     "  --help            show this help\n");
         return 0;
     }
@@ -1812,6 +1892,205 @@ int main(int argc, char** argv) {
             }
 
             (void)initial_hash;
+            return 0;
+        }
+
+        if (command_line.capture.enabled &&
+            command_line.capture.sensors_scenario) {
+            std::error_code directory_error;
+            std::filesystem::create_directories(
+                command_line.capture.directory, directory_error);
+            if (directory_error) {
+                std::fprintf(stderr, "cannot create capture directory: %s\n",
+                             directory_error.message().c_str());
+                return 1;
+            }
+            const std::string prefix = command_line.capture.directory + "/";
+
+            struct ProbeDirection {
+                nw::MoveDir dir;
+                int dx;
+                int dy;
+            };
+            constexpr ProbeDirection kProbeDirections[] = {
+                {nw::MoveDir::E, 1, 0}, {nw::MoveDir::W, -1, 0},
+                {nw::MoveDir::S, 0, 1}, {nw::MoveDir::N, 0, -1},
+                {nw::MoveDir::NE, 1, -1}, {nw::MoveDir::SE, 1, 1},
+                {nw::MoveDir::SW, -1, 1}, {nw::MoveDir::NW, -1, -1},
+            };
+            nw::OrganismId actor{};
+            const nw::Body* actor_body = nullptr;
+            int probe_x = 0;
+            int probe_y = 0;
+            const nw::World& capture_world = runner.simulation().world();
+            for (const nw::OrganismId id : runner.organism_ids()) {
+                const nw::Organism* organism = runner.simulation().organism(id);
+                if (organism == nullptr || !organism->phys.alive) {
+                    continue;
+                }
+                const nw::Body* body = capture_world.body(organism->body);
+                if (body == nullptr) {
+                    continue;
+                }
+                for (const ProbeDirection& direction : kProbeDirections) {
+                    const int x = body->x + 1 + 2 * direction.dx;
+                    const int y = body->y + 1 + 2 * direction.dy;
+                    if (!capture_world.in_bounds(x, y) ||
+                        capture_world.cell(x, y) != nw::CellType::Empty ||
+                        capture_world.body_at(x, y, nullptr) ||
+                        capture_world.item_at(x, y, nullptr) ||
+                        capture_world.flora_ref(x, y) != 0xFFFFU) {
+                        continue;
+                    }
+                    actor = id;
+                    actor_body = body;
+                    probe_x = x;
+                    probe_y = y;
+                    break;
+                }
+                if (actor_body != nullptr) {
+                    break;
+                }
+            }
+            if (actor_body == nullptr) {
+                std::fprintf(stderr, "sensor capture has no actor/probe\n");
+                return 1;
+            }
+
+            selected = actor;
+            has_selection = true;
+            has_plant_selection = false;
+            world_view.focus_on_cell(actor_body->x + 1, actor_body->y + 1,
+                                     16.0);
+            runner.set_demo_movement_enabled(false);
+            std::string binding_error;
+            if (!runner.step(binding_error)) {
+                std::fprintf(stderr, "sensor binding step failed: %s\n",
+                             binding_error.c_str());
+                return 1;
+            }
+            const nw::Network* network = runner.network(actor);
+            if (network == nullptr || network->input_schema_version() != 3) {
+                std::fprintf(stderr, "sensor capture has no schema3 network\n");
+                return 1;
+            }
+
+            auto log_sensors = [&](const char* label) {
+                const nw::Organism* organism =
+                    runner.simulation().organism(actor);
+                if (organism == nullptr) {
+                    std::printf("%s actor=missing\n", label);
+                    return;
+                }
+                nw::Sensors sensors{};
+                nw::NeuralInputs encoded{};
+                if (!nw::gather_sensors(runner.simulation(), *organism, sensors,
+                                        runner.simulation().physiology_tuning())) {
+                    std::printf("%s sensors=unavailable\n", label);
+                    return;
+                }
+                nw::encode_sensors(sensors, encoded);
+                for (std::size_t i = 0; i < nw::kSensorDirections.size(); ++i) {
+                    std::printf(
+                        "%s dir=%s present=%u edible=%u encoded_present=%d "
+                        "encoded_edible=%d\n",
+                        label, move_dir_name(nw::kSensorDirections[i]),
+                        sensors.plant_present[i], sensors.plant_edible[i],
+                        encoded.values[64 + i], encoded.values[72 + i]);
+                }
+            };
+
+            render_frame();
+            render_frame();
+            log_scene("sensors_no_plant");
+            log_sensors("sensors_no_plant");
+            if (!save_screenshot(renderer, prefix + "01_sensors_no_plant.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            nw::PlantId root_id{};
+            const std::uint32_t probe_cell = static_cast<std::uint32_t>(
+                runner.simulation().world().index_of(probe_x, probe_y));
+            if (!runner.spawn_plant(0, probe_cell, root_id).ok()) {
+                std::fprintf(stderr, "sensor root plant spawn failed\n");
+                return 1;
+            }
+            render_frame();
+            render_frame();
+            log_scene("sensors_root");
+            log_sensors("sensors_root");
+            if (!save_screenshot(renderer, prefix + "02_sensors_root.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+            if (!runner.remove_plant(root_id).ok()) {
+                std::fprintf(stderr, "sensor root plant remove failed\n");
+                return 1;
+            }
+
+            nw::PlantId edible_id{};
+            const nw::World& world = runner.simulation().world();
+            bool edible_found = false;
+            for (int dy = -1; dy <= 1 && !edible_found; ++dy) {
+                for (int dx = -1; dx <= 1 && !edible_found; ++dx) {
+                    if (dx == 0 && dy == 0) {
+                        continue;
+                    }
+                    const int ax = probe_x + dx;
+                    const int ay = probe_y + dy;
+                    if (!world.in_bounds(ax, ay) ||
+                        world.cell(ax, ay) != nw::CellType::Empty ||
+                        world.body_at(ax, ay, nullptr) ||
+                        world.item_at(ax, ay, nullptr) ||
+                        world.flora_ref(ax, ay) != 0xFFFFU) {
+                        continue;
+                    }
+                    nw::PlantId candidate{};
+                    const std::uint32_t anchor = static_cast<std::uint32_t>(
+                        world.index_of(ax, ay));
+                    if (!runner.spawn_plant(0, anchor, candidate).ok()) {
+                        continue;
+                    }
+                    const nw::Plant* candidate_plant =
+                        runner.simulation().plant(candidate);
+                    bool has_edible = false;
+                    if (candidate_plant != nullptr) {
+                        for (std::uint8_t i = 0;
+                             i < candidate_plant->segment_count; ++i) {
+                            if (candidate_plant->segments[i].cell_index ==
+                                    probe_cell &&
+                                candidate_plant->segments[i].kind !=
+                                    nw::PlantSegmentKind::Root) {
+                                has_edible = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (has_edible) {
+                        edible_id = candidate;
+                        edible_found = true;
+                        break;
+                    }
+                    (void)runner.remove_plant(candidate);
+                }
+            }
+            if (!edible_found) {
+                std::fprintf(stderr, "sensor edible plant setup failed\n");
+                return 1;
+            }
+            render_frame();
+            render_frame();
+            log_scene("sensors_edible");
+            log_sensors("sensors_edible");
+            if (!save_screenshot(renderer, prefix + "03_sensors_edible.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+            (void)edible_id;
             return 0;
         }
 

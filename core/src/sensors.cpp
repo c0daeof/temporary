@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 
+#include "neuralworld/simulation.h"
 #include "neuralworld/world.h"
 
 namespace nw {
@@ -125,6 +126,73 @@ bool gather_sensors(const World& world, const Organism& self, Sensors& out,
     out.supported =
         (below_left && below_mid && below_right) ? static_cast<std::uint8_t>(1)
                                                  : static_cast<std::uint8_t>(0);
+    return true;
+}
+
+bool gather_sensors(const Simulation& simulation, const Organism& self,
+                    Sensors& out, const PhysiologyTuning& tuning) {
+    if (!gather_sensors(simulation.world(), self, out, tuning)) {
+        return false;
+    }
+    const World& world = simulation.world();
+    const Body* body = world.body(self.body);
+    if (body == nullptr) {
+        return false;
+    }
+    const int cx = body->x + 1;
+    const int cy = body->y + 1;
+    const FloraTuning& flora = simulation.flora_tuning();
+    for (std::size_t i = 0; i < kSensorDirections.size(); ++i) {
+        const DirectionVector vector = kDirectionVectors[i];
+        const int px = cx + 2 * vector.dx;
+        const int py = cy + 2 * vector.dy;
+        if (!world.in_bounds(px, py)) {
+            continue;
+        }
+        const std::uint32_t cell = static_cast<std::uint32_t>(
+            world.index_of(px, py));
+        const Plant* plant = simulation.plant_at_cell(cell);
+        if (plant == nullptr) {
+            continue;
+        }
+        const std::uint16_t ref = world.flora_ref(px, py);
+        if (ref > 0x00FFU) {
+            continue;
+        }
+        const std::uint8_t segment_index =
+            static_cast<std::uint8_t>(ref % nw::kMaxPlantSegments);
+        if (segment_index >= plant->segment_count) {
+            continue;
+        }
+        const PlantSegment& segment = plant->segments[segment_index];
+        if (segment.cell_index != cell) {
+            continue;
+        }
+        out.plant_present[i] = 1;
+        if (plant->species >= flora.species_count) {
+            continue;
+        }
+        const FloraSpeciesTuning& species = flora.species[plant->species];
+        const std::int32_t max_available =
+            species.max_segment_tissue_milli;
+        if (segment.kind == PlantSegmentKind::Root ||
+            segment.remaining_tissue_milli == 0 ||
+            max_available <= 0) {
+            continue;
+        }
+        const std::int64_t available = std::min<std::int64_t>(
+            plant->biomass_milli, segment.remaining_tissue_milli);
+        if (available <= 0) {
+            continue;
+        }
+        const std::uint64_t max_u =
+            static_cast<std::uint64_t>(max_available);
+        const std::uint64_t rounded =
+            static_cast<std::uint64_t>(available) * 255U + max_u / 2U;
+        const std::uint64_t value = rounded / max_u;
+        out.plant_edible[i] = static_cast<std::uint8_t>(
+            value > 255ULL ? 255ULL : value);
+    }
     return true;
 }
 
