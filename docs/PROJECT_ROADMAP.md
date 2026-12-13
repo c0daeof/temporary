@@ -147,9 +147,9 @@ baselines; Phase 0.2 фиксирует target list только для раст
 registry, initial spawn, preflight, static Viewer) принята. Phase 1.2.2.1–1.2.2.3
 (Environment derivation, Simulation query, Viewer panel) и Phase 1.2.2.4
 (capture/evidence/documentation) приняты, включая Windows Runtime 1.2.2.4.
-Phase 1.2.3.1 (Flora update + Growth/Regeneration) реализована и ожидает
-review. Phase 1.2.3.2 не начата; остальные открытые tuning-значения не меняют
-утверждённые.
+Phase 1.2.3.1 (Flora update + Growth/Regeneration) принята. Phase 1.2.3.2
+(Plant Eat + Uniform counter) реализована и ожидает review. Phase 1.2.3.3 не
+начата; остальные открытые tuning-значения не меняют утверждённые.
 
 ### Stage 06. Генетика и размножение
 Генетические элементы с ID, симметричное скрещивание, уникальные и совпадающие гены, мутации, совместимость, активное спаривание, яйца, взросление, старение и смерть.

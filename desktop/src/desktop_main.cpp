@@ -556,7 +556,7 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
             ImGui::EndDisabled();
         }
     }
-    ImGui::TextDisabled("Growth/Regeneration active; Plant Eat not implemented.");
+    ImGui::TextDisabled("Growth/Regeneration and Plant Eat active; sensors/Snapshot v3 not implemented.");
 
     ImGui::Spacing();
     ImGui::Separator();
@@ -587,6 +587,8 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                 ImGui::Text("Age: %llu ticks",
                             static_cast<unsigned long long>(
                                 organism->phys.age_ticks));
+                ImGui::Text("Uniform attempts: %u",
+                            organism->uniform_attempt_counter);
                 ImGui::Text("Last intent: %s",
                             move_dir_name(organism->intent));
                 ImGui::Text("Inventory: %zu / %d",
@@ -901,6 +903,7 @@ struct CaptureOptions {
     bool plant_scenario = false;
     bool environment_scenario = false;
     bool flora_scenario = false;
+    bool eat_scenario = false;
     std::string directory;
 };
 
@@ -935,6 +938,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.plant_scenario = false;
             out.capture.environment_scenario = false;
             out.capture.flora_scenario = false;
+            out.capture.eat_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -945,6 +949,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.plant_scenario = false;
             out.capture.environment_scenario = false;
             out.capture.flora_scenario = false;
+            out.capture.eat_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -955,6 +960,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.plant_scenario = false;
             out.capture.environment_scenario = false;
             out.capture.flora_scenario = false;
+            out.capture.eat_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -965,6 +971,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.plant_scenario = true;
             out.capture.environment_scenario = false;
             out.capture.flora_scenario = false;
+            out.capture.eat_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -975,6 +982,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.plant_scenario = false;
             out.capture.environment_scenario = true;
             out.capture.flora_scenario = false;
+            out.capture.eat_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -985,6 +993,18 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.plant_scenario = false;
             out.capture.environment_scenario = false;
             out.capture.flora_scenario = true;
+            out.capture.eat_scenario = false;
+            out.capture.directory = argv[++i];
+            continue;
+        }
+        if (argument == "--capture-eat" && i + 1 < argc) {
+            out.capture.enabled = true;
+            out.capture.carry_scenario = false;
+            out.capture.physiology_scenario = false;
+            out.capture.plant_scenario = false;
+            out.capture.environment_scenario = false;
+            out.capture.flora_scenario = false;
+            out.capture.eat_scenario = true;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -1019,7 +1039,7 @@ int main(int argc, char** argv) {
                      "[--capture DIR] [--capture-carry DIR] "
                      "[--capture-physiology DIR] [--capture-plants DIR] "
                      "[--capture-environment DIR] [--capture-flora DIR] "
-                     "[--help]\n");
+                     "[--capture-eat DIR] [--help]\n");
         return 2;
     }
     if (command_line.show_help) {
@@ -1036,6 +1056,7 @@ int main(int argc, char** argv) {
                     "capture into D\n"
                     "  --capture-flora D      Phase 1.2.3.1 Growth capture "
                     "into D\n"
+                    "  --capture-eat D        Phase 1.2.3.2 Eat capture into D\n"
                     "  --help            show this help\n");
         return 0;
     }
@@ -1791,6 +1812,225 @@ int main(int argc, char** argv) {
             }
 
             (void)initial_hash;
+            return 0;
+        }
+
+        if (command_line.capture.enabled &&
+            command_line.capture.eat_scenario) {
+            std::error_code directory_error;
+            std::filesystem::create_directories(
+                command_line.capture.directory, directory_error);
+            if (directory_error) {
+                std::fprintf(stderr, "cannot create capture directory: %s\n",
+                             directory_error.message().c_str());
+                return 1;
+            }
+            const std::string prefix = command_line.capture.directory + "/";
+
+            struct ProbeDirection {
+                nw::MoveDir dir;
+                int dx;
+                int dy;
+            };
+            constexpr ProbeDirection kProbeDirections[] = {
+                {nw::MoveDir::E, 1, 0}, {nw::MoveDir::W, -1, 0},
+                {nw::MoveDir::S, 0, 1}, {nw::MoveDir::N, 0, -1},
+                {nw::MoveDir::NE, 1, -1}, {nw::MoveDir::SE, 1, 1},
+                {nw::MoveDir::SW, -1, 1}, {nw::MoveDir::NW, -1, -1},
+            };
+            nw::OrganismId actor{};
+            const nw::Body* actor_body = nullptr;
+            nw::MoveDir eat_dir = nw::MoveDir::None;
+            int probe_x = 0;
+            int probe_y = 0;
+            const nw::World& capture_world = runner.simulation().world();
+            for (const nw::OrganismId id : runner.organism_ids()) {
+                const nw::Organism* organism = runner.simulation().organism(id);
+                if (organism == nullptr || !organism->phys.alive) {
+                    continue;
+                }
+                const nw::Body* body = capture_world.body(organism->body);
+                if (body == nullptr) {
+                    continue;
+                }
+                for (const ProbeDirection& candidate : kProbeDirections) {
+                    const int x = body->x + 1 + 2 * candidate.dx;
+                    const int y = body->y + 1 + 2 * candidate.dy;
+                    if (!capture_world.in_bounds(x, y) ||
+                        capture_world.cell(x, y) != nw::CellType::Empty ||
+                        capture_world.body_at(x, y, nullptr) ||
+                        capture_world.item_at(x, y, nullptr) ||
+                        capture_world.flora_ref(x, y) != 0xFFFFU) {
+                        continue;
+                    }
+                    actor = id;
+                    actor_body = body;
+                    eat_dir = candidate.dir;
+                    probe_x = x;
+                    probe_y = y;
+                    break;
+                }
+                if (actor_body != nullptr) {
+                    break;
+                }
+            }
+            if (actor_body == nullptr) {
+                std::fprintf(stderr, "eat capture has no organism/probe cell\n");
+                return 1;
+            }
+
+            auto step_with_eat = [&]() -> bool {
+                const nw::ActionCommand command{eat_dir, nw::ActionKind::Eat};
+                if (!runner.queue_manual_command(actor, command)) {
+                    return false;
+                }
+                std::string error;
+                if (!runner.step(error)) {
+                    std::fprintf(stderr, "eat step failed: %s\n", error.c_str());
+                    return false;
+                }
+                return true;
+            };
+
+            selected = actor;
+            has_selection = true;
+            has_plant_selection = false;
+            world_view.focus_on_cell(actor_body->x + 1, actor_body->y + 1, 16.0);
+
+            // Put the actor's counter at the parity that selects the Leaf
+            // (Root/Stem/Leaf order; edible list is Stem, Leaf). A no-plant Eat
+            // before spawning the plant increments exactly once if needed.
+            const nw::Organism* actor_state = runner.simulation().organism(actor);
+            if (actor_state == nullptr) {
+                return 1;
+            }
+            if ((static_cast<std::uint64_t>(
+                     actor_state->uniform_attempt_counter) +
+                 static_cast<std::uint64_t>(actor.slot)) %
+                    2U !=
+                1U) {
+                if (!step_with_eat()) {
+                    return 1;
+                }
+            }
+
+            nw::PlantId plant_id{};
+            const std::uint32_t probe_cell = static_cast<std::uint32_t>(
+                runner.simulation().world().index_of(probe_x, probe_y));
+            if (!runner.spawn_plant(0, probe_cell, plant_id).ok()) {
+                std::fprintf(stderr, "eat capture plant spawn failed\n");
+                return 1;
+            }
+            selected_plant = plant_id;
+            has_plant_selection = true;
+            has_selection = false;
+            world_view.focus_on_cell(probe_x, probe_y, 16.0);
+
+            auto log_eat_state = [&](const char* label) {
+                const nw::Plant* plant = runner.simulation().plant(plant_id);
+                const nw::Organism* organism =
+                    runner.simulation().organism(actor);
+                const nw::Environment environment =
+                    runner.simulation().environment();
+                if (plant == nullptr || organism == nullptr) {
+                    std::printf("%s tick=%" PRIu64 " plant=%d actor=%d\n",
+                                label, runner.simulation().tick_count(),
+                                plant != nullptr ? 1 : 0,
+                                organism != nullptr ? 1 : 0);
+                    return;
+                }
+                std::uint64_t tissue = 0;
+                for (std::uint8_t i = 0; i < plant->segment_count; ++i) {
+                    tissue += plant->segments[i].remaining_tissue_milli;
+                }
+                std::printf(
+                    "%s tick=%" PRIu64
+                    " biomass=%d tissue=%llu segments=%u age=%u "
+                    "actor_energy=%d counter=%u environment=(%d,%d)\n",
+                    label, runner.simulation().tick_count(),
+                    plant->biomass_milli,
+                    static_cast<unsigned long long>(tissue),
+                    plant->segment_count, plant->age_ticks,
+                    organism->phys.energy,
+                    organism->uniform_attempt_counter,
+                    environment.temperature_milli,
+                    environment.humidity_milli);
+            };
+
+            render_frame();
+            render_frame();
+            log_scene("eat_initial");
+            log_eat_state("eat_initial");
+            if (!save_screenshot(renderer, prefix + "01_eat_initial.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            for (int i = 0; i < 60; ++i) {
+                const nw::Plant* plant = runner.simulation().plant(plant_id);
+                if (plant == nullptr || plant->segment_count < 3 ||
+                    plant->segments[2].remaining_tissue_milli == 0) {
+                    break;
+                }
+                if (!step_with_eat()) {
+                    return 1;
+                }
+            }
+            render_frame();
+            render_frame();
+            log_scene("eat_depleted");
+            log_eat_state("eat_depleted");
+            if (!save_screenshot(renderer, prefix + "02_eat_depleted.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            // Show the actor's persistent Uniform counter and energy in the
+            // existing Selected Organism panel. This is the same actor that
+            // performed the real Eat commands through Core.
+            has_selection = true;
+            has_plant_selection = false;
+            selected = actor;
+            world_view.focus_on_cell(actor_body->x + 1, actor_body->y + 1,
+                                     16.0);
+            render_frame();
+            render_frame();
+            log_scene("eat_actor_counter");
+            log_eat_state("eat_actor_counter");
+            if (!save_screenshot(renderer, prefix + "03_eat_actor_counter.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            has_selection = false;
+            has_plant_selection = true;
+            selected_plant = plant_id;
+            world_view.focus_on_cell(probe_x, probe_y, 16.0);
+            while (runner.simulation().tick_count() < 2000) {
+                std::string error;
+                if (!runner.step(error)) {
+                    std::fprintf(stderr, "eat regrowth step failed: %s\n",
+                                 error.c_str());
+                    return 1;
+                }
+            }
+            const nw::Plant* regrown = runner.simulation().plant(plant_id);
+            if (regrown == nullptr || regrown->segment_count < 3) {
+                std::fprintf(stderr, "eat capture did not observe regrowth\n");
+                return 1;
+            }
+            render_frame();
+            render_frame();
+            log_scene("eat_regrown");
+            log_eat_state("eat_regrown");
+            if (!save_screenshot(renderer, prefix + "04_eat_regrown.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
             return 0;
         }
 

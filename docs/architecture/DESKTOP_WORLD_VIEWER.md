@@ -149,6 +149,8 @@ Core получил минимальную перегрузку `SimulationSessi
   При активном временном Move-источнике NeuralController не связывается, поэтому
   панель честно сообщает, что сеть не связана; после обычного NeuralController-
   тика показывается фактическая связанная сеть. Доступ только `const Network*`.
+- **Выбранный организм**: ID, energy/health/fatigue/age, Uniform attempt count,
+  intent, inventory и существующие параметры.
 - **Выбранное растение**: ID, species, возраст в тиках, biomass/max biomass,
   сумма tissue, derived reserve (`biomass - tissue`), damage в milli и
   composition (Root/Stem/Leaf), плюс Compact-порядок сегментов с cell/tissue.
@@ -188,6 +190,7 @@ cmake --build --preset linux-native-desktop-deps
 --capture-plants D Phase 1.2.1 static Plant capture into D
 --capture-environment D Phase 1.2.2 Environment capture into D
 --capture-flora D Phase 1.2.3.1 Growth capture into D
+--capture-eat D   Phase 1.2.3.2 Plant Eat capture into D
 --help             справка
 ```
 
@@ -309,4 +312,23 @@ SDL_VIDEODRIVER=offscreen ./build/linux-native-desktop-deps/desktop/neuralworld_
 ```sh
 ./build/linux-native-desktop-deps/desktop/neuralworld_desktop \
   --capture-flora evidence/stage-05-b/phase-1.2.3.1
+```
+
+Снимки Stage 05-B Phase 1.2.3.2 (Plant Eat/Uniform) лежат в
+`evidence/stage-05-b/phase-1.2.3.2/`:
+
+- `01_eat_initial.bmp` — tick 1, plant biomass/tissue до Eat;
+- `02_eat_depleted.bmp` — tick 48, depleted Leaf удалён Flora Update, Stem
+  остаётся;
+- `03_eat_actor_counter.bmp` — tick 48, Selected Organism panel с Uniform
+  attempts;
+- `04_eat_regrown.bmp` — tick 2000, реальная Regeneration/Growth после
+  подходящего Environment;
+- `README.md` — команда, seed, ticks, реальные значения и checksums.
+
+Команда воспроизведения Eat-серии:
+
+```sh
+./build/linux-native-desktop-deps/desktop/neuralworld_desktop \
+  --capture-eat evidence/stage-05-b/phase-1.2.3.2
 ```

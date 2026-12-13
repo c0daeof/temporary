@@ -14,8 +14,9 @@ registry, initial spawn, preflight and static Viewer) принята. Phase 1.2.
 (pure Environment derivation), 1.2.2.2 (Simulation query) и 1.2.2.3 (Viewer
 panel) и Phase 1.2.2.4 (capture/evidence/documentation) приняты, включая
 подтверждённую владельцем Windows Runtime проверку 1.2.2.4. Phase 1.2.3.1
-(Flora update + Growth/Regeneration) реализована и ожидает review; commit для
-Phase 1.2 не создавался. Phase 1.2.3.2 не начата.
+(Flora update + Growth/Regeneration) принята. Phase 1.2.3.2 (Plant Eat +
+Uniform counter) реализована и ожидает review; commit для Phase 1.2 не
+создавался. Phase 1.2.3.3 не начата.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
@@ -1782,8 +1783,9 @@ categories, eating model, capacities) больше не открыты: они �
 Численные значения Species A/B, Bite250, Growth/Regeneration и suitability
 thresholds синхронизированы и FROZEN. Открытые вопросы §15 не меняют эти
 значения. Phase 1.1 принята; Phase 1.2.1 принята. Phase 1.2.2.1–1.2.2.4
-приняты, включая Windows Runtime 1.2.2.4. Phase 1.2.3.1 реализована и ожидает
-review. Phase 1.2.3.2 не начинать до отдельного подтверждения.
+приняты, включая Windows Runtime 1.2.2.4. Phase 1.2.3.1 принята; Phase 1.2.3.2
+реализована и ожидает review. Phase 1.2.3.3 не начинать до отдельного
+подтверждения.
 
 ## 18. Phase 1.2.1 implementation status
 
@@ -1841,5 +1843,28 @@ systems or Snapshot changes.
   composition;
 - `--capture-flora` evidence at `evidence/stage-05-b/phase-1.2.3.1/`.
 
-Subphase awaiting review. Plant Eat, Uniform counter, plant sensors and
-Snapshot v3 remain not implemented. Phase 1.2.3.2 not started.
+Phase 1.2.3.1 принята. Plant Eat, Uniform counter, plant sensors and Snapshot v3
+were not part of 1.2.3.1.
+
+## 21. Phase 1.2.3.2 implementation status
+
+Реализовано в Core:
+
+- persistent `Organism::uniform_attempt_counter` (u32, initialized to zero,
+  cleared on removal, preflight rejects nonzero Free/Retired payloads);
+- Plant Eat priority: Ground Food -> Carried Food -> Plant Uniform target;
+- Uniform target list from only the plant in the probe cell, active edible
+  Stem/Leaf segments in Compact order;
+- pre-increment counter + organism Registry slot selection with `uint64_t`
+  modular arithmetic;
+- frozen Bite250, tissue/biomass mutation and nutrition formula;
+- action cost only on successful Plant Eat; zero-bite/no-op still increments the
+  counter exactly once;
+- v3 hash includes active counters; public v2 hash unchanged;
+- Snapshot v2 rejects nonzero active counters and restores counters as zero;
+- Viewer displays selected organism Uniform attempts and actual Plant Eat
+  effects;
+- real `--capture-eat` evidence under `evidence/stage-05-b/phase-1.2.3.2/`.
+
+Subphase awaiting review. Plant sensors, Snapshot v3, fungi, seeds, reproduction
+and Phase 1.2.3.3 are not implemented.

@@ -78,6 +78,13 @@ struct SimulationTestAccess {
         sim.flora_tuning_ = tuning;
     }
 
+    static void set_organism_counter(Simulation& sim, std::uint32_t slot,
+                                     std::uint32_t value) {
+        if (slot < nw::kMaxOrganisms) {
+            sim.organism_slots_[slot].organism.uniform_attempt_counter = value;
+        }
+    }
+
     static Organism* organism_slot(Simulation& sim, std::uint32_t slot) {
         if (slot >= nw::kMaxOrganisms) {
             return nullptr;

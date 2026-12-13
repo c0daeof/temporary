@@ -50,6 +50,9 @@ struct Organism {
     Physiology phys{};
     MoveDir intent = MoveDir::None;
     Inventory inventory{};
+    // Persistent per-organism Uniform selection counter. Active slots accept
+    // any value; Free/Retired payloads are canonical zero.
+    std::uint32_t uniform_attempt_counter = 0;
 };
 
 // True if all physiological ranges and the alive/dead invariant hold.

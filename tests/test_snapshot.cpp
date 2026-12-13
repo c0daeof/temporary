@@ -819,3 +819,51 @@ TEST(snapshot_noexcept_contract) {
                   "snapshot_restore must be noexcept");
     CHECK(true);
 }
+
+TEST(snapshot_v2_uniform_counter_rejection_and_zero_restore) {
+    SimulationSession source;
+    CHECK(SimulationSession::create(make_session_config(), source).ok());
+    OrganismId id{};
+    CHECK(source.spawn_in_cave(make_physiology(), id).ok());
+    CHECK(source.tick().ok());
+    Simulation& source_simulation =
+        nw::SimulationSessionTestAccess::simulation(source);
+    nw::Organism* source_organism =
+        nw::SimulationTestAccess::organism_slot(source_simulation, id.slot);
+    CHECK(source_organism != nullptr);
+    if (source_organism == nullptr) {
+        return;
+    }
+    source_organism->uniform_attempt_counter = 1;
+
+    CaptureSink rejected;
+    nw::SnapshotSink rejected_out{};
+    rejected_out.context = &rejected;
+    rejected_out.write = &CaptureSink::write;
+    CHECK(nw::snapshot_write(source, rejected_out) ==
+          SnapshotError::SchemaMismatch);
+    CHECK_EQ(rejected.calls, 0U);
+
+    source_organism->uniform_attempt_counter = 0;
+    CaptureSink sink;
+    CHECK(snapshot_ok(source, sink));
+
+    SimulationSession target;
+    CHECK(SimulationSession::create(make_session_config(), target).ok());
+    BytesSource input;
+    input.bytes = sink.bytes;
+    nw::SnapshotSource source_input{};
+    source_input.context = &input;
+    source_input.read = &BytesSource::read;
+    source_input.rewind = &BytesSource::rewind;
+    source_input.size = &BytesSource::size;
+    CHECK(nw::snapshot_restore(source_input, target) == SnapshotError::None);
+    Simulation& target_simulation =
+        nw::SimulationSessionTestAccess::simulation(target);
+    const nw::Organism* target_organism =
+        nw::SimulationTestAccess::organism_slot(target_simulation, id.slot);
+    CHECK(target_organism != nullptr);
+    if (target_organism != nullptr) {
+        CHECK_EQ(target_organism->uniform_attempt_counter, 0U);
+    }
+}

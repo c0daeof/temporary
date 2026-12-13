@@ -999,6 +999,11 @@ Status Simulation::move_phase(
     for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
         const OrganismSlot& slot = organism_slots_[i];
         if (slot.state != SlotState::Active) {
+            if (slot.organism.uniform_attempt_counter != 0) {
+                return Status::error(
+                    ErrorCode::InvalidArgument,
+                    "inactive organism counter must be zero");
+            }
             continue;
         }
         const Organism& organism = slot.organism;
@@ -1357,6 +1362,11 @@ Status Simulation::tick(Controller& controller) {
     for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
         const OrganismSlot& slot = organism_slots_[i];
         if (slot.state != SlotState::Active) {
+            if (slot.organism.uniform_attempt_counter != 0) {
+                return Status::error(
+                    ErrorCode::InvalidArgument,
+                    "inactive organism counter must be zero");
+            }
             continue;
         }
         const Organism& organism = slot.organism;
@@ -1481,17 +1491,20 @@ Status Simulation::tick(Controller& controller) {
         const int ty = has_direction ? body->y + 1 + 2 * dy : 0;
 
         if (action == ActionKind::Eat) {
-            ItemId target{};
-            bool found_food = false;
-            if (has_direction && world_.item_at(tx, ty, &target)) {
-                const Item* item = world_.item(target);
-                if (item != nullptr && is_food(*item)) {
-                    found_food = true;
+            const std::uint32_t counter_before =
+                organism.uniform_attempt_counter;
+            bool consumed = false;
+
+            // Ground Food has priority over carried Food.
+            ItemId item_target{};
+            bool carried_food = false;
+            if (has_direction && world_.item_at(tx, ty, &item_target)) {
+                const Item* item = world_.item(item_target);
+                if (item == nullptr || !is_food(*item)) {
+                    item_target = ItemId{};
                 }
             }
-
-            bool carried_food = false;
-            if (!found_food) {
+            if (!item_target.is_valid()) {
                 for (const ItemId& id : organism.inventory.slots()) {
                     if (!id.is_valid()) {
                         continue;
@@ -1499,53 +1512,152 @@ Status Simulation::tick(Controller& controller) {
                     const Item* item = world_.item(id);
                     if (item != nullptr && is_food(*item) &&
                         world_.item_is_carried(id)) {
-                        target = id;
+                        item_target = id;
                         carried_food = true;
-                        found_food = true;
                         break;
                     }
                 }
             }
-            if (!found_food) {
-                continue;
+
+            if (item_target.is_valid()) {
+                const Item* item = world_.item(item_target);
+                if (item != nullptr && is_food(*item)) {
+                    const std::int64_t nutrition =
+                        static_cast<std::int64_t>(item->value.unit_nutrition) *
+                        static_cast<std::int64_t>(item->value.freshness) /
+                        1000;
+                    const std::int64_t energy =
+                        static_cast<std::int64_t>(organism.phys.energy) +
+                        nutrition;
+                    organism.phys.energy =
+                        static_cast<Milli>(std::min<std::int64_t>(
+                            energy, organism.phys.max_energy));
+
+                    ItemValue value = item->value;
+                    if (value.quantity > 0) {
+                        --value.quantity;
+                    }
+                    if (value.quantity == 0) {
+                        if (carried_food) {
+                            (void)organism.inventory.remove(item_target);
+                        } else {
+                            ground_occupancy_changed = true;
+                        }
+                        const Status remove_status =
+                            world_.remove_item_deferred(item_target);
+                        if (!remove_status.ok()) {
+                            return remove_status;
+                        }
+                    } else {
+                        const Status update_status =
+                            world_.update_item(item_target, value);
+                        if (!update_status.ok()) {
+                            return update_status;
+                        }
+                    }
+                    consumed = true;
+                }
             }
 
-            const Item* item = world_.item(target);
-            if (item == nullptr) {
-                continue;
-            }
-            const std::int64_t nutrition =
-                static_cast<std::int64_t>(item->value.unit_nutrition) *
-                static_cast<std::int64_t>(item->value.freshness) / 1000;
-            const std::int64_t energy =
-                static_cast<std::int64_t>(organism.phys.energy) + nutrition;
-            organism.phys.energy = static_cast<Milli>(std::min<std::int64_t>(
-                energy, organism.phys.max_energy));
+            // Plant Eat is attempted only if no Item-food was consumed.
+            if (!consumed && has_direction && world_.in_bounds(tx, ty)) {
+                const std::uint32_t probe_cell = static_cast<std::uint32_t>(
+                    world_.index_of(tx, ty));
+                const Plant* probe_plant = plant_at_cell(probe_cell);
+                if (probe_plant != nullptr) {
+                    std::array<std::uint8_t, nw::kMaxPlantSegments> edible{};
+                    std::uint8_t edible_count = 0;
+                    const std::int64_t plant_biomass =
+                        static_cast<std::int64_t>(probe_plant->biomass_milli);
+                    for (std::uint8_t segment_index = 0;
+                         segment_index < probe_plant->segment_count;
+                         ++segment_index) {
+                        const PlantSegment& segment =
+                            probe_plant->segments[segment_index];
+                        if (segment.kind == PlantSegmentKind::Root ||
+                            segment.remaining_tissue_milli == 0) {
+                            continue;
+                        }
+                        const std::int64_t available = std::min<std::int64_t>(
+                            plant_biomass,
+                            static_cast<std::int64_t>(
+                                segment.remaining_tissue_milli));
+                        if (available <= 0) {
+                            continue;
+                        }
+                        edible[edible_count++] = segment_index;
+                    }
 
-            ItemValue value = item->value;
-            if (value.quantity > 0) {
-                --value.quantity;
+                    if (edible_count != 0) {
+                        const std::uint64_t target_index =
+                            (static_cast<std::uint64_t>(counter_before) +
+                             static_cast<std::uint64_t>(organism.id.slot)) %
+                            static_cast<std::uint64_t>(edible_count);
+                        const std::uint8_t segment_index =
+                            edible[static_cast<std::size_t>(target_index)];
+
+                        // Re-resolve the overlay reference immediately before
+                        // mutating the Plant.
+                        const std::uint16_t ref =
+                            world_.flora_ref(tx, ty);
+                        if (ref <= 0x00FFU) {
+                            const std::uint32_t plant_slot =
+                                ref / nw::kMaxPlantSegments;
+                            Plant* plant = &plant_slots_[plant_slot];
+                            if (plant != nullptr &&
+                                plant->state == PlantState::Active &&
+                                segment_index < plant->segment_count) {
+                                PlantSegment& segment =
+                                    plant->segments[segment_index];
+                                const std::int64_t available =
+                                    std::min<std::int64_t>(
+                                        plant->biomass_milli,
+                                        segment.remaining_tissue_milli);
+                                if (segment.kind != PlantSegmentKind::Root &&
+                                    segment.remaining_tissue_milli != 0 &&
+                                    available > 0) {
+                                    const std::int64_t bite =
+                                        std::min<std::int64_t>(
+                                            kPlantBiteBiomassMilli,
+                                            available);
+                                    plant->biomass_milli =
+                                        static_cast<Milli>(
+                                            plant->biomass_milli - bite);
+                                    segment.remaining_tissue_milli =
+                                        static_cast<std::uint16_t>(
+                                            segment.remaining_tissue_milli -
+                                            bite);
+                                    const FloraSpeciesTuning& species =
+                                        flora_tuning_.species[plant->species];
+                                    const Milli nutrition = milli_mul_div(
+                                        static_cast<Milli>(bite),
+                                        species
+                                            .nutrition_per_1000_biomass_milli,
+                                        1000);
+                                    const std::int64_t energy =
+                                        static_cast<std::int64_t>(
+                                            organism.phys.energy) +
+                                        nutrition;
+                                    organism.phys.energy =
+                                        static_cast<Milli>(
+                                            std::min<std::int64_t>(
+                                                energy,
+                                                organism.phys.max_energy));
+                                    consumed = true;
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            if (value.quantity == 0) {
-                if (carried_food) {
-                    (void)organism.inventory.remove(target);
-                } else {
-                    ground_occupancy_changed = true;
-                }
-                const Status remove_status =
-                    world_.remove_item_deferred(target);
-                if (!remove_status.ok()) {
-                    return remove_status;
-                }
-            } else {
-                const Status update_status =
-                    world_.update_item(target, value);
-                if (!update_status.ok()) {
-                    return update_status;
-                }
+
+            organism.uniform_attempt_counter = counter_before + 1U;
+            if (consumed) {
+                ate[i] = 1;
             }
-            ate[i] = 1;
+            continue;
         } else if (action == ActionKind::Pickup) {
+
             if (!has_direction) {
                 continue;
             }
@@ -1747,6 +1859,11 @@ std::uint64_t Simulation::state_hash_v3() const noexcept {
     // Private Phase 1.2 scaffolding. Public state_hash() remains the historical
     // v2-compatible hash until the Snapshot v3 cutover.
     std::uint64_t hash = state_hash();
+    for (const OrganismSlot& slot : organism_slots_) {
+        if (slot.state == SlotState::Active) {
+            mix_u32(hash, slot.organism.uniform_attempt_counter);
+        }
+    }
     for (const std::uint16_t ref : world_.overlay_) {
         mix_u16(hash, ref);
     }

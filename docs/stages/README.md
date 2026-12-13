@@ -17,7 +17,7 @@
 | `STAGE_04_4.md` | Pickup/Drop and carrying costs | Реализован, проверен и принят |
 | `STAGE_04_5.md` | Food Decay, Fatigue and Rest | Реализован, проверен и принят |
 | `STAGE_04_6_DESIGN.md` | Snapshot v2 | Реализован, проверен и принят |
-| `STAGE_05_DESIGN.md` | Plants, Fungi and Environment | Architecture freeze; Phase 1.2.1 accepted; Phase 1.2.2.1–1.2.2.4 accepted; Phase 1.2.3.1 implemented, review pending |
+| `STAGE_05_DESIGN.md` | Plants, Fungi and Environment | Architecture freeze; Phase 1.2.1 accepted; Phase 1.2.2.1–1.2.2.4 accepted; Phase 1.2.3.1 accepted; Phase 1.2.3.2 implemented, review pending |
 | `STAGE_05.md` | Растения и грибы | Не подготовлен |
 | `STAGE_06.md` | Генетика и размножение | Не подготовлен |
 | `STAGE_07.md` | Индивидуальное обучение и память | Не подготовлен |
@@ -78,8 +78,9 @@ registry, initial spawn, preflight and static Viewer are accepted. Phase 1.2.2.1
 pure Environment derivation, 1.2.2.2 Simulation query and 1.2.2.3 Viewer panel
 are accepted; Phase 1.2.2.4 capture/evidence/documentation is accepted, including
 owner Windows Runtime verification. Phase 1.2.3.1 Flora update and
-Growth/Regeneration is implemented and awaiting review. No Phase 1.2 commit
-exists yet; Phase 1.2.3.2 is not started.
+Growth/Regeneration is accepted. Phase 1.2.3.2 Plant Eat and Uniform counter is
+implemented and awaiting review. No Phase 1.2 commit exists yet; Phase 1.2.3.3
+is not started.
 Sensors schema3 80/14, прямое поедание живой растительной ткани,
 растения/грибница как структуры, ресурсы как Items, Snapshot v3, лимиты,
 субэтапы и Viewer зафиксированы; Species A/B, Bite250, rates, thresholds,

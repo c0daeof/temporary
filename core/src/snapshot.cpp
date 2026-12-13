@@ -851,7 +851,8 @@ bool organism_is_canonical(const Organism& organism) noexcept {
         phys.max_fatigue != 100000 || phys.age_ticks != 0 || phys.alive) {
         return false;
     }
-    if (organism.intent != MoveDir::None) {
+    if (organism.intent != MoveDir::None ||
+        organism.uniform_attempt_counter != 0) {
         return false;
     }
     for (const ItemId& id : organism.inventory.slots()) {
@@ -1696,6 +1697,20 @@ bool session_representable_in_v2(const SimulationSession& session,
             SnapshotAccess::world(SnapshotAccess::simulation(session)))) {
         error = SnapshotError::SchemaMismatch;
         return false;
+    }
+
+    // Snapshot v2 has no Uniform counter field. A nonzero active counter would
+    // be silently lost, so such a state is not representable.
+    const Simulation& simulation =
+        SnapshotAccess::simulation(session);
+    for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
+        if (SnapshotAccess::organism_state(simulation, slot) ==
+                kOrganismActive &&
+            SnapshotAccess::organism(simulation, slot)
+                    .uniform_attempt_counter != 0) {
+            error = SnapshotError::SchemaMismatch;
+            return false;
+        }
     }
 
     // Items beyond the historical 128 slots cannot be serialized by v2.
