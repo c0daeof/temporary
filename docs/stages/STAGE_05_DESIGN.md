@@ -17,9 +17,9 @@ panel) и Phase 1.2.2.4 (capture/evidence/documentation) приняты, вкл�
 (Flora update + Growth/Regeneration) принята. Phase 1.2.3.2 (Plant Eat +
 Uniform counter) принята. Phase 1.2.3.3 (Plant Sensors) принята и проверена
 владельцем, включая Windows Runtime; 599 Core tests и Windows package
-подтверждены. Phase 1.2.4: **PROPOSED / AWAITING OWNER APPROVAL**; предполагаемая
-область — Snapshot v3, но точное имя и границы требуют подтверждения владельца.
-Commit для Phase 1.2 не создавался.
+подтверждены. Phase 1.2.4: **APPROVED / NOT STARTED** — официальное название
+`Stage 05-B / Phase 1.2.4 — Snapshot v3`; структура подэтапов утверждена
+владельцем. Commit для Phase 1.2 не создавался.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
@@ -1790,9 +1790,8 @@ thresholds синхронизированы и FROZEN. Открытые вопр
 значения. Phase 1.1 принята; Phase 1.2.1 принята. Phase 1.2.2.1–1.2.2.4
 приняты, включая Windows Runtime 1.2.2.4. Phase 1.2.3.1–1.2.3.3 приняты,
 включая Windows Runtime 1.2.3.3. Phase 1.2.4 имеет статус
-**PROPOSED / AWAITING OWNER APPROVAL**; предполагаемая область — Snapshot v3,
-точное имя/границы не утверждены. Phase 1.2.4 не начинать до отдельного
-подтверждения.
+**APPROVED / NOT STARTED** — `Stage 05-B / Phase 1.2.4 — Snapshot v3`;
+структура подэтапов утверждена. Реализация ещё не начата.
 
 ## 18. Phase 1.2.1 implementation status
 
@@ -1893,13 +1892,95 @@ Phase 1.2.3.3 принята и проверена владельцем, вкл�
 Plant Sensors evidence. Snapshot v3, fungi, seeds and reproduction are not
 implemented.
 
-## 23. Phase 1.2.4 status
+## 23. Phase 1.2.4 — Snapshot v3 status
 
-**PROPOSED / AWAITING OWNER APPROVAL**
+**APPROVED / NOT STARTED**
 
-Предполагаемая область — Snapshot v3, поскольку постоянное Plant state уже
-существует, а Snapshot v2 не сохраняет активные Plants, overlay, schema3
-Controller или nonzero Uniform counter. Точное имя Phase 1.2.4, её границы и
-подфазы не утверждены. Реализация Snapshot v3 не начата; v2 и v3 binary layouts
-не изменялись. Предложенное разбиение из planning audit остаётся proposal и
-требует отдельного подтверждения владельца.
+Официальное название:
+
+```text
+Stage 05-B / Phase 1.2.4 — Snapshot v3
+```
+
+### 23.1 Approved subphases
+
+- **1.2.4.1** — NWS3 container, version gate, header, directory, footer, CRC.
+- **1.2.4.2** — WORLD + ITEMS.
+- **1.2.4.3** — PLANTS + derived overlay reconstruction.
+- **1.2.4.4** — SIMULATION, tuning, seed and Uniform counter.
+- **1.2.4.5** — CONTROLLER, full serialization and transactional restore.
+- **1.2.4.6** — Evidence, documentation, no-consumer baselines and Windows
+  Runtime acceptance.
+
+Dependencies and boundaries remain as specified in the planning audit. Scope is
+not expanded by this status freeze.
+
+### 23.2 OWNER-APPROVED decisions
+
+#### 23.2.1 Flora validation error — OWNER-APPROVED
+
+Snapshot v3 API adds:
+
+```cpp
+SnapshotError::InvalidFlora
+```
+
+It is used for invalid serializable Plant state and Plant Registry/data
+validation errors. Existing Snapshot v2 error codes and implementation remain
+unchanged.
+
+#### 23.2.2 Optional section handling — OWNER-APPROVED
+
+Reading rule approved by the owner:
+
+- an unknown section marked OPTIONAL may be skipped;
+- an unknown section without OPTIONAL must fail;
+- known required sections must be present and fully validated;
+- FUNGI is not implemented or serialized in Phase 1.2.4.
+
+**Blocking contract note:** the currently frozen Snapshot v3 directory has
+`flags = 0` for every entry and no defined OPTIONAL bit; §8.2/§8.4 currently
+rejects unknown `section_id` and treats only the known `FUNGI` section as
+optional. This broader unknown-OPTIONAL rule cannot be made precise without
+changing the frozen binary contract. No bit position or layout change is
+invented here. The exact OPTIONAL signaling/encoding must be resolved by the
+owner or a future format decision before 1.2.4.1 implementation. Until then,
+implementation must follow the existing frozen rule: known required sections
+present, known FUNGI optional, unknown section IDs rejected.
+
+#### 23.2.3 Viewer Save/Load UI — OWNER-APPROVED
+
+Save/Load UI, file dialogs and Desktop persistence workflow are **not** part of
+Phase 1.2.4. Allowed: Core Snapshot API, Core tests and read-only format/state
+diagnostics if needed for acceptance.
+
+#### 23.2.4 No-consumer baselines — OWNER-APPROVED
+
+No-consumer baseline checks are part of final acceptance in 1.2.4.6, not early
+implementation subphases. Record actual conditions/results; do not invent numeric
+thresholds or performance requirements.
+
+### 23.3 Additional frozen constraints
+
+- NWS3, format version 3; header 128 B; directory entry 28 B; footer 8 B.
+- Sections: WORLD, ITEMS, PLANTS, SIMULATION, CONTROLLER; FUNGI absent in
+  Phase 1.2.4.
+- Runtime capacities: 256 Items, 32 Plants, 8 segments/Plant, 128 neurons,
+  192 synapses.
+- Organism serialized record 91 B; `uniform_attempt_counter` at +87.
+- SIMULATION 3104 B; PLANTS 2692 B.
+- Explicit field serialization; no `memcpy`/`sizeof(struct)` serialization.
+- Overlay and Environment are derived, not serialized; overlay is rebuilt after
+  Plant validation.
+- Restore uses staging and atomic replacement; target unchanged on any error.
+- Snapshot v2 implementation/layout remains unchanged; after v3 cutover the
+  public reader rejects v2; no v2→v3 migration.
+- Core Snapshot API remains independent of filesystem, Desktop, SDL and OS.
+- MCU persistence policy is unchanged.
+
+### 23.4 State hash decision — OWNER DECISION REQUIRED
+
+Before 1.2.4.5 implementation, the owner must approve the exact content and
+field order of `state_hash_v3`. The current `state_hash_v3` scaffold is not
+automatically the final contract. No final hash composition is invented here;
+hash implementation is unchanged by this documentation freeze.

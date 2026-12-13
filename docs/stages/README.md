@@ -17,7 +17,7 @@
 | `STAGE_04_4.md` | Pickup/Drop and carrying costs | Реализован, проверен и принят |
 | `STAGE_04_5.md` | Food Decay, Fatigue and Rest | Реализован, проверен и принят |
 | `STAGE_04_6_DESIGN.md` | Snapshot v2 | Реализован, проверен и принят |
-| `STAGE_05_DESIGN.md` | Plants, Fungi and Environment | Architecture freeze; Phase 1.2.1–1.2.3.3 accepted/owner-verified; Phase 1.2.4 proposed, awaiting owner approval |
+| `STAGE_05_DESIGN.md` | Plants, Fungi and Environment | Architecture freeze; Phase 1.2.1–1.2.3.3 accepted/owner-verified; Phase 1.2.4 Snapshot v3 approved, not started |
 | `STAGE_05.md` | Растения и грибы | Не подготовлен |
 | `STAGE_06.md` | Генетика и размножение | Не подготовлен |
 | `STAGE_07.md` | Индивидуальное обучение и память | Не подготовлен |
@@ -82,8 +82,9 @@ Growth/Regeneration is accepted; Phase 1.2.3.2 Plant Eat and Uniform counter is
 accepted. Phase 1.2.3.3 Plant Sensors is accepted and owner-verified, including
 Windows Runtime; 599 Core tests and the Windows package are confirmed. No
 Phase 1.2 commit exists yet. Phase 1.2.4 is
-**PROPOSED / AWAITING OWNER APPROVAL**; its candidate scope is Snapshot v3, but
-the exact name, boundaries and subphases require owner confirmation.
+**APPROVED / NOT STARTED** as `Stage 05-B / Phase 1.2.4 — Snapshot v3`; the
+six-subphase structure and four owner-approved decisions are recorded in the
+design document. Implementation has not started.
 Sensors schema3 80/14, прямое поедание живой растительной ткани,
 растения/грибница как структуры, ресурсы как Items, Snapshot v3, лимиты,
 субэтапы и Viewer зафиксированы; Species A/B, Bite250, rates, thresholds,
