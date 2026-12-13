@@ -1134,6 +1134,9 @@ kControllerOffset(C)    = 17160 + C
   семантику существующих секций. Reader, поддерживающий FUNGI, принимает v3 с
   ней и без неё (missing = пустая грибница). Reader без FUNGI-safe
   отклоняет v3 с неизвестной секцией.
+- OWNER-APPROVED final directory policy: only known optional `FUNGI` may be
+  absent; unknown `section_id` is rejected; every entry uses `flags=0`; nonzero
+  flags are rejected. There is no unknown-OPTIONAL bit or skip rule.
 - Любое изменение существующих секций/required set/семантики формата → **v4**.
   Это финальная политика, а не открытый выбор.
 
@@ -1929,24 +1932,22 @@ It is used for invalid serializable Plant state and Plant Registry/data
 validation errors. Existing Snapshot v2 error codes and implementation remain
 unchanged.
 
-#### 23.2.2 Optional section handling — OWNER-APPROVED
+#### 23.2.2 Optional section handling — OWNER-APPROVED (FINAL)
 
-Reading rule approved by the owner:
+Final approved Snapshot v3 directory-section policy:
 
-- an unknown section marked OPTIONAL may be skipped;
-- an unknown section without OPTIONAL must fail;
-- known required sections must be present and fully validated;
-- FUNGI is not implemented or serialized in Phase 1.2.4.
+1. Known required sections must be present and pass full validation.
+2. The known optional section `FUNGI` may be absent.
+3. Any unknown `section_id` is rejected.
+4. Any nonzero directory-entry `flags` is rejected.
+5. Every directory entry uses `flags = 0`.
 
-**Blocking contract note:** the currently frozen Snapshot v3 directory has
-`flags = 0` for every entry and no defined OPTIONAL bit; §8.2/§8.4 currently
-rejects unknown `section_id` and treats only the known `FUNGI` section as
-optional. This broader unknown-OPTIONAL rule cannot be made precise without
-changing the frozen binary contract. No bit position or layout change is
-invented here. The exact OPTIONAL signaling/encoding must be resolved by the
-owner or a future format decision before 1.2.4.1 implementation. Until then,
-implementation must follow the existing frozen rule: known required sections
-present, known FUNGI optional, unknown section IDs rejected.
+There is no unknown-OPTIONAL section rule and no OPTIONAL flag bit. This final
+policy replaces the earlier intent to skip unknown optional sections. It does
+not change the frozen header/directory/footer layout: header 128 B, directory
+entry 28 B, footer 8 B, and existing field placement/semantics remain fixed.
+FUNGI remains a known optional section for the future 05-D phase and is not
+implemented or serialized in Phase 1.2.4.
 
 #### 23.2.3 Viewer Save/Load UI — OWNER-APPROVED
 

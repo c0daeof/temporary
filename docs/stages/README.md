@@ -84,7 +84,9 @@ Windows Runtime; 599 Core tests and the Windows package are confirmed. No
 Phase 1.2 commit exists yet. Phase 1.2.4 is
 **APPROVED / NOT STARTED** as `Stage 05-B / Phase 1.2.4 — Snapshot v3`; the
 six-subphase structure and four owner-approved decisions are recorded in the
-design document. Implementation has not started.
+design document. The final section policy rejects unknown section IDs and
+nonzero directory flags, with only known optional FUNGI allowed to be absent.
+Implementation has not started.
 Sensors schema3 80/14, прямое поедание живой растительной ткани,
 растения/грибница как структуры, ресурсы как Items, Snapshot v3, лимиты,
 субэтапы и Viewer зафиксированы; Species A/B, Bite250, rates, thresholds,
