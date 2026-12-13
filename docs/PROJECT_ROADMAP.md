@@ -148,9 +148,12 @@ registry, initial spawn, preflight, static Viewer) принята. Phase 1.2.2.1
 (Environment derivation, Simulation query, Viewer panel) и Phase 1.2.2.4
 (capture/evidence/documentation) приняты, включая Windows Runtime 1.2.2.4.
 Phase 1.2.3.1 (Flora update + Growth/Regeneration) принята. Phase 1.2.3.2
-(Plant Eat + Uniform counter) принята. Phase 1.2.3.3 (Plant Sensors)
-реализована и ожидает review. Phase 1.2.4 не начата; остальные открытые
-tuning-значения не меняют утверждённые.
+(Plant Eat + Uniform counter) принята. Phase 1.2.3.3 (Plant Sensors) принята
+и проверена владельцем, включая Windows Runtime; 599 Core tests и Windows
+package подтверждены. Phase 1.2.4 имеет статус
+**PROPOSED / AWAITING OWNER APPROVAL**; предполагаемая область — Snapshot v3,
+точное имя/границы требуют подтверждения. Остальные открытые tuning-значения
+не меняют утверждённые.
 
 ### Stage 06. Генетика и размножение
 Генетические элементы с ID, симметричное скрещивание, уникальные и совпадающие гены, мутации, совместимость, активное спаривание, яйца, взросление, старение и смерть.

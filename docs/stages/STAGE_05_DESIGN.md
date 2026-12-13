@@ -15,8 +15,11 @@ registry, initial spawn, preflight and static Viewer) принята. Phase 1.2.
 panel) и Phase 1.2.2.4 (capture/evidence/documentation) приняты, включая
 подтверждённую владельцем Windows Runtime проверку 1.2.2.4. Phase 1.2.3.1
 (Flora update + Growth/Regeneration) принята. Phase 1.2.3.2 (Plant Eat +
-Uniform counter) принята. Phase 1.2.3.3 (Plant Sensors) реализована и ожидает
-review; commit для Phase 1.2 не создавался. Phase 1.2.4 не начата.
+Uniform counter) принята. Phase 1.2.3.3 (Plant Sensors) принята и проверена
+владельцем, включая Windows Runtime; 599 Core tests и Windows package
+подтверждены. Phase 1.2.4: **PROPOSED / AWAITING OWNER APPROVAL**; предполагаемая
+область — Snapshot v3, но точное имя и границы требуют подтверждения владельца.
+Commit для Phase 1.2 не создавался.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
@@ -712,12 +715,14 @@ Rules:
 - The v3 values describe the future format; they do not authorize changing
   current runtime limits in this stage.
 
-> **Implementation note (not part of v3 layout):** current Stage 04.6 runtime
-> has `kMaxItems=128`, `kMaxNeuronsPerNetwork=96`, and v2 Snapshot. Implementing
-> v3 requires updating runtime capacity/arrays, adding v3 serialization, keeping
-> explicit v2 constants for the historical parser, and updating validation/tests
-> without silent reinterpretation. Current item placement also lacks a Plant
-> occupancy check; that is implementation work, not a design decision.
+> **Implementation note (not part of the frozen Snapshot layout):** current Core
+> runtime already uses `kMaxItems=256`, `kMaxNeuronsPerNetwork=128`,
+> `kMaxSynapsesPerNetwork=192` and schema 3 with 80 inputs / 14 outputs. These
+> are runtime capacities, not a change to historical Snapshot v2 binary layout.
+> v2 serialization remains historical (128 Items, 96 neurons, schema2), while
+> the designed v3 layout uses 256 Items, 128 neurons and schema3. Snapshot v3 is
+> not implemented in this phase. Plant occupancy integration from Phase 1.2.1 is
+> already present; no separate implementation note is required.
 
 ### 8.2 Header, directory, footer (точные offsets)
 
@@ -1783,9 +1788,11 @@ categories, eating model, capacities) больше не открыты: они �
 Численные значения Species A/B, Bite250, Growth/Regeneration и suitability
 thresholds синхронизированы и FROZEN. Открытые вопросы §15 не меняют эти
 значения. Phase 1.1 принята; Phase 1.2.1 принята. Phase 1.2.2.1–1.2.2.4
-приняты, включая Windows Runtime 1.2.2.4. Phase 1.2.3.1–1.2.3.2 приняты;
-Phase 1.2.3.3 реализована и ожидает review. Phase 1.2.4 не начинать до
-отдельного подтверждения.
+приняты, включая Windows Runtime 1.2.2.4. Phase 1.2.3.1–1.2.3.3 приняты,
+включая Windows Runtime 1.2.3.3. Phase 1.2.4 имеет статус
+**PROPOSED / AWAITING OWNER APPROVAL**; предполагаемая область — Snapshot v3,
+точное имя/границы не утверждены. Phase 1.2.4 не начинать до отдельного
+подтверждения.
 
 ## 18. Phase 1.2.1 implementation status
 
@@ -1881,5 +1888,18 @@ Phase 1.2.3.2 принята. Plant sensors were not part of 1.2.3.2.
 - Viewer Plant Sensors table with raw values and encoded schema3 values;
 - `--capture-sensors` evidence under `evidence/stage-05-b/phase-1.2.3.3/`.
 
-Subphase awaiting review. Snapshot v3, fungi, seeds, reproduction and
-Phase 1.2.4 are not implemented.
+Phase 1.2.3.3 принята и проверена владельцем, включая Windows Runtime.
+Подтверждены 599 Core tests, Desktop CTest, Windows MinGW package и Viewer
+Plant Sensors evidence. Snapshot v3, fungi, seeds and reproduction are not
+implemented.
+
+## 23. Phase 1.2.4 status
+
+**PROPOSED / AWAITING OWNER APPROVAL**
+
+Предполагаемая область — Snapshot v3, поскольку постоянное Plant state уже
+существует, а Snapshot v2 не сохраняет активные Plants, overlay, schema3
+Controller или nonzero Uniform counter. Точное имя Phase 1.2.4, её границы и
+подфазы не утверждены. Реализация Snapshot v3 не начата; v2 и v3 binary layouts
+не изменялись. Предложенное разбиение из planning audit остаётся proposal и
+требует отдельного подтверждения владельца.
