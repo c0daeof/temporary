@@ -73,6 +73,46 @@ bool is_food(const Item& item) {
            item.value.quantity > 0;
 }
 
+std::uint64_t plant_tissue_sum(const Plant& plant) noexcept {
+    std::uint64_t sum = 0;
+    for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+        sum += plant.segments[i].remaining_tissue_milli;
+    }
+    return sum;
+}
+
+bool plant_has_root(const Plant& plant) noexcept {
+    for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+        if (plant.segments[i].kind == PlantSegmentKind::Root) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool plant_has_stem(const Plant& plant) noexcept {
+    for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+        if (plant.segments[i].kind == PlantSegmentKind::Stem) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool plant_has_damage(const Plant& plant,
+                      const FloraSpeciesTuning& species) noexcept {
+    const std::uint32_t capacity =
+        static_cast<std::uint32_t>(species.max_segment_tissue_milli);
+    for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+        const PlantSegment& segment = plant.segments[i];
+        if (segment.kind != PlantSegmentKind::Root &&
+            segment.remaining_tissue_milli < capacity) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 Status Simulation::create(const Config& config, Simulation& out) {
@@ -1089,6 +1129,219 @@ Status Simulation::decay_items() {
     return Status::success();
 }
 
+Status Simulation::update_flora(const Environment& environment) {
+    const bool suitable = environment_is_suitable(
+        environment.temperature_milli, environment.humidity_milli);
+    bool occupancy_changed = false;
+
+    for (std::uint32_t slot = 0; slot < nw::kMaxPlants; ++slot) {
+        Plant& active = plant_slots_[slot];
+        if (active.state != PlantState::Active) {
+            continue;
+        }
+
+        const std::uint32_t generation = active.generation;
+        Plant plant = active;
+        clear_plant_overlay(slot, plant);
+
+        std::uint8_t write_index = 0;
+        bool removed_segment = false;
+        for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+            const PlantSegment& segment = plant.segments[i];
+            if (segment.kind == PlantSegmentKind::Root ||
+                segment.remaining_tissue_milli != 0) {
+                plant.segments[write_index++] = segment;
+            } else {
+                removed_segment = true;
+            }
+        }
+        plant.segment_count = write_index;
+        if (removed_segment) {
+            occupancy_changed = true;
+        }
+
+        if (!plant_has_root(plant) || !plant_has_stem(plant)) {
+            Plant cleared{};
+            cleared.state = PlantState::Free;
+            cleared.generation = generation;
+            active = cleared;
+            --active_plants_;
+            occupancy_changed = true;
+            continue;
+        }
+
+        if (plant.age_ticks != std::numeric_limits<std::uint32_t>::max()) {
+            ++plant.age_ticks;
+        }
+
+        const FloraSpeciesTuning& species = flora_tuning_.species[plant.species];
+        const std::int64_t max_tissue = species.max_segment_tissue_milli;
+        const std::int64_t max_biomass = plant.max_biomass_milli;
+
+        if (suitable) {
+            if (plant_has_damage(plant, species)) {
+                std::int64_t budget = species.regen_rate_milli;
+                bool stopped = false;
+                for (int pass = 0; pass < 2 && !stopped; ++pass) {
+                    const PlantSegmentKind kind =
+                        pass == 0 ? PlantSegmentKind::Stem
+                                  : PlantSegmentKind::Leaf;
+                    for (std::uint8_t i = 0;
+                         i < plant.segment_count && !stopped; ++i) {
+                        PlantSegment& segment = plant.segments[i];
+                        if (segment.kind != kind ||
+                            segment.remaining_tissue_milli >=
+                                species.max_segment_tissue_milli) {
+                            continue;
+                        }
+                        const std::int64_t segment_headroom =
+                            max_tissue - segment.remaining_tissue_milli;
+                        const std::int64_t biomass_headroom =
+                            max_biomass - plant.biomass_milli;
+                        std::int64_t add = budget;
+                        if (segment_headroom < add) {
+                            add = segment_headroom;
+                        }
+                        if (biomass_headroom < add) {
+                            add = biomass_headroom;
+                        }
+                        if (add > 0) {
+                            segment.remaining_tissue_milli =
+                                static_cast<std::uint16_t>(
+                                    segment.remaining_tissue_milli + add);
+                            plant.biomass_milli = static_cast<Milli>(
+                                plant.biomass_milli + add);
+                            budget -= add;
+                        }
+                        if (segment.remaining_tissue_milli <
+                            species.max_segment_tissue_milli) {
+                            stopped = true;
+                        }
+                    }
+                }
+            } else {
+                const std::int64_t growth_headroom =
+                    max_biomass - plant.biomass_milli;
+                std::int64_t new_biomass = species.growth_rate_milli;
+                if (growth_headroom < new_biomass) {
+                    new_biomass = growth_headroom;
+                }
+                if (new_biomass > 0) {
+                    plant.biomass_milli =
+                        static_cast<Milli>(plant.biomass_milli + new_biomass);
+                }
+
+                const std::int64_t reserve =
+                    static_cast<std::int64_t>(plant.biomass_milli) -
+                    static_cast<std::int64_t>(plant_tissue_sum(plant));
+                if (plant.segment_count < nw::kMaxPlantSegments &&
+                    reserve >= max_tissue) {
+                    std::array<std::uint32_t,
+                               nw::kMaxPlantSegments * 8> candidates{};
+                    std::size_t candidate_count = 0;
+                    for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+                        int x = 0;
+                        int y = 0;
+                        world_.coords_of(plant.segments[i].cell_index, x, y);
+                        for (int dy = -1; dy <= 1; ++dy) {
+                            for (int dx = -1; dx <= 1; ++dx) {
+                                if (dx == 0 && dy == 0) {
+                                    continue;
+                                }
+                                const int nx = x + dx;
+                                const int ny = y + dy;
+                                if (!world_.in_bounds(nx, ny)) {
+                                    continue;
+                                }
+                                const std::uint32_t cell =
+                                    static_cast<std::uint32_t>(
+                                        world_.index_of(nx, ny));
+                                bool duplicate = false;
+                                for (std::size_t j = 0; j < candidate_count;
+                                     ++j) {
+                                    if (candidates[j] == cell) {
+                                        duplicate = true;
+                                        break;
+                                    }
+                                }
+                                if (!duplicate) {
+                                    candidates[candidate_count++] = cell;
+                                }
+                            }
+                        }
+                    }
+                    std::sort(candidates.begin(),
+                              candidates.begin() + static_cast<std::ptrdiff_t>(
+                                                       candidate_count));
+                    std::uint32_t chosen = 0;
+                    bool found = false;
+                    for (std::size_t i = 0; i < candidate_count; ++i) {
+                        const std::uint32_t cell = candidates[i];
+                        if (i != 0 && cell == candidates[i - 1]) {
+                            continue;
+                        }
+                        bool is_own = false;
+                        for (std::uint8_t s = 0; s < plant.segment_count; ++s) {
+                            if (plant.segments[s].cell_index == cell) {
+                                is_own = true;
+                                break;
+                            }
+                        }
+                        if (is_own) {
+                            continue;
+                        }
+                        int x = 0;
+                        int y = 0;
+                        world_.coords_of(cell, x, y);
+                        if (world_.cell(x, y) != CellType::Empty ||
+                            world_.body_at(x, y, nullptr) ||
+                            world_.item_at(x, y, nullptr) ||
+                            world_.flora_ref(x, y) != 0xFFFFU) {
+                            continue;
+                        }
+                        chosen = cell;
+                        found = true;
+                        break;
+                    }
+                    if (found) {
+                        std::uint8_t stem_count = 0;
+                        std::uint8_t leaf_count = 0;
+                        for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+                            if (plant.segments[i].kind ==
+                                PlantSegmentKind::Stem) {
+                                ++stem_count;
+                            } else if (plant.segments[i].kind ==
+                                       PlantSegmentKind::Leaf) {
+                                ++leaf_count;
+                            }
+                        }
+                        const PlantSegmentKind kind =
+                            (stem_count < 2 && leaf_count >= 2)
+                                ? PlantSegmentKind::Stem
+                                : PlantSegmentKind::Leaf;
+                        plant.segments[plant.segment_count] = PlantSegment{
+                            chosen, kind, 0,
+                            static_cast<std::uint16_t>(max_tissue)};
+                        ++plant.segment_count;
+                        occupancy_changed = true;
+                    }
+                }
+            }
+        }
+
+        const Status install_status = install_plant_overlay(slot, plant);
+        if (!install_status.ok()) {
+            return install_status;
+        }
+        active = plant;
+    }
+
+    if (occupancy_changed) {
+        return world_.stabilize();
+    }
+    return Status::success();
+}
+
 Status Simulation::tick(Controller& controller) {
     if (world_.width() == 0) {
         return Status::error(ErrorCode::InvalidArgument,
@@ -1134,6 +1387,7 @@ Status Simulation::tick(Controller& controller) {
     if (!plant_preflight.ok()) {
         return plant_preflight;
     }
+    const Environment current_environment = environment();
 
     std::array<Sensors, nw::kMaxOrganisms> sensors{};
     std::array<ActionCommand, nw::kMaxOrganisms> commands{};
@@ -1368,6 +1622,14 @@ Status Simulation::tick(Controller& controller) {
     const Status decay_status = decay_items();
     if (!decay_status.ok()) {
         return decay_status;
+    }
+
+    // Flora update: structural cleanup, death, Environment-gated
+    // Regeneration/Growth. Environment is derived once for this tick and is not
+    // stored in mutable state.
+    const Status flora_status = update_flora(current_environment);
+    if (!flora_status.ok()) {
+        return flora_status;
     }
 
     // Physiology: basal cost for every living organism; movement/action cost

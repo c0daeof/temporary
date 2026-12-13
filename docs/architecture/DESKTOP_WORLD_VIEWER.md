@@ -149,6 +149,11 @@ Core получил минимальную перегрузку `SimulationSessi
   При активном временном Move-источнике NeuralController не связывается, поэтому
   панель честно сообщает, что сеть не связана; после обычного NeuralController-
   тика показывается фактическая связанная сеть. Доступ только `const Network*`.
+- **Выбранное растение**: ID, species, возраст в тиках, biomass/max biomass,
+  сумма tissue, derived reserve (`biomass - tissue`), damage в milli и
+  composition (Root/Stem/Leaf), плюс Compact-порядок сегментов с cell/tissue.
+  Все значения читаются из фактического `Simulation::plant()`; новые сегменты
+  появляются в World View после реального Core Growth.
 - **Статистика**: tick, seed, живые/заспавненные организмы, предметы на земле,
   пища на земле, суммарные единицы пищи на земле, количество Food, min/avg
   freshness, число испорченных до нуля Food, переносимые предметы и суммарная
@@ -182,6 +187,7 @@ cmake --build --preset linux-native-desktop-deps
 --capture-physiology D серия снимков Stage 04.5 (decay/fatigue/rest) в каталог D
 --capture-plants D Phase 1.2.1 static Plant capture into D
 --capture-environment D Phase 1.2.2 Environment capture into D
+--capture-flora D Phase 1.2.3.1 Growth capture into D
 --help             справка
 ```
 
@@ -288,4 +294,19 @@ SDL_VIDEODRIVER=offscreen ./build/linux-native-desktop-deps/desktop/neuralworld_
 
 ```sh
 ./build/linux-native-desktop-deps/desktop/neuralworld_desktop   --capture-environment evidence/stage-05-b/phase-1.2.2.4
+```
+
+Снимки Stage 05-B Phase 1.2.3.1 (Flora Growth) лежат в
+`evidence/stage-05-b/phase-1.2.3.1/`:
+
+- `01_flora_tick0.bmp` — tick 0, Species A biomass/tissue/segments/age;
+- `02_flora_tick1300.bmp` — tick 1300 после реальных Core ticks: новый Leaf,
+  biomass/tissue и age обновлены;
+- `README.md` — команда, seed, ticks, реальные значения и checksums.
+
+Команда воспроизведения Flora-серии:
+
+```sh
+./build/linux-native-desktop-deps/desktop/neuralworld_desktop \
+  --capture-flora evidence/stage-05-b/phase-1.2.3.1
 ```

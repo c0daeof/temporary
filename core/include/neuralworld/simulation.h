@@ -128,6 +128,7 @@ private:
     bool plant_overlay_matches() const noexcept;
     bool plant_overlay_is_pristine() const noexcept;
     std::uint64_t state_hash_v3() const noexcept;
+    Status update_flora(const Environment& environment);
     Status validate_plants();
     Status install_plant_overlay(std::uint32_t slot, const Plant& plant);
     void clear_plant_overlay(std::uint32_t slot, const Plant& plant) noexcept;

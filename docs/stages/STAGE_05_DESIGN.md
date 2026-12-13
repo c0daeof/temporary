@@ -12,8 +12,10 @@ Stage 05-B Phase 1.1 принят и зафиксирован commit
 `227927de51aed733c321db2489b7c497c473273f`. Phase 1.2.1 (Plant overlay,
 registry, initial spawn, preflight and static Viewer) принята. Phase 1.2.2.1
 (pure Environment derivation), 1.2.2.2 (Simulation query) и 1.2.2.3 (Viewer
-panel) приняты. Phase 1.2.2.4 (capture/evidence/documentation) реализована и
-ожидает review; commit для Phase 1.2 не создавался. Phase 1.2.3 не начата.
+panel) и Phase 1.2.2.4 (capture/evidence/documentation) приняты, включая
+подтверждённую владельцем Windows Runtime проверку 1.2.2.4. Phase 1.2.3.1
+(Flora update + Growth/Regeneration) реализована и ожидает review; commit для
+Phase 1.2 не создавался. Phase 1.2.3.2 не начата.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
@@ -1779,9 +1781,9 @@ categories, eating model, capacities) больше не открыты: они �
 
 Численные значения Species A/B, Bite250, Growth/Regeneration и suitability
 thresholds синхронизированы и FROZEN. Открытые вопросы §15 не меняют эти
-значения. Phase 1.1 принята; Phase 1.2.1 принята. Phase 1.2.2.1–1.2.2.3
-приняты; Phase 1.2.2.4 реализована и ожидает review. Phase 1.2.3 не начинать
-до отдельного подтверждения.
+значения. Phase 1.1 принята; Phase 1.2.1 принята. Phase 1.2.2.1–1.2.2.4
+приняты, включая Windows Runtime 1.2.2.4. Phase 1.2.3.1 реализована и ожидает
+review. Phase 1.2.3.2 не начинать до отдельного подтверждения.
 
 ## 18. Phase 1.2.1 implementation status
 
@@ -1813,10 +1815,31 @@ reproduction.
   and tuning, without cache or mutation;
 - Phase 1.2.2.3 — read-only ENVIRONMENT panel in the Desktop Viewer.
 
-Phase 1.2.2.4 реализована: `--capture-environment` produces real Viewer BMP
+Phase 1.2.2.4 принята: `--capture-environment` produces real Viewer BMP
 screenshots at tick 0 and tick 3000; evidence is stored under
 `evidence/stage-05-b/phase-1.2.2.4/`. Documentation is updated in
-`docs/architecture/DESKTOP_WORLD_VIEWER.md`. Subphase awaiting review.
+`docs/architecture/DESKTOP_WORLD_VIEWER.md`. Windows Runtime confirmation was
+provided by the owner.
 
-Не реализовано: Environment effects on plant growth/regeneration, suitability
-consumers, new climate systems, Snapshot changes, or any Phase 1.2.3 work.
+Не реализовано в 1.2.2: plant growth/regeneration consumers, new climate
+systems or Snapshot changes.
+
+## 20. Phase 1.2.3.1 implementation status
+
+Реализовано в Core:
+
+- Flora update после Food Decay и до Physiology;
+- saturating Plant `age_ticks` increment для живых растений;
+- удаление zero-tissue Stem/Leaf, Compact и overlay ref rebuild;
+- Plant death, очистка overlay и освобождение slot;
+- Environment suitability consumer для Growth/Regeneration;
+- Regeneration по FROZEN Stem/Leaf priority и budget/headroom rules;
+- Growth biomass inflow, derived reserve, one full segment/tick, type rule;
+- deterministic adjacent-cell selection;
+- один `World::stabilize()` при изменении flora occupancy;
+- Viewer отображает age, biomass, tissue, reserve, damage и segment
+  composition;
+- `--capture-flora` evidence at `evidence/stage-05-b/phase-1.2.3.1/`.
+
+Subphase awaiting review. Plant Eat, Uniform counter, plant sensors and
+Snapshot v3 remain not implemented. Phase 1.2.3.2 not started.

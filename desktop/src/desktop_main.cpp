@@ -77,6 +77,29 @@ std::string format_milli_celsius(std::int32_t milli) {
     return std::string(buffer);
 }
 
+std::uint64_t plant_tissue_sum(const nw::Plant& plant) {
+    std::uint64_t sum = 0;
+    for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+        sum += plant.segments[i].remaining_tissue_milli;
+    }
+    return sum;
+}
+
+std::uint64_t plant_damage_milli(const nw::Plant& plant,
+                                 const nw::FloraSpeciesTuning& species) {
+    const std::uint32_t capacity =
+        static_cast<std::uint32_t>(species.max_segment_tissue_milli);
+    std::uint64_t damage = 0;
+    for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+        const nw::PlantSegment& segment = plant.segments[i];
+        if (segment.kind != nw::PlantSegmentKind::Root &&
+            segment.remaining_tissue_milli < capacity) {
+            damage += capacity - segment.remaining_tissue_milli;
+        }
+    }
+    return damage;
+}
+
 void draw_swatch(const char* id, const ImVec4& color, const char* label) {
     ImGui::ColorButton(id, color, ImGuiColorEditFlags_NoTooltip,
                        ImVec2(12.0F, 12.0F));
@@ -360,7 +383,7 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
     ImGui::TextColored(ImVec4(0.86F, 0.90F, 0.96F, 1.0F), "NeuralWorld");
     ImGui::SameLine();
     ImGui::TextDisabled("Stage 05-B");
-    ImGui::TextDisabled("Plant infrastructure (static)");
+    ImGui::TextDisabled("Plant lifecycle / Environment");
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
@@ -483,9 +506,32 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                         selected_plant.generation);
             ImGui::Text("Species: %s",
                         plant->species == 0 ? "A" : "B");
+            ImGui::Text("Age: %u ticks", plant->age_ticks);
             ImGui::Text("Biomass: %d / %d", plant->biomass_milli,
                         plant->max_biomass_milli);
+            const std::uint64_t tissue = plant_tissue_sum(*plant);
+            ImGui::Text("Tissue: %llu", static_cast<unsigned long long>(tissue));
+            const std::int64_t reserve =
+                static_cast<std::int64_t>(plant->biomass_milli) -
+                static_cast<std::int64_t>(tissue);
+            ImGui::Text("Reserve: %lld", static_cast<long long>(reserve));
+            const nw::FloraSpeciesTuning& species =
+                simulation.flora_tuning().species[plant->species];
+            ImGui::Text("Damage: %llu milli",
+                        static_cast<unsigned long long>(
+                            plant_damage_milli(*plant, species)));
             ImGui::Text("Segments: %u", plant->segment_count);
+            std::uint8_t stem_count = 0;
+            std::uint8_t leaf_count = 0;
+            for (std::uint8_t i = 0; i < plant->segment_count; ++i) {
+                if (plant->segments[i].kind == nw::PlantSegmentKind::Stem) {
+                    ++stem_count;
+                } else if (plant->segments[i].kind ==
+                           nw::PlantSegmentKind::Leaf) {
+                    ++leaf_count;
+                }
+            }
+            ImGui::Text("Composition: R1 S%u L%u", stem_count, leaf_count);
             for (std::uint8_t i = 0; i < plant->segment_count; ++i) {
                 const nw::PlantSegment& segment = plant->segments[i];
                 const char* kind = segment.kind == nw::PlantSegmentKind::Root
@@ -510,7 +556,7 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
             ImGui::EndDisabled();
         }
     }
-    ImGui::TextDisabled("Static stage: no Growth, Regeneration or Eat yet.");
+    ImGui::TextDisabled("Growth/Regeneration active; Plant Eat not implemented.");
 
     ImGui::Spacing();
     ImGui::Separator();
@@ -854,6 +900,7 @@ struct CaptureOptions {
     bool physiology_scenario = false;
     bool plant_scenario = false;
     bool environment_scenario = false;
+    bool flora_scenario = false;
     std::string directory;
 };
 
@@ -887,6 +934,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.physiology_scenario = false;
             out.capture.plant_scenario = false;
             out.capture.environment_scenario = false;
+            out.capture.flora_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -896,6 +944,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.physiology_scenario = false;
             out.capture.plant_scenario = false;
             out.capture.environment_scenario = false;
+            out.capture.flora_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -905,6 +954,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.physiology_scenario = true;
             out.capture.plant_scenario = false;
             out.capture.environment_scenario = false;
+            out.capture.flora_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -914,6 +964,7 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.physiology_scenario = false;
             out.capture.plant_scenario = true;
             out.capture.environment_scenario = false;
+            out.capture.flora_scenario = false;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -923,6 +974,17 @@ bool parse_arguments(int argc, char** argv, CommandLine& out) {
             out.capture.physiology_scenario = false;
             out.capture.plant_scenario = false;
             out.capture.environment_scenario = true;
+            out.capture.flora_scenario = false;
+            out.capture.directory = argv[++i];
+            continue;
+        }
+        if (argument == "--capture-flora" && i + 1 < argc) {
+            out.capture.enabled = true;
+            out.capture.carry_scenario = false;
+            out.capture.physiology_scenario = false;
+            out.capture.plant_scenario = false;
+            out.capture.environment_scenario = false;
+            out.capture.flora_scenario = true;
             out.capture.directory = argv[++i];
             continue;
         }
@@ -956,7 +1018,8 @@ int main(int argc, char** argv) {
                      "usage: neuralworld_desktop [--frames N] "
                      "[--capture DIR] [--capture-carry DIR] "
                      "[--capture-physiology DIR] [--capture-plants DIR] "
-                     "[--capture-environment DIR] [--help]\n");
+                     "[--capture-environment DIR] [--capture-flora DIR] "
+                     "[--help]\n");
         return 2;
     }
     if (command_line.show_help) {
@@ -971,6 +1034,8 @@ int main(int argc, char** argv) {
                     "capture into D\n"
                     "  --capture-environment D Phase 1.2.2 Environment "
                     "capture into D\n"
+                    "  --capture-flora D      Phase 1.2.3.1 Growth capture "
+                    "into D\n"
                     "  --help            show this help\n");
         return 0;
     }
@@ -1726,6 +1791,129 @@ int main(int argc, char** argv) {
             }
 
             (void)initial_hash;
+            return 0;
+        }
+
+        if (command_line.capture.enabled &&
+            command_line.capture.flora_scenario) {
+            std::error_code directory_error;
+            std::filesystem::create_directories(
+                command_line.capture.directory, directory_error);
+            if (directory_error) {
+                std::fprintf(stderr, "cannot create capture directory: %s\n",
+                             directory_error.message().c_str());
+                return 1;
+            }
+            const std::string prefix = command_line.capture.directory + "/";
+            auto find_anchor = [&](std::uint32_t& cell) -> bool {
+                const nw::World& world = runner.simulation().world();
+                const nw::World::CellRect cave = world.start_cave();
+                for (int y = cave.y; y < cave.y + cave.height; ++y) {
+                    for (int x = cave.x; x < cave.x + cave.width; ++x) {
+                        if (x < 0 || y < 0 ||
+                            x >= static_cast<int>(world.width()) ||
+                            y >= static_cast<int>(world.height())) {
+                            continue;
+                        }
+                        if (world.cell(x, y) != nw::CellType::Empty ||
+                            world.body_at(x, y, nullptr) ||
+                            world.item_at(x, y, nullptr) ||
+                            world.flora_ref(x, y) != 0xFFFFU) {
+                            continue;
+                        }
+                        cell = static_cast<std::uint32_t>(
+                            world.index_of(x, y));
+                        return true;
+                    }
+                }
+                return false;
+            };
+
+            std::uint32_t anchor = 0;
+            nw::PlantId plant_id{};
+            if (!find_anchor(anchor) ||
+                !runner.spawn_plant(0, anchor, plant_id).ok()) {
+                std::fprintf(stderr, "flora capture spawn failed\n");
+                return 1;
+            }
+            selected_plant = plant_id;
+            has_plant_selection = true;
+            has_selection = false;
+            const nw::Plant* plant_view =
+                runner.simulation().plant(plant_id);
+            if (plant_view != nullptr) {
+                int px = 0;
+                int py = 0;
+                runner.simulation().world().coords_of(
+                    plant_view->segments[0].cell_index, px, py);
+                world_view.focus_on_cell(px, py, 16.0);
+            }
+
+            auto log_plant = [&](const char* label) {
+                const nw::Plant* plant = runner.simulation().plant(plant_id);
+                const nw::Environment environment =
+                    runner.simulation().environment();
+                if (plant == nullptr) {
+                    std::printf("%s tick=%" PRIu64
+                                " plant=missing environment=(%d,%d)\n",
+                                label, runner.simulation().tick_count(),
+                                environment.temperature_milli,
+                                environment.humidity_milli);
+                    return;
+                }
+                std::uint64_t tissue = 0;
+                for (std::uint8_t i = 0; i < plant->segment_count; ++i) {
+                    tissue += plant->segments[i].remaining_tissue_milli;
+                }
+                std::printf(
+                    "%s tick=%" PRIu64
+                    " age=%u biomass=%d tissue=%llu segments=%u "
+                    "environment=(%d,%d)\n",
+                    label, runner.simulation().tick_count(),
+                    plant->age_ticks, plant->biomass_milli,
+                    static_cast<unsigned long long>(tissue),
+                    plant->segment_count, environment.temperature_milli,
+                    environment.humidity_milli);
+            };
+
+            render_frame();
+            render_frame();
+            log_scene("flora_initial");
+            log_plant("flora_initial");
+            if (!save_screenshot(renderer, prefix + "01_flora_tick0.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
+
+            constexpr int kFloraCaptureTicks = 1300;
+            for (int i = 0; i < kFloraCaptureTicks; ++i) {
+                std::string error;
+                if (!runner.step(error)) {
+                    std::fprintf(stderr, "flora step failed: %s\n",
+                                 error.c_str());
+                    return 1;
+                }
+            }
+            if (runner.simulation().tick_count() !=
+                static_cast<std::uint64_t>(kFloraCaptureTicks)) {
+                std::fprintf(stderr, "flora capture tick mismatch\n");
+                return 1;
+            }
+            const nw::Plant* grown = runner.simulation().plant(plant_id);
+            if (grown == nullptr || grown->segment_count <= 3) {
+                std::fprintf(stderr, "flora capture did not observe growth\n");
+                return 1;
+            }
+            render_frame();
+            render_frame();
+            log_scene("flora_tick1300");
+            log_plant("flora_tick1300");
+            if (!save_screenshot(renderer, prefix + "02_flora_tick1300.bmp",
+                                 render_error)) {
+                std::fprintf(stderr, "%s\n", render_error.c_str());
+                return 1;
+            }
             return 0;
         }
 

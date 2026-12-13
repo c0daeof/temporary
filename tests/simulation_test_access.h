@@ -70,6 +70,14 @@ struct SimulationTestAccess {
         return sim.state_hash_v3();
     }
 
+    static Status run_flora(Simulation& sim, const Environment& environment) {
+        return sim.update_flora(environment);
+    }
+
+    static void set_flora_tuning(Simulation& sim, const FloraTuning& tuning) {
+        sim.flora_tuning_ = tuning;
+    }
+
     static Organism* organism_slot(Simulation& sim, std::uint32_t slot) {
         if (slot >= nw::kMaxOrganisms) {
             return nullptr;
