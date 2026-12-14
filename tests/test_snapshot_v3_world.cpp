@@ -145,6 +145,77 @@ bool clear_rect(nw::World& world, int x, int y, int width, int height) {
     return true;
 }
 
+struct FaultSource {
+    std::vector<std::uint8_t> bytes;
+    std::size_t pos = 0;
+    std::size_t fault_at = std::numeric_limits<std::size_t>::max();
+    nw::SnapshotReadResult fault_result = nw::SnapshotReadResult::Ok;
+
+    static nw::SnapshotReadResult read(void* context, void* data,
+                                       std::size_t size) noexcept {
+        auto* source = static_cast<FaultSource*>(context);
+        if (source->fault_result != nw::SnapshotReadResult::Ok &&
+            source->pos >= source->fault_at) {
+            return source->fault_result;
+        }
+        if (source->pos > source->bytes.size() ||
+            size > source->bytes.size() - source->pos) {
+            return nw::SnapshotReadResult::EndOfStream;
+        }
+        for (std::size_t i = 0; i < size; ++i) {
+            static_cast<std::uint8_t*>(data)[i] =
+                source->bytes[source->pos + i];
+        }
+        source->pos += size;
+        return nw::SnapshotReadResult::Ok;
+    }
+    static bool rewind(void* context) noexcept {
+        static_cast<FaultSource*>(context)->pos = 0;
+        return true;
+    }
+    static bool size(void* context, std::uint64_t& out) noexcept {
+        out = static_cast<std::uint64_t>(
+            static_cast<FaultSource*>(context)->bytes.size());
+        return true;
+    }
+};
+
+struct FailingSink {
+    std::vector<std::uint8_t> bytes;
+    std::size_t calls = 0;
+    std::size_t fail_on_call = 0;
+
+    static bool write(void* context, const void* data,
+                      std::size_t size) noexcept {
+        auto* sink = static_cast<FailingSink*>(context);
+        ++sink->calls;
+        if (sink->fail_on_call != 0 && sink->calls == sink->fail_on_call) {
+            return false;
+        }
+        const auto* source = static_cast<const std::uint8_t*>(data);
+        sink->bytes.insert(sink->bytes.end(), source, source + size);
+        return true;
+    }
+};
+
+nw::SnapshotError parse_world_with(nw::SnapshotSource& input,
+                                   std::uint64_t section_size,
+                                   std::uint32_t width,
+                                   std::uint32_t height,
+                                   std::uint32_t cell_count,
+                                   nw::World& out) {
+    return nw::snapshot_v3_internal::parse_world_section_v3(
+        input, section_size, width, height, cell_count, out);
+}
+
+nw::SnapshotError write_world_with(const nw::World& world,
+                                   FailingSink& sink) {
+    nw::SnapshotSink out{};
+    out.context = &sink;
+    out.write = &FailingSink::write;
+    return nw::snapshot_v3_internal::write_world_section_v3(world, out);
+}
+
 } // namespace
 
 TEST(snapshot_v3_world_minimal_1x1) {
@@ -755,4 +826,116 @@ TEST(snapshot_v3_world_full_round_trip) {
         }
     }
     CHECK(write_world(parsed, error) == bytes);
+}
+
+// H3: source-side I/O errors must keep the existing classification. Section
+// helpers write into the caller-provided staging World, so out preservation is
+// asserted at the joint staging boundary (see the WORLD+ITEMS tests).
+TEST(snapshot_v3_world_source_error_classification) {
+    nw::World source;
+    CHECK(make_world(source, 8, 8));
+    nw::SnapshotError error = nw::SnapshotError::InvalidWorld;
+    const std::vector<std::uint8_t> bytes = write_world(source, error);
+    CHECK(error == nw::SnapshotError::None);
+    const std::uint32_t cells = 64;
+
+    {
+        nw::SnapshotSource input{};
+        nw::World out;
+        CHECK(parse_world_with(input, bytes.size(), 8, 8, cells, out) ==
+              nw::SnapshotError::InvalidSource);
+    }
+
+    const std::array<std::size_t, 3> points{
+        0, 16, v3w::body_slot_offset(cells, 10) + 3};
+    for (const std::size_t at : points) {
+        FaultSource fault;
+        fault.bytes = bytes;
+        fault.fault_at = at;
+        fault.fault_result = nw::SnapshotReadResult::EndOfStream;
+        nw::SnapshotSource input{};
+        input.context = &fault;
+        input.read = &FaultSource::read;
+        input.rewind = &FaultSource::rewind;
+        input.size = &FaultSource::size;
+        nw::World out;
+        CHECK(parse_world_with(input, bytes.size(), 8, 8, cells, out) ==
+              nw::SnapshotError::Truncated);
+    }
+    for (const std::size_t at : points) {
+        FaultSource fault;
+        fault.bytes = bytes;
+        fault.fault_at = at;
+        fault.fault_result = nw::SnapshotReadResult::IoError;
+        nw::SnapshotSource input{};
+        input.context = &fault;
+        input.read = &FaultSource::read;
+        input.rewind = &FaultSource::rewind;
+        input.size = &FaultSource::size;
+        nw::World out;
+        CHECK(parse_world_with(input, bytes.size(), 8, 8, cells, out) ==
+              nw::SnapshotError::IoError);
+    }
+}
+
+// H4: sink failure during the section write or at the final flush must be
+// reported as IoError, never as success, and must not alter the source World.
+TEST(snapshot_v3_world_writer_sink_failure) {
+    nw::World source;
+    CHECK(make_world(source, 8, 8));
+    nw::SnapshotError error = nw::SnapshotError::InvalidWorld;
+    const std::vector<std::uint8_t> baseline = write_world(source, error);
+    CHECK(error == nw::SnapshotError::None);
+
+    FailingSink counter;
+    CHECK(write_world_with(source, counter) == nw::SnapshotError::None);
+    CHECK(counter.calls > 1);
+    CHECK(counter.bytes == baseline);
+
+    const std::array<std::size_t, 2> failures{1, counter.calls};
+    for (const std::size_t fail : failures) {
+        FailingSink sink;
+        sink.fail_on_call = fail;
+        CHECK(write_world_with(source, sink) == nw::SnapshotError::IoError);
+        CHECK_EQ(sink.calls, fail);
+    }
+
+    CHECK(write_world(source, error) == baseline);
+    CHECK(error == nw::SnapshotError::None);
+}
+
+// H5: repeated WORLD writes are byte-identical and parsing does not mutate the
+// serialized state.
+TEST(snapshot_v3_world_deterministic_repeated_round_trip) {
+    nw::World source;
+    CHECK(make_world(source, 16, 16, 11));
+    CHECK(clear_rect(source, 1, 1, 2, 3));
+    nw::BodyId body{};
+    CHECK(source.add_body(nw::Body{1, 1, 2, 3}, body).ok());
+    nw::WorldTestAccess::set_state(source, 1, 0);
+    nw::WorldTestAccess::set_generation(source, 1, 9);
+    nw::WorldTestAccess::set_body(source, 1, nw::Body{});
+    nw::WorldTestAccess::set_state(source, 2, 2);
+    nw::WorldTestAccess::set_generation(source, 2, 0xFFFFFFFFU);
+    nw::WorldTestAccess::set_body(source, 2, nw::Body{});
+
+    nw::SnapshotError error = nw::SnapshotError::InvalidWorld;
+    const std::vector<std::uint8_t> first = write_world(source, error);
+    CHECK(error == nw::SnapshotError::None);
+    const std::vector<std::uint8_t> second = write_world(source, error);
+    CHECK(error == nw::SnapshotError::None);
+    CHECK(first == second);
+
+    nw::World parsed;
+    CHECK(parse_world(first, first.size(), 16, 16, 256, parsed) ==
+          nw::SnapshotError::None);
+    const std::vector<std::uint8_t> rewritten = write_world(parsed, error);
+    CHECK(error == nw::SnapshotError::None);
+    CHECK(rewritten == first);
+
+    nw::World parsed_again;
+    CHECK(parse_world(rewritten, rewritten.size(), 16, 16, 256,
+                      parsed_again) == nw::SnapshotError::None);
+    CHECK(write_world(parsed_again, error) == first);
+    CHECK(error == nw::SnapshotError::None);
 }

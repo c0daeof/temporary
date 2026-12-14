@@ -2,9 +2,9 @@
 # WORLD + ITEMS Implementation Planning & Core Audit
 
 Дата аудита: 2026-12-14  
-Режим: audit / planning only  
+Режим: implementation / hardening / evidence (awaiting owner acceptance)  
 Owner decisions C1–C6: **APPROVED** (см. §14)  
-Реализация: **не начиналась**  
+Реализация: **завершена (1.2.4.2.1–1.2.4.2.4), ожидает приёмки владельцем**  
 Snapshot binary contract: **не изменялся**  
 Git commit: **не создавался**
 
@@ -74,7 +74,9 @@ Phase 1.2.4.1 container tests: 6
 Historical NWS2 tests: сохраняются
 ```
 
-Phase 1.2.4.1 разрешена и принята владельцем; Phase 1.2.4.2 разрешена только к планированию.
+Phase 1.2.4.1 разрешена и принята владельцем. Phase 1.2.4.2 реализована
+через 1.2.4.2.1–1.2.4.2.4 и находится на рассмотрении владельца
+(implementation complete / awaiting owner acceptance).
 
 ---
 
@@ -94,8 +96,9 @@ Phase 1.2.4.1 разрешена и принята владельцем; Phase 1
 - не выполняется commit.
 
 Ранее обнаруженные противоречия C1–C6 зафиксированы и утверждены владельцем
-(owner decisions sync); точные решения — в §14. Этот документ остаётся
-планом; реализация Phase 1.2.4.2 не начиналась.
+(owner decisions sync); точные решения — в §14. Реализация Phase 1.2.4.2
+(1.2.4.2.1–1.2.4.2.4) завершена и ожидает приёмки владельцем; этот документ
+сохраняет исходный план и дополняется фактическими статусами в §13.
 
 ### 2.1 Owner decisions status
 
@@ -1155,8 +1158,10 @@ MCU restarts from seed and does not keep two full sessions.
 
 ## 13. Предлагаемая последовательность implementation subphases
 
-Все subphases выполняются только после owner approval и не входят в текущий
-аудит.
+Subphases 1.2.4.2.1–1.2.4.2.4 were implemented after owner approval. Each
+subsection below retains its original acceptance criteria and now records the
+actual implementation status. Overall Phase 1.2.4.2 remains **awaiting owner
+acceptance**; acceptance is not declared here.
 
 ### 13.1 `1.2.4.2.1` — WORLD section internal helpers
 
@@ -1177,6 +1182,13 @@ Acceptance:
 - no `sizeof(struct)`/memcpy serialization;
 - GCC, Clang, ASan/UBSan builds pass.
 
+Status (1.2.4.2.1): IMPLEMENTATION COMPLETE — awaiting owner acceptance.
+
+- `write_world_section_v3` / `parse_world_section_v3` implemented in
+  `core/src/snapshot.cpp`.
+- W1–W15 and the WORLD writer tests pass; H3/H4/H5 WORLD hardening tests added.
+- No public API or binary-contract change.
+
 ### 13.2 `1.2.4.2.2` — ITEMS section internal helpers
 
 Состав:
@@ -1195,6 +1207,22 @@ Acceptance:
 - no v2 `kMaxItemsV2` reuse for v3;
 - no ownership/Plant cross-checks inside ITEMS parser;
 - all regressions pass.
+
+Status (1.2.4.2.2): IMPLEMENTATION COMPLETE — awaiting owner acceptance.
+
+- `write_items_section_v3` / `parse_items_section_v3` implemented with 256 slots.
+- I1–I21 and boundary tests pass; H3/H4/H5/H6 ITEMS hardening tests added.
+- No ownership/Plant cross-checks inside the ITEMS parser.
+
+### 13.2-T `1.2.4.2.2-T` — ITEMS test coverage
+
+Status: COMPLETE — awaiting owner acceptance.
+
+- ITEMS coverage spans I1–I21 plus value/generation/canonical boundary tests.
+- New hardening: source-error classification, writer sink failure,
+  deterministic repeated round trips, and dense/sparse generation-registry
+  stress.
+- Tests only; no production code change.
 
 ### 13.3 `1.2.4.2.3` — WORLD+ITEMS cross-validation and staging seam
 
@@ -1215,6 +1243,13 @@ Acceptance:
 - all existing NWS2/NWS3 tests pass;
 - no PLANTS/SIMULATION/CONTROLLER code added.
 
+Status (1.2.4.2.3): IMPLEMENTATION COMPLETE — awaiting owner acceptance.
+
+- `parse_world_items_sections_v3` stages into a local World and publishes only
+  on full success.
+- X1–X8 pass; H2/H3/H4/H5/H7 joint hardening tests added.
+- Overlay remains sentinel/derived; Plant and Inventory ownership stay deferred.
+
 ### 13.4 `1.2.4.2.4` — Hardening, evidence, handoff
 
 Состав:
@@ -1234,6 +1269,13 @@ Acceptance:
 - all new tests pass;
 - no public v3 writer/restore; no PLANTS/SIMULATION/CONTROLLER;
 - owner review sign-off before 1.2.4.3.
+
+Status (1.2.4.2.4): COMPLETE — awaiting owner acceptance.
+
+- 13 new hardening tests pass (670/670 total under GCC, Clang, ASan/UBSan).
+- Evidence recorded under `evidence/stage-05-b/phase-1.2.4.2/`.
+- Desktop CTest 3/3, MinGW cross build and Windows package succeed.
+- `git diff --check` clean; no commit created; Phase 1.2.4.3 not started.
 
 ### 13.5 Dependencies for later subphases
 
@@ -1316,7 +1358,8 @@ Acceptance:
 
 Все C1–C6 считаются закрытыми для целей Phase 1.2.4.2 planning. Открытым
 остаётся только будущий `state_hash_v3` contract (1.2.4.4/1.2.4.5), который
-не входит в 1.2.4.2. Реализация Phase 1.2.4.2 по-прежнему не начиналась.
+не входит в 1.2.4.2. Реализация Phase 1.2.4.2 (1.2.4.2.1–1.2.4.2.4) завершена
+и ожидает приёмки владельцем.
 
 ---
 
@@ -1342,6 +1385,7 @@ Acceptance:
    `InvalidItem` не добавляется (C5).
 10. C1–C6 APPROVED; открытым для будущих фаз остаётся только `state_hash_v3`.
 
-Phase 1.2.4.2 implementation **не начиналась**. Этот документ — единственный
-созданный файл; исходный код, Snapshot contract и другие документы не
-изменялись.
+Phase 1.2.4.2 (1.2.4.2.1–1.2.4.2.4) реализована и ожидает приёмки владельцем.
+WORLD/ITEMS helpers и joint staging seam реализованы в `core/src/snapshot.cpp`;
+hardening evidence сохранён в `evidence/stage-05-b/phase-1.2.4.2/`. NWS3 binary
+contract не изменялся; Phase 1.2.4.3 не начиналась.

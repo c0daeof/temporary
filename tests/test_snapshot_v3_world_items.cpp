@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -191,6 +192,17 @@ void expect_world_writer_invalid(const nw::World& world) {
     CHECK_EQ(sink.calls, 0U);
 }
 
+std::uint32_t read_u32(const std::vector<std::uint8_t>& bytes,
+                       std::size_t offset) {
+    std::uint32_t value = 0;
+    for (int shift = 0; shift < 32; shift += 8) {
+        value |= static_cast<std::uint32_t>(
+                     bytes[offset + static_cast<std::size_t>(shift / 8)])
+                 << shift;
+    }
+    return value;
+}
+
 void put_u32(std::vector<std::uint8_t>& bytes, std::size_t offset,
              std::uint32_t value) {
     if (offset > bytes.size() || bytes.size() - offset < 4) {
@@ -284,6 +296,94 @@ void make_mixed(nw::World& world) {
     set_free(world, 4, 7);
     set_retired(world, 5);
     nw::WorldTestAccess::set_active_items(world, 4);
+}
+
+struct FaultSource {
+    std::vector<std::uint8_t> bytes;
+    std::size_t pos = 0;
+    std::size_t fault_at = std::numeric_limits<std::size_t>::max();
+    nw::SnapshotReadResult fault_result = nw::SnapshotReadResult::Ok;
+
+    static nw::SnapshotReadResult read(void* context, void* data,
+                                       std::size_t size) noexcept {
+        auto* source = static_cast<FaultSource*>(context);
+        if (source->fault_result != nw::SnapshotReadResult::Ok &&
+            source->pos >= source->fault_at) {
+            return source->fault_result;
+        }
+        if (source->pos > source->bytes.size() ||
+            size > source->bytes.size() - source->pos) {
+            return nw::SnapshotReadResult::EndOfStream;
+        }
+        for (std::size_t i = 0; i < size; ++i) {
+            static_cast<std::uint8_t*>(data)[i] =
+                source->bytes[source->pos + i];
+        }
+        source->pos += size;
+        return nw::SnapshotReadResult::Ok;
+    }
+    static bool rewind(void* context) noexcept {
+        static_cast<FaultSource*>(context)->pos = 0;
+        return true;
+    }
+    static bool size(void* context, std::uint64_t& out) noexcept {
+        out = static_cast<std::uint64_t>(
+            static_cast<FaultSource*>(context)->bytes.size());
+        return true;
+    }
+};
+
+struct FailingSink {
+    std::vector<std::uint8_t> bytes;
+    std::size_t calls = 0;
+    std::size_t fail_on_call = 0;
+
+    static bool write(void* context, const void* data,
+                      std::size_t size) noexcept {
+        auto* sink = static_cast<FailingSink*>(context);
+        ++sink->calls;
+        if (sink->fail_on_call != 0 && sink->calls == sink->fail_on_call) {
+            return false;
+        }
+        const auto* source = static_cast<const std::uint8_t*>(data);
+        sink->bytes.insert(sink->bytes.end(), source, source + size);
+        return true;
+    }
+};
+
+nw::SnapshotError parse_joint_with(nw::SnapshotSource& input,
+                                   std::uint32_t width,
+                                   std::uint32_t height,
+                                   std::uint32_t cell_count,
+                                   nw::World& out) {
+    return nw::snapshot_v3_internal::parse_world_items_sections_v3(
+        input, v3j::world_section_size(cell_count), v3j::kItemsSectionSize,
+        width, height, cell_count, out);
+}
+
+nw::SnapshotError write_joint_failing(const nw::World& world,
+                                      FailingSink& sink,
+                                      std::vector<std::uint8_t>* out) {
+    nw::SnapshotSink world_sink{};
+    world_sink.context = &sink;
+    world_sink.write = &FailingSink::write;
+    nw::SnapshotError error =
+        nw::snapshot_v3_internal::write_world_section_v3(world, world_sink);
+    if (error != nw::SnapshotError::None) {
+        return error;
+    }
+    nw::SnapshotSink items_sink{};
+    items_sink.context = &sink;
+    items_sink.write = &FailingSink::write;
+    error =
+        nw::snapshot_v3_internal::write_items_section_v3(world, items_sink);
+    if (error != nw::SnapshotError::None) {
+        return error;
+    }
+    if (out != nullptr) {
+        *out = sink.bytes;
+    }
+    return nw::SnapshotError::None;
 }
 
 } // namespace
@@ -530,4 +630,284 @@ TEST(snapshot_v3_world_items_determinism) {
     std::vector<std::uint8_t> rewritten;
     CHECK(write_joint(parsed, rewritten) == nw::SnapshotError::None);
     CHECK(rewritten == first);
+}
+
+// H1: maximum World joint write/parse with exact frozen section sizes.
+TEST(snapshot_v3_world_items_max_world) {
+    constexpr std::uint32_t kSide = 1024;
+    constexpr std::uint32_t kCells = kSide * kSide; // 1,048,576
+    constexpr std::size_t kWorldSize = 1049940;
+    constexpr std::size_t kItemsSize = 9732;
+    constexpr std::size_t kJointSize = 1059672;
+
+    nw::World source;
+    CHECK(make_world(source, kSide, kSide, 3));
+    CHECK(nw::WorldTestAccess::set_cell(source, 0, 0, nw::CellType::Empty));
+    nw::Item ground{};
+    ground.value = make_food();
+    ground.x = 0;
+    ground.y = 0;
+    set_active(source, 0, 1, ground, false);
+    nw::Item carried_a{};
+    carried_a.value = make_material();
+    carried_a.x = 5;
+    carried_a.y = 5;
+    set_active(source, 1, 2, carried_a, true);
+    nw::Item carried_b{};
+    carried_b.value = make_food();
+    carried_b.x = 6;
+    carried_b.y = 6;
+    set_active(source, 2, 0xFFFFFFFEU, carried_b, true);
+    nw::WorldTestAccess::set_active_items(source, 3);
+
+    // Nonzero overlay refs must not leak into the serialized payload.
+    nw::WorldTestAccess::set_overlay_ref(source, 0, 1);
+    nw::WorldTestAccess::set_overlay_ref(source, kCells / 2, 2);
+    nw::WorldTestAccess::set_overlay_ref(source, kCells - 1, 3);
+
+    std::vector<std::uint8_t> bytes;
+    CHECK(write_joint(source, bytes) == nw::SnapshotError::None);
+    CHECK_EQ(bytes.size(), kJointSize);
+    CHECK_EQ(v3j::world_section_size(kCells), kWorldSize);
+    CHECK_EQ(v3j::items_section_offset(kCells), kWorldSize);
+    CHECK_EQ(nw::snapshot_v3_internal::world_section_size_v3(kCells),
+             kWorldSize);
+    CHECK_EQ(kWorldSize + kItemsSize, kJointSize);
+    CHECK_EQ(read_u32(bytes, v3w::active_bodies_offset(kCells)), 0U);
+    CHECK_EQ(read_u32(bytes, v3j::items_section_offset(kCells)), 3U);
+
+    nw::World parsed;
+    CHECK(parse_joint(bytes, kSide, kSide, kCells, parsed) ==
+          nw::SnapshotError::None);
+    CHECK_EQ(parsed.width(), kSide);
+    CHECK_EQ(parsed.height(), kSide);
+    CHECK_EQ(parsed.cell_count(), kCells);
+    CHECK_EQ(parsed.body_count(), 0U);
+    CHECK_EQ(nw::WorldTestAccess::active_items(parsed), 3U);
+    CHECK(parsed.plant_overlay_is_empty());
+    CHECK_EQ(nw::WorldTestAccess::overlay_ref(parsed, 0), 0xFFFFU);
+    CHECK_EQ(nw::WorldTestAccess::overlay_ref(parsed, kCells / 2), 0xFFFFU);
+    CHECK_EQ(nw::WorldTestAccess::overlay_ref(parsed, kCells - 1), 0xFFFFU);
+    CHECK_EQ(parsed.cell(0, 0), source.cell(0, 0));
+    CHECK_EQ(parsed.cell(static_cast<int>(kSide - 1),
+                         static_cast<int>(kSide - 1)),
+             source.cell(static_cast<int>(kSide - 1),
+                         static_cast<int>(kSide - 1)));
+
+    std::vector<std::uint8_t> rewritten;
+    CHECK(write_joint(parsed, rewritten) == nw::SnapshotError::None);
+    CHECK(rewritten == bytes);
+}
+
+// H2: joint truncation at every seam leaves out untouched and reports the
+// existing Truncated error.
+TEST(snapshot_v3_world_items_truncation_matrix) {
+    nw::World source;
+    CHECK(make_world(source, 8, 8));
+    CHECK(clear_cells(source));
+    nw::BodyId body{};
+    CHECK(source.add_body(nw::Body{1, 1, 2, 2}, body).ok());
+    nw::ItemId item{};
+    CHECK(source.add_item(make_food(), 0, 0, item).ok());
+    std::vector<std::uint8_t> bytes;
+    CHECK(write_joint(source, bytes) == nw::SnapshotError::None);
+    const std::uint32_t cells = 64;
+    const std::size_t world_size = v3j::world_section_size(cells);
+    CHECK_EQ(bytes.size(), world_size + v3j::kItemsSectionSize);
+
+    nw::World out;
+    CHECK(make_world(out, 12, 10));
+    CHECK(clear_cells(out));
+    nw::BodyId out_body{};
+    CHECK(out.add_body(nw::Body{2, 2, 2, 2}, out_body).ok());
+    nw::ItemId out_item{};
+    CHECK(out.add_item(make_material(), 5, 5, out_item).ok());
+    std::vector<std::uint8_t> before;
+    CHECK(write_joint(out, before) == nw::SnapshotError::None);
+
+    const std::array<std::size_t, 7> cuts{
+        0,
+        16 + cells / 2,
+        v3w::body_slot_offset(cells, 20) + 5,
+        world_size,
+        world_size + 2,
+        world_size + 4 + 10 * 38 + 10,
+        bytes.size() - 1};
+    for (const std::size_t cut : cuts) {
+        std::vector<std::uint8_t> truncated(
+            bytes.begin(),
+            bytes.begin() + static_cast<std::ptrdiff_t>(cut));
+        CHECK(parse_joint(truncated, 8, 8, cells, out) ==
+              nw::SnapshotError::Truncated);
+        std::vector<std::uint8_t> after;
+        CHECK(write_joint(out, after) == nw::SnapshotError::None);
+        CHECK(after == before);
+    }
+}
+
+// H3: joint source-side I/O errors keep the existing classification and leave
+// the target World untouched.
+TEST(snapshot_v3_world_items_source_io_errors) {
+    nw::World source;
+    make_mixed(source);
+    std::vector<std::uint8_t> bytes;
+    CHECK(write_joint(source, bytes) == nw::SnapshotError::None);
+    const std::uint32_t cells = 256;
+    const std::size_t world_size = v3j::world_section_size(cells);
+
+    nw::World out;
+    CHECK(make_world(out, 12, 10));
+    CHECK(clear_cells(out));
+    nw::ItemId out_item{};
+    CHECK(out.add_item(make_food(), 0, 0, out_item).ok());
+    std::vector<std::uint8_t> before;
+    CHECK(write_joint(out, before) == nw::SnapshotError::None);
+
+    {
+        nw::SnapshotSource input{};
+        CHECK(parse_joint_with(input, 16, 16, cells, out) ==
+              nw::SnapshotError::InvalidSource);
+        std::vector<std::uint8_t> after;
+        CHECK(write_joint(out, after) == nw::SnapshotError::None);
+        CHECK(after == before);
+    }
+
+    struct Fault {
+        std::size_t at;
+        nw::SnapshotReadResult result;
+        nw::SnapshotError expected;
+    };
+    const std::array<Fault, 4> faults{{
+        {16, nw::SnapshotReadResult::EndOfStream,
+         nw::SnapshotError::Truncated},
+        {world_size + 4 + 10, nw::SnapshotReadResult::EndOfStream,
+         nw::SnapshotError::Truncated},
+        {16, nw::SnapshotReadResult::IoError, nw::SnapshotError::IoError},
+        {world_size + 4 + 10, nw::SnapshotReadResult::IoError,
+         nw::SnapshotError::IoError},
+    }};
+    for (const Fault& fault_case : faults) {
+        FaultSource fault;
+        fault.bytes = bytes;
+        fault.fault_at = fault_case.at;
+        fault.fault_result = fault_case.result;
+        nw::SnapshotSource input{};
+        input.context = &fault;
+        input.read = &FaultSource::read;
+        input.rewind = &FaultSource::rewind;
+        input.size = &FaultSource::size;
+        CHECK(parse_joint_with(input, 16, 16, cells, out) ==
+              fault_case.expected);
+        std::vector<std::uint8_t> after;
+        CHECK(write_joint(out, after) == nw::SnapshotError::None);
+        CHECK(after == before);
+    }
+}
+
+// H4: joint sink failures during WORLD, during ITEMS and at each final flush
+// report IoError, never publish output, and leave the source World unchanged.
+TEST(snapshot_v3_world_items_writer_sink_failure) {
+    nw::World source;
+    make_mixed(source);
+    std::vector<std::uint8_t> baseline;
+    CHECK(write_joint(source, baseline) == nw::SnapshotError::None);
+
+    FailingSink world_counter;
+    {
+        nw::SnapshotSink world_sink{};
+        world_sink.context = &world_counter;
+        world_sink.write = &FailingSink::write;
+        CHECK(nw::snapshot_v3_internal::write_world_section_v3(
+                  source, world_sink) == nw::SnapshotError::None);
+    }
+    const std::size_t world_calls = world_counter.calls;
+    CHECK(world_calls > 1);
+
+    FailingSink counter;
+    std::vector<std::uint8_t> counted;
+    CHECK(write_joint_failing(source, counter, &counted) ==
+          nw::SnapshotError::None);
+    CHECK(counted == baseline);
+    const std::size_t total_calls = counter.calls;
+    CHECK(total_calls > world_calls);
+
+    const std::array<std::size_t, 4> failures{
+        1, world_calls, world_calls + 1, total_calls};
+    for (const std::size_t fail : failures) {
+        FailingSink sink;
+        sink.fail_on_call = fail;
+        std::vector<std::uint8_t> out;
+        CHECK(write_joint_failing(source, sink, &out) ==
+              nw::SnapshotError::IoError);
+        CHECK_EQ(sink.calls, fail);
+        CHECK(out.empty());
+    }
+
+    std::vector<std::uint8_t> after;
+    CHECK(write_joint(source, after) == nw::SnapshotError::None);
+    CHECK(after == baseline);
+}
+
+// H5: repeated joint writes are byte-identical, repeated parses agree on all
+// persistent fields, and parsing does not mutate the serialized state.
+TEST(snapshot_v3_world_items_repeated_round_trips) {
+    nw::World source;
+    make_mixed(source);
+    std::vector<std::uint8_t> first;
+    std::vector<std::uint8_t> second;
+    CHECK(write_joint(source, first) == nw::SnapshotError::None);
+    CHECK(write_joint(source, second) == nw::SnapshotError::None);
+    CHECK(first == second);
+
+    nw::World parsed_a;
+    nw::World parsed_b;
+    CHECK(parse_joint(first, 16, 16, 256, parsed_a) ==
+          nw::SnapshotError::None);
+    CHECK(parse_joint(second, 16, 16, 256, parsed_b) ==
+          nw::SnapshotError::None);
+    compare_world_fields(source, parsed_a);
+    compare_world_fields(parsed_a, parsed_b);
+
+    std::vector<std::uint8_t> rewritten_a;
+    std::vector<std::uint8_t> rewritten_b;
+    CHECK(write_joint(parsed_a, rewritten_a) == nw::SnapshotError::None);
+    CHECK(write_joint(parsed_b, rewritten_b) == nw::SnapshotError::None);
+    CHECK(rewritten_a == first);
+    CHECK(rewritten_b == first);
+}
+
+// H7: overlay is neither serialized nor rebuilt, and a carried item without an
+// Inventory owner is accepted at the WORLD+ITEMS boundary.
+TEST(snapshot_v3_world_items_overlay_not_serialized) {
+    nw::World source;
+    CHECK(make_world(source, 8, 8));
+    nw::Item carried{};
+    carried.value = make_food();
+    carried.x = 4;
+    carried.y = 4;
+    set_active(source, 0, 1, carried, true);
+    nw::WorldTestAccess::set_active_items(source, 1);
+
+    nw::WorldTestAccess::set_overlay_ref(source, 0, 1);
+    nw::WorldTestAccess::set_overlay_ref(source, 17, 2);
+    nw::WorldTestAccess::set_overlay_ref(source, 63, 3);
+    std::vector<std::uint8_t> with_overlay;
+    CHECK(write_joint(source, with_overlay) == nw::SnapshotError::None);
+
+    nw::WorldTestAccess::set_overlay_ref(source, 0, 0xFFFFU);
+    nw::WorldTestAccess::set_overlay_ref(source, 17, 0xFFFFU);
+    nw::WorldTestAccess::set_overlay_ref(source, 63, 0xFFFFU);
+    std::vector<std::uint8_t> without_overlay;
+    CHECK(write_joint(source, without_overlay) == nw::SnapshotError::None);
+    CHECK(with_overlay == without_overlay);
+
+    nw::World parsed;
+    CHECK(parse_joint(with_overlay, 8, 8, 64, parsed) ==
+          nw::SnapshotError::None);
+    CHECK(parsed.plant_overlay_is_empty());
+    CHECK_EQ(nw::WorldTestAccess::overlay_ref(parsed, 0), 0xFFFFU);
+    CHECK_EQ(nw::WorldTestAccess::overlay_ref(parsed, 17), 0xFFFFU);
+    CHECK_EQ(nw::WorldTestAccess::overlay_ref(parsed, 63), 0xFFFFU);
+    CHECK_EQ(nw::WorldTestAccess::item_state(parsed, 0), 1U);
+    CHECK(nw::WorldTestAccess::item_carried(parsed, 0));
 }

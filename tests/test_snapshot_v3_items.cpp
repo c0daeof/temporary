@@ -243,6 +243,74 @@ void expect_parser_invalid(const std::vector<std::uint8_t>& bytes) {
           nw::SnapshotError::InvalidWorld);
 }
 
+struct FaultSource {
+    std::vector<std::uint8_t> bytes;
+    std::size_t pos = 0;
+    std::size_t fault_at = std::numeric_limits<std::size_t>::max();
+    nw::SnapshotReadResult fault_result = nw::SnapshotReadResult::Ok;
+
+    static nw::SnapshotReadResult read(void* context, void* data,
+                                       std::size_t size) noexcept {
+        auto* source = static_cast<FaultSource*>(context);
+        if (source->fault_result != nw::SnapshotReadResult::Ok &&
+            source->pos >= source->fault_at) {
+            return source->fault_result;
+        }
+        if (source->pos > source->bytes.size() ||
+            size > source->bytes.size() - source->pos) {
+            return nw::SnapshotReadResult::EndOfStream;
+        }
+        for (std::size_t i = 0; i < size; ++i) {
+            static_cast<std::uint8_t*>(data)[i] =
+                source->bytes[source->pos + i];
+        }
+        source->pos += size;
+        return nw::SnapshotReadResult::Ok;
+    }
+    static bool rewind(void* context) noexcept {
+        static_cast<FaultSource*>(context)->pos = 0;
+        return true;
+    }
+    static bool size(void* context, std::uint64_t& out) noexcept {
+        out = static_cast<std::uint64_t>(
+            static_cast<FaultSource*>(context)->bytes.size());
+        return true;
+    }
+};
+
+struct FailingSink {
+    std::vector<std::uint8_t> bytes;
+    std::size_t calls = 0;
+    std::size_t fail_on_call = 0;
+
+    static bool write(void* context, const void* data,
+                      std::size_t size) noexcept {
+        auto* sink = static_cast<FailingSink*>(context);
+        ++sink->calls;
+        if (sink->fail_on_call != 0 && sink->calls == sink->fail_on_call) {
+            return false;
+        }
+        const auto* source = static_cast<const std::uint8_t*>(data);
+        sink->bytes.insert(sink->bytes.end(), source, source + size);
+        return true;
+    }
+};
+
+nw::SnapshotError parse_items_with(nw::SnapshotSource& input,
+                                   std::uint64_t section_size,
+                                   nw::World& out) {
+    return nw::snapshot_v3_internal::parse_items_section_v3(
+        input, section_size, out);
+}
+
+nw::SnapshotError write_items_with(const nw::World& world,
+                                   FailingSink& sink) {
+    nw::SnapshotSink out{};
+    out.context = &sink;
+    out.write = &FailingSink::write;
+    return nw::snapshot_v3_internal::write_items_section_v3(world, out);
+}
+
 } // namespace
 
 TEST(snapshot_v3_items_empty_registry) {
@@ -726,7 +794,8 @@ TEST(snapshot_v3_items_generation_id_extremes) {
         const std::vector<std::uint8_t> bytes = write_items(world, error);
         CHECK(error == nw::SnapshotError::None);
         nw::World parsed;
-        CHECK(make_target(parsed));
+        CHECK(make_world(parsed, 32, 32));
+        CHECK(clear_cells(parsed));
         CHECK(parse_items(bytes, bytes.size(), parsed) ==
               nw::SnapshotError::None);
         CHECK_EQ(nw::WorldTestAccess::item_generation(parsed, 0),
@@ -1002,7 +1071,8 @@ TEST(snapshot_v3_items_free_canonical_boundaries) {
         const std::vector<std::uint8_t> bytes = write_items(world, error);
         CHECK(error == nw::SnapshotError::None);
         nw::World parsed;
-        CHECK(make_target(parsed));
+        CHECK(make_world(parsed, 32, 32));
+        CHECK(clear_cells(parsed));
         CHECK(parse_items(bytes, bytes.size(), parsed) ==
               nw::SnapshotError::None);
         CHECK_EQ(nw::WorldTestAccess::item_generation(parsed, 0),
@@ -1101,7 +1171,8 @@ TEST(snapshot_v3_items_retired_canonical_boundaries) {
         const std::vector<std::uint8_t> bytes = write_items(world, error);
         CHECK(error == nw::SnapshotError::None);
         nw::World parsed;
-        CHECK(make_target(parsed));
+        CHECK(make_world(parsed, 32, 32));
+        CHECK(clear_cells(parsed));
         CHECK(parse_items(bytes, bytes.size(), parsed) ==
               nw::SnapshotError::None);
         CHECK_EQ(nw::WorldTestAccess::item_state(parsed, 0), 2U);
@@ -1312,5 +1383,234 @@ TEST(snapshot_v3_items_future_kinds) {
         CHECK(clear_cells(parsed));
         CHECK(parse_items(invalid, invalid.size(), parsed) ==
               nw::SnapshotError::InvalidWorld);
+    }
+}
+
+// H3: source-side I/O errors keep the existing classification. Section
+// helpers write into the caller-provided staging World, so out preservation is
+// asserted at the joint staging boundary (see the WORLD+ITEMS tests).
+TEST(snapshot_v3_items_source_error_classification) {
+    nw::World source;
+    CHECK(make_world(source, 8, 8));
+    CHECK(nw::WorldTestAccess::set_cell(source, 0, 0, nw::CellType::Empty));
+    nw::ItemId id{};
+    CHECK(source.add_item(make_food(), 0, 0, id).ok());
+    nw::SnapshotError error = nw::SnapshotError::InvalidWorld;
+    const std::vector<std::uint8_t> bytes = write_items(source, error);
+    CHECK(error == nw::SnapshotError::None);
+
+    {
+        nw::SnapshotSource input{};
+        nw::World target;
+        CHECK(make_target(target));
+        CHECK(parse_items_with(input, bytes.size(), target) ==
+              nw::SnapshotError::InvalidSource);
+    }
+
+    const std::array<std::size_t, 3> points{
+        0, 4, v3i::item_slot_offset(id.slot) + 10};
+    for (const std::size_t at : points) {
+        FaultSource fault;
+        fault.bytes = bytes;
+        fault.fault_at = at;
+        fault.fault_result = nw::SnapshotReadResult::EndOfStream;
+        nw::SnapshotSource input{};
+        input.context = &fault;
+        input.read = &FaultSource::read;
+        input.rewind = &FaultSource::rewind;
+        input.size = &FaultSource::size;
+        nw::World target;
+        CHECK(make_target(target));
+        CHECK(parse_items_with(input, bytes.size(), target) ==
+              nw::SnapshotError::Truncated);
+    }
+    for (const std::size_t at : points) {
+        FaultSource fault;
+        fault.bytes = bytes;
+        fault.fault_at = at;
+        fault.fault_result = nw::SnapshotReadResult::IoError;
+        nw::SnapshotSource input{};
+        input.context = &fault;
+        input.read = &FaultSource::read;
+        input.rewind = &FaultSource::rewind;
+        input.size = &FaultSource::size;
+        nw::World target;
+        CHECK(make_target(target));
+        CHECK(parse_items_with(input, bytes.size(), target) ==
+              nw::SnapshotError::IoError);
+    }
+}
+
+// H4: sink failure during the section write or at the final flush must be
+// reported as IoError, never as success, and must not alter the source World.
+TEST(snapshot_v3_items_writer_sink_failure) {
+    nw::World source;
+    CHECK(make_world(source, 8, 8));
+    CHECK(nw::WorldTestAccess::set_cell(source, 0, 0, nw::CellType::Empty));
+    nw::ItemId id{};
+    CHECK(source.add_item(make_food(), 0, 0, id).ok());
+    nw::SnapshotError error = nw::SnapshotError::InvalidWorld;
+    const std::vector<std::uint8_t> baseline = write_items(source, error);
+    CHECK(error == nw::SnapshotError::None);
+
+    FailingSink counter;
+    CHECK(write_items_with(source, counter) == nw::SnapshotError::None);
+    CHECK(counter.calls > 1);
+    CHECK(counter.bytes == baseline);
+
+    const std::array<std::size_t, 2> failures{1, counter.calls};
+    for (const std::size_t fail : failures) {
+        FailingSink sink;
+        sink.fail_on_call = fail;
+        CHECK(write_items_with(source, sink) == nw::SnapshotError::IoError);
+        CHECK_EQ(sink.calls, fail);
+    }
+
+    CHECK(write_items(source, error) == baseline);
+    CHECK(error == nw::SnapshotError::None);
+}
+
+// H5: repeated ITEMS writes are byte-identical and parsing does not mutate the
+// serialized state.
+TEST(snapshot_v3_items_deterministic_repeated_round_trip) {
+    nw::World source;
+    CHECK(make_world(source, 16, 16));
+    CHECK(clear_cells(source));
+    nw::ItemId food{};
+    nw::ItemId material{};
+    CHECK(source.add_item(make_food(), 0, 0, food).ok());
+    CHECK(source.add_item(make_material(), 1, 0, material).ok());
+    nw::Item carried{};
+    carried.value = make_food();
+    carried.x = 2;
+    carried.y = 2;
+    set_active(source, 2, 1, carried, true);
+    set_free(source, 3, 7);
+    set_retired(source, 4);
+    nw::WorldTestAccess::set_active_items(source, 3);
+
+    nw::SnapshotError error = nw::SnapshotError::InvalidWorld;
+    const std::vector<std::uint8_t> first = write_items(source, error);
+    CHECK(error == nw::SnapshotError::None);
+    const std::vector<std::uint8_t> second = write_items(source, error);
+    CHECK(error == nw::SnapshotError::None);
+    CHECK(first == second);
+
+    nw::World parsed;
+    CHECK(make_target(parsed));
+    CHECK(parse_items(first, first.size(), parsed) ==
+          nw::SnapshotError::None);
+    const std::vector<std::uint8_t> rewritten = write_items(parsed, error);
+    CHECK(error == nw::SnapshotError::None);
+    CHECK(rewritten == first);
+
+    nw::World parsed_again;
+    CHECK(make_target(parsed_again));
+    CHECK(parse_items(rewritten, rewritten.size(), parsed_again) ==
+          nw::SnapshotError::None);
+    CHECK(write_items(parsed_again, error) == first);
+    CHECK(error == nw::SnapshotError::None);
+}
+
+// H6: mixed Active / Free-with-history / Retired slots, maximum Active
+// generation, many ground and carried items, dense and sparse placement.
+TEST(snapshot_v3_items_generation_registry_stress) {
+    nw::ItemValue food = make_food();
+    nw::ItemValue material = make_material();
+
+    {
+        nw::World world;
+        CHECK(make_world(world, 32, 32));
+        CHECK(clear_cells(world));
+
+        for (std::uint32_t slot = 0; slot < 32; ++slot) {
+            nw::Item item{};
+            item.value = (slot % 2 == 0) ? food : material;
+            item.x = static_cast<int>(slot);
+            item.y = 0;
+            set_active(world, slot, slot + 1, item, false);
+        }
+        nw::Item max_generation{};
+        max_generation.value = food;
+        max_generation.x = 0;
+        max_generation.y = 4;
+        set_active(world, 32, 0xFFFFFFFEU, max_generation, false);
+        for (std::uint32_t slot = 33; slot < 41; ++slot) {
+            nw::Item carried{};
+            carried.value = (slot % 2 == 0) ? food : material;
+            carried.x = 10;
+            carried.y = 10;
+            set_active(world, slot, slot + 1, carried, true);
+        }
+        for (std::uint32_t slot = 41; slot < 51; ++slot) {
+            set_free(world, slot, 100 + slot);
+        }
+        for (std::uint32_t slot = 51; slot < 56; ++slot) {
+            set_retired(world, slot);
+        }
+        nw::WorldTestAccess::set_active_items(world, 41);
+
+        nw::SnapshotError error = nw::SnapshotError::InvalidWorld;
+        const std::vector<std::uint8_t> bytes = write_items(world, error);
+        CHECK(error == nw::SnapshotError::None);
+        CHECK_EQ(read_u32(bytes, v3i::kActiveItemsOffset), 41U);
+
+        nw::World parsed;
+        CHECK(make_world(parsed, 32, 32));
+        CHECK(clear_cells(parsed));
+        CHECK(parse_items(bytes, bytes.size(), parsed) ==
+              nw::SnapshotError::None);
+        CHECK_EQ(nw::WorldTestAccess::active_items(parsed), 41U);
+        CHECK_EQ(nw::WorldTestAccess::item_state(parsed, 0), 1U);
+        CHECK_EQ(nw::WorldTestAccess::item_generation(parsed, 32),
+                 0xFFFFFFFEU);
+        CHECK(nw::WorldTestAccess::item_carried(parsed, 40));
+        CHECK_EQ(nw::WorldTestAccess::item_state(parsed, 41), 0U);
+        CHECK_EQ(nw::WorldTestAccess::item_generation(parsed, 41), 141U);
+        CHECK_EQ(nw::WorldTestAccess::item_state(parsed, 51), 2U);
+        CHECK_EQ(nw::WorldTestAccess::item_generation(parsed, 51),
+                 0xFFFFFFFFU);
+        CHECK(write_items(parsed, error) == bytes);
+        CHECK(error == nw::SnapshotError::None);
+    }
+
+    {
+        nw::World world;
+        CHECK(make_world(world, 32, 32));
+        CHECK(clear_cells(world));
+
+        std::uint32_t expected_active = 0;
+        for (std::uint32_t i = 0; i < 32; ++i) {
+            const std::uint32_t slot = i * 8;
+            nw::Item item{};
+            item.value = (i % 2 == 0) ? food : material;
+            item.x = static_cast<int>(i);
+            item.y = 1;
+            set_active(world, slot, i + 1, item, false);
+            set_free(world, slot + 1, 200 + i);
+            set_retired(world, slot + 2);
+            ++expected_active;
+        }
+        nw::WorldTestAccess::set_active_items(world, expected_active);
+
+        nw::SnapshotError error = nw::SnapshotError::InvalidWorld;
+        const std::vector<std::uint8_t> bytes = write_items(world, error);
+        CHECK(error == nw::SnapshotError::None);
+        CHECK_EQ(read_u32(bytes, v3i::kActiveItemsOffset), 32U);
+
+        nw::World parsed;
+        CHECK(make_world(parsed, 32, 32));
+        CHECK(clear_cells(parsed));
+        CHECK(parse_items(bytes, bytes.size(), parsed) ==
+              nw::SnapshotError::None);
+        CHECK_EQ(nw::WorldTestAccess::active_items(parsed), 32U);
+        CHECK_EQ(nw::WorldTestAccess::item_state(parsed, 0), 1U);
+        CHECK_EQ(nw::WorldTestAccess::item_state(parsed, 1), 0U);
+        CHECK_EQ(nw::WorldTestAccess::item_state(parsed, 2), 2U);
+        CHECK_EQ(nw::WorldTestAccess::item_state(parsed, 248), 1U);
+        CHECK_EQ(nw::WorldTestAccess::item_state(parsed, 249), 0U);
+        CHECK_EQ(nw::WorldTestAccess::item_state(parsed, 250), 2U);
+        CHECK(write_items(parsed, error) == bytes);
+        CHECK(error == nw::SnapshotError::None);
     }
 }
