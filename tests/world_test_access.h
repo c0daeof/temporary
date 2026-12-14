@@ -64,6 +64,10 @@ struct WorldTestAccess {
         return world.active_bodies_;
     }
 
+    static void set_active_bodies(World& world, std::uint32_t count) {
+        world.active_bodies_ = count;
+    }
+
     static void set_start_cave(World& world, const World::CellRect& cave) {
         world.start_cave_ = cave;
     }

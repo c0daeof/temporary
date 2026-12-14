@@ -2820,6 +2820,63 @@ SnapshotError parse_items_section_v3(SnapshotSource& source,
     return SnapshotError::None;
 }
 
+SnapshotError cross_validate_world_items_v3(const World& world) noexcept {
+    std::uint32_t active_bodies = 0;
+    for (std::size_t slot = 0; slot < kV3BodySlotCount; ++slot) {
+        if (SnapshotAccess::body_state(world, slot) == kWorldActive) {
+            ++active_bodies;
+        }
+    }
+    std::uint32_t active_items = 0;
+    for (std::size_t slot = 0; slot < kV3ItemSlotCount; ++slot) {
+        if (SnapshotAccess::item_state(world, slot) == kItemActive) {
+            const Item item = SnapshotAccess::item(world, slot);
+            if (item.id.slot != slot ||
+                item.id.generation !=
+                    SnapshotAccess::item_generation(world, slot)) {
+                return SnapshotError::InvalidWorld;
+            }
+            ++active_items;
+        }
+    }
+    if (active_bodies != SnapshotAccess::active_bodies(world) ||
+        active_items != SnapshotAccess::active_items(world)) {
+        return SnapshotError::InvalidWorld;
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError parse_world_items_sections_v3(
+    SnapshotSource& source,
+    std::uint64_t world_section_size,
+    std::uint64_t items_section_size,
+    std::uint32_t world_width,
+    std::uint32_t world_height,
+    std::uint32_t cell_count,
+    World& out) noexcept {
+    World staging;
+    SnapshotError error = parse_world_section_v3(
+        source, world_section_size, world_width, world_height, cell_count,
+        staging);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    error = parse_items_section_v3(source, items_section_size, staging);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    error = cross_validate_world_items_v3(staging);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    try {
+        out = std::move(staging);
+    } catch (...) {
+        return SnapshotError::IoError;
+    }
+    return SnapshotError::None;
+}
+
 } // namespace snapshot_v3_internal
 
 SnapshotError snapshot_measure_v2(const SimulationSession& session,
