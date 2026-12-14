@@ -1327,6 +1327,24 @@ Status: IMPLEMENTATION COMPLETE — awaiting owner acceptance.
   WORLD/ITEMS/PLANTS/container layout, public Snapshot API or `state_hash_v3`.
   Phase 1.2.4.5 not started.
 
+### 13.8 Phase 1.2.4.4-T status — Uniform counter continuation
+
+Status: TEST COMPLETE — awaiting owner acceptance.
+
+- Added test-only behavioral regression
+  `snapshot_v3_uniform_counter_continuation` in
+  `tests/test_snapshot_v3_full_prefix.cpp`.
+- Continuous reference vs. restored-from-prefix branches process one identical
+  Eat attempt; both select the same Plant segment (verified by
+  `index = (counter_before + slot) % edible_count`), lose the same 250 tissue,
+  lose the same biomass and spend the same energy.
+- Counter increments exactly once, including `0xFFFFFFFF → 0`.
+- Full suite: 744/744 under GCC, Clang, ASan/UBSan; GCC CTest 2/2, Clang 2/2,
+  ASan 2/2, Desktop 3/3; MinGW cross build and Windows package succeed.
+- No production code, layout, formula, tuning, Eat behavior or `state_hash_v3`
+  changed. Evidence under `evidence/stage-05-b/phase-1.2.4.4-t/`. Phase
+  1.2.4.5 not started.
+
 ---
 
 ## 14. Owner decisions C1–C6 — APPROVED
