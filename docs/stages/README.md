@@ -17,14 +17,20 @@
 | `STAGE_04_4.md` | Pickup/Drop and carrying costs | Реализован, проверен и принят |
 | `STAGE_04_5.md` | Food Decay, Fatigue and Rest | Реализован, проверен и принят |
 | `STAGE_04_6_DESIGN.md` | Snapshot v2 | Реализован, проверен и принят |
-| `STAGE_05_DESIGN.md` | Plants, Fungi and Environment | Architecture freeze; Phase 1.2.1–1.2.3.3 accepted/owner-verified; Phase 1.2.4 implementation 1.2.4.1–1.2.4.5 complete, 1.2.4.6 finalization/audit prepared, awaiting owner acceptance |
+| `STAGE_05_DESIGN.md` | Plants, Fungi and Environment | Architecture freeze; Phase 1.2.1–1.2.3.3 accepted/owner-verified; Phase 1.2.4 implementation 1.2.4.1–1.2.4.5 complete, 1.2.4.6 finalization/audit accepted; Stage 05-B committed `8501debd7c1ed1c3336169028b54204286178a40` |
 | `STAGE_05.md` | Растения и грибы | Не подготовлен |
-| `STAGE_06.md` | Генетика и размножение | Не подготовлен |
-| `STAGE_07.md` | Индивидуальное обучение и память | Не подготовлен |
+| `STAGE_06_NEURAL_BEHAVIOR.md` | Neural Behavior | Planning document prepared; implementation not started |
+| `STAGE_07.md` | Генетика и размножение (ранее Stage 06) | Не подготовлен |
 | `STAGE_08.md` | Полноценное поведение | Не подготовлен |
 | `STAGE_09.md` | Эволюция и длительные эксперименты | Не подготовлен |
 | `STAGE_10.md` | Desktop-интерфейс и сохранения (Desktop Laboratory) | Не подготовлен |
 | `STAGE_11.md` | Переносимость и ESP | Не подготовлен |
+
+> **Roadmap revision (owner-approved):** Stage 06 = Neural Behavior;
+> Stage 07 = Genetics and Reproduction (moved from previous Stage 06); Stages
+> 08–11 keep their numbers. The previously listed Stage 07 goal (Individual
+> learning and memory) is preserved as a deferred goal with unresolved stage
+> placement; it is not renumbered automatically.
 
 Дизайн Stage 02.7: [`STAGE_02_7_DESIGN.md`](STAGE_02_7_DESIGN.md) — архитектурный
 аудит и план Desktop Foundation.
@@ -80,15 +86,17 @@ are accepted; Phase 1.2.2.4 capture/evidence/documentation is accepted, includin
 owner Windows Runtime verification. Phase 1.2.3.1 Flora update and
 Growth/Regeneration is accepted; Phase 1.2.3.2 Plant Eat and Uniform counter is
 accepted. Phase 1.2.3.3 Plant Sensors is accepted and owner-verified, including
-Windows Runtime; 599 Core tests and the Windows package are confirmed. No
-Phase 1.2 commit exists yet. Phase 1.2.4 (`Stage 05-B / Phase 1.2.4 — Snapshot
-v3`) is implemented through 1.2.4.1–1.2.4.5; 1.2.4.6 finalization/audit
-evidence are prepared and awaiting owner acceptance. Owner-accepted: 1.2.4.1,
-1.2.4.2, 1.2.4.3 and 1.2.4.5 (Windows Runtime 1.2.4.5 owner-checked);
-1.2.4.4/1.2.4.4-T evidence are present. The final section policy rejects
-unknown section IDs and nonzero directory flags, with only known optional FUNGI
-allowed to be absent; full restore rejects a present FUNGI section. Stage 05-B
-acceptance is not declared.
+Windows Runtime; 599 Core tests and the Windows package are confirmed. Phase
+1.2.4 (`Stage 05-B / Phase 1.2.4 — Snapshot v3`) is implemented through
+1.2.4.1–1.2.4.5; 1.2.4.6 finalization/audit evidence are complete. Owner
+accepted Stage 05-B; it is committed at
+`8501debd7c1ed1c3336169028b54204286178a40` (`Stage 05-B: complete flora and
+snapshot v3`). Owner-accepted subphases: 1.2.4.1, 1.2.4.2, 1.2.4.3, 1.2.4.5
+(Windows Runtime 1.2.4.5 owner-checked); 1.2.4.4/1.2.4.4-T evidence are present.
+The final section policy rejects unknown section IDs and nonzero directory flags,
+with only known optional FUNGI allowed to be absent; full restore rejects a
+present FUNGI section. The next focus is Stage 06 Neural Behavior; planning is
+prepared, implementation not started.
 Sensors schema3 80/14, прямое поедание живой растительной ткани,
 растения/грибница как структуры, ресурсы как Items, Snapshot v3, лимиты,
 субэтапы и Viewer зафиксированы; Species A/B, Bite250, rates, thresholds,
@@ -96,3 +104,9 @@ new-plant deferral, stalled Snapshot acceptance и no-consumer A/B baselines
 синхронизированы; Phase 0.2 фиксирует target list только для растения в
 probe-cell и increment counter при Item-food/каждом processed Eat. Остальные
 открытые tuning-вопросы — §14–15 дизайна.
+
+Stage 06 planning: [`STAGE_06_NEURAL_BEHAVIOR.md`](STAGE_06_NEURAL_BEHAVIOR.md) —
+Neural Behavior: real neural-network-controlled movement and Eat in production
+Core, visible in Windows World Viewer; planning only, implementation not started.
+Stage 07 (Genetics and Reproduction) replaces the previous Stage 06 subject and
+will inherit the working neural controller representation from Stage 06.

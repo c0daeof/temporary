@@ -605,7 +605,8 @@ private:
 
 Для Stage 03 допустим provisional sparse seeded graph, но не скриптовый
 контроллер и не жёстко зашитые слои. Точная схема initial topology/seed —
-открытое решение (§10). В Stage 06 seed/топология заменяются геномом без
+открытое решение (§10). В Stage 07 (Genetics and Reproduction; ранее Stage 06)
+seed/топология заменяются геномом без
 изменения evaluation.
 
 ## 6. Determinism and embedded constraints
