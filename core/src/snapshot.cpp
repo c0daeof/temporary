@@ -2285,15 +2285,9 @@ SnapshotError validate_v3_container(SnapshotSource& source,
 
 namespace snapshot_v3_internal {
 
-std::uint64_t world_section_size_v3(std::uint32_t cell_count) noexcept {
-    return static_cast<std::uint64_t>(kV3WorldFixedSize) + cell_count;
-}
+namespace {
 
-SnapshotError write_world_section_v3(const World& world,
-                                     SnapshotSink& sink) noexcept {
-    if (sink.write == nullptr) {
-        return SnapshotError::InvalidArgument;
-    }
+SnapshotError validate_world_state_v3(const World& world) noexcept {
     const std::uint64_t width = world.width();
     const std::uint64_t height = world.height();
     const std::uint64_t cells64 = width * height;
@@ -2308,6 +2302,97 @@ SnapshotError write_world_section_v3(const World& world,
     if (cell_bytes.size() != cells) {
         return SnapshotError::InvalidWorld;
     }
+    for (const CellType cell : cell_bytes) {
+        const std::uint8_t value = static_cast<std::uint8_t>(cell);
+        if (value != static_cast<std::uint8_t>(CellType::Empty) &&
+            value != static_cast<std::uint8_t>(CellType::Soil)) {
+            return SnapshotError::InvalidWorld;
+        }
+    }
+
+    const World::CellRect& cave = SnapshotAccess::start_cave(world);
+    const std::int64_t cave_x1 =
+        static_cast<std::int64_t>(cave.x) + cave.width;
+    const std::int64_t cave_y1 =
+        static_cast<std::int64_t>(cave.y) + cave.height;
+    if (cave.x < 0 || cave.y < 0 || cave.width < 0 || cave.height < 0 ||
+        cave_x1 > static_cast<std::int64_t>(width) ||
+        cave_y1 > static_cast<std::int64_t>(height)) {
+        return SnapshotError::InvalidWorld;
+    }
+
+    std::array<Body, kMaxBodies> active_bodies{};
+    std::uint32_t active_count = 0;
+    for (std::size_t slot = 0; slot < kV3BodySlotCount; ++slot) {
+        const std::uint8_t state = SnapshotAccess::body_state(world, slot);
+        const std::uint32_t generation =
+            SnapshotAccess::body_generation(world, slot);
+        const Body body = SnapshotAccess::body(world, slot);
+        if (state > kWorldRetired) {
+            return SnapshotError::InvalidWorld;
+        }
+        if (state == kWorldActive) {
+            if (generation == 0 ||
+                generation == std::numeric_limits<std::uint32_t>::max() ||
+                body.width <= 0 || body.height <= 0 ||
+                !body_in_bounds(body, static_cast<std::uint32_t>(width),
+                                static_cast<std::uint32_t>(height))) {
+                return SnapshotError::InvalidWorld;
+            }
+            for (std::uint32_t i = 0; i < active_count; ++i) {
+                if (bodies_overlap(active_bodies[i], body)) {
+                    return SnapshotError::InvalidWorld;
+                }
+            }
+            for (std::int64_t y = body.y;
+                 y < static_cast<std::int64_t>(body.y) + body.height; ++y) {
+                for (std::int64_t x = body.x;
+                     x < static_cast<std::int64_t>(body.x) + body.width;
+                     ++x) {
+                    if (!cell_is_empty(world, static_cast<int>(x),
+                                       static_cast<int>(y))) {
+                        return SnapshotError::InvalidWorld;
+                    }
+                }
+            }
+            active_bodies[active_count] = body;
+            ++active_count;
+        } else {
+            if (!body_is_canonical(body)) {
+                return SnapshotError::InvalidWorld;
+            }
+            if (state == kWorldRetired &&
+                generation != std::numeric_limits<std::uint32_t>::max()) {
+                return SnapshotError::InvalidWorld;
+            }
+            if (state == kWorldFree &&
+                generation == std::numeric_limits<std::uint32_t>::max()) {
+                return SnapshotError::InvalidWorld;
+            }
+        }
+    }
+    if (SnapshotAccess::active_bodies(world) != active_count) {
+        return SnapshotError::InvalidWorld;
+    }
+    return SnapshotError::None;
+}
+
+} // namespace
+
+std::uint64_t world_section_size_v3(std::uint32_t cell_count) noexcept {
+    return static_cast<std::uint64_t>(kV3WorldFixedSize) + cell_count;
+}
+
+SnapshotError write_world_section_v3(const World& world,
+                                     SnapshotSink& sink) noexcept {
+    if (sink.write == nullptr) {
+        return SnapshotError::InvalidArgument;
+    }
+    const SnapshotError validation = validate_world_state_v3(world);
+    if (validation != SnapshotError::None) {
+        return validation;
+    }
+    const std::vector<CellType>& cell_bytes = SnapshotAccess::cells(world);
     SnapshotWriter writer(sink);
     const World::CellRect& cave = SnapshotAccess::start_cave(world);
     if (!writer.write_i32(cave.x) || !writer.write_i32(cave.y) ||
@@ -2315,12 +2400,7 @@ SnapshotError write_world_section_v3(const World& world,
         return SnapshotError::IoError;
     }
     for (const CellType cell : cell_bytes) {
-        const std::uint8_t value = static_cast<std::uint8_t>(cell);
-        if (value != static_cast<std::uint8_t>(CellType::Empty) &&
-            value != static_cast<std::uint8_t>(CellType::Soil)) {
-            return SnapshotError::InvalidWorld;
-        }
-        if (!writer.write_u8(value)) {
+        if (!writer.write_u8(static_cast<std::uint8_t>(cell))) {
             return SnapshotError::IoError;
         }
     }

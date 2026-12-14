@@ -18,10 +18,12 @@ namespace v3w = nw::test::snapshot_v3_world;
 
 struct CaptureSink {
     std::vector<std::uint8_t> bytes;
+    std::size_t calls = 0;
 
     static bool write(void* context, const void* data,
                       std::size_t size) noexcept {
         auto* sink = static_cast<CaptureSink*>(context);
+        ++sink->calls;
         const auto* source = static_cast<const std::uint8_t*>(data);
         sink->bytes.insert(sink->bytes.end(), source, source + size);
         return true;
@@ -62,14 +64,26 @@ bool make_world(nw::World& world, std::uint32_t width,
     return nw::World::create(width, height, seed, world).ok();
 }
 
-std::vector<std::uint8_t> write_world(const nw::World& world,
-                                      nw::SnapshotError& error) {
-    CaptureSink sink;
+nw::SnapshotError write_world_to(const nw::World& world,
+                                 CaptureSink& sink) {
     nw::SnapshotSink out{};
     out.context = &sink;
     out.write = &CaptureSink::write;
-    error = nw::snapshot_v3_internal::write_world_section_v3(world, out);
+    return nw::snapshot_v3_internal::write_world_section_v3(world, out);
+}
+
+std::vector<std::uint8_t> write_world(const nw::World& world,
+                                      nw::SnapshotError& error) {
+    CaptureSink sink;
+    error = write_world_to(world, sink);
     return sink.bytes;
+}
+
+void expect_writer_invalid(const nw::World& world) {
+    CaptureSink sink;
+    CHECK(write_world_to(world, sink) == nw::SnapshotError::InvalidWorld);
+    CHECK(sink.bytes.empty());
+    CHECK_EQ(sink.calls, 0U);
 }
 
 nw::SnapshotError parse_world(const std::vector<std::uint8_t>& bytes,
@@ -521,6 +535,176 @@ TEST(snapshot_v3_world_extra_and_wrong_section_size) {
     put_u32(damaged, v3w::body_slot_offset(64, 0) + 1, 1);
     CHECK(parse_world(damaged, damaged.size(), 8, 8, 64, source) ==
           nw::SnapshotError::InvalidWorld);
+}
+
+TEST(snapshot_v3_world_writer_rejects_invalid_state) {
+    nw::World base;
+    CHECK(make_world(base, 8, 8));
+
+    {
+        nw::World world = base;
+        nw::WorldTestAccess::set_start_cave(
+            world, nw::World::CellRect{-1, 0, 0, 0});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        nw::WorldTestAccess::set_start_cave(
+            world, nw::World::CellRect{7, 7, 2, 0});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        nw::WorldTestAccess::set_state(world, 0, 3);
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        CHECK(nw::WorldTestAccess::set_cell(world, 0, 0,
+                                            nw::CellType::Empty));
+        nw::WorldTestAccess::set_state(world, 0, 1);
+        nw::WorldTestAccess::set_generation(world, 0, 0);
+        nw::WorldTestAccess::set_body(world, 0, nw::Body{0, 0, 1, 1});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        CHECK(nw::WorldTestAccess::set_cell(world, 0, 0,
+                                            nw::CellType::Empty));
+        nw::WorldTestAccess::set_state(world, 0, 1);
+        nw::WorldTestAccess::set_generation(world, 0, 0xFFFFFFFFU);
+        nw::WorldTestAccess::set_body(world, 0, nw::Body{0, 0, 1, 1});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        nw::WorldTestAccess::set_state(world, 0, 0);
+        nw::WorldTestAccess::set_generation(world, 0, 0xFFFFFFFFU);
+        nw::WorldTestAccess::set_body(world, 0, nw::Body{});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        nw::WorldTestAccess::set_state(world, 0, 2);
+        nw::WorldTestAccess::set_generation(world, 0, 5);
+        nw::WorldTestAccess::set_body(world, 0, nw::Body{});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        nw::WorldTestAccess::set_state(world, 0, 0);
+        nw::WorldTestAccess::set_generation(world, 0, 1);
+        nw::WorldTestAccess::set_body(world, 0, nw::Body{1, 0, 1, 1});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        nw::WorldTestAccess::set_state(world, 0, 2);
+        nw::WorldTestAccess::set_generation(world, 0, 0xFFFFFFFFU);
+        nw::WorldTestAccess::set_body(world, 0, nw::Body{0, 1, 1, 1});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        CHECK(nw::WorldTestAccess::set_cell(world, 0, 0,
+                                            nw::CellType::Empty));
+        nw::WorldTestAccess::set_state(world, 0, 1);
+        nw::WorldTestAccess::set_generation(world, 0, 1);
+        nw::WorldTestAccess::set_body(world, 0, nw::Body{0, 0, 0, 1});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        CHECK(nw::WorldTestAccess::set_cell(world, 0, 0,
+                                            nw::CellType::Empty));
+        nw::WorldTestAccess::set_state(world, 0, 1);
+        nw::WorldTestAccess::set_generation(world, 0, 1);
+        nw::WorldTestAccess::set_body(world, 0, nw::Body{0, 0, 1, 0});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        nw::WorldTestAccess::set_state(world, 0, 1);
+        nw::WorldTestAccess::set_generation(world, 0, 1);
+        nw::WorldTestAccess::set_body(world, 0, nw::Body{8, 0, 1, 1});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        CHECK(nw::WorldTestAccess::set_cell(world, 0, 0,
+                                            nw::CellType::Empty));
+        nw::WorldTestAccess::set_state(world, 0, 1);
+        nw::WorldTestAccess::set_generation(world, 0, 1);
+        nw::WorldTestAccess::set_body(world, 0, nw::Body{0, 0, 1, 1});
+        nw::WorldTestAccess::set_state(world, 1, 1);
+        nw::WorldTestAccess::set_generation(world, 1, 2);
+        nw::WorldTestAccess::set_body(world, 1, nw::Body{0, 0, 1, 1});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        CHECK(nw::WorldTestAccess::set_cell(world, 0, 0,
+                                            nw::CellType::Soil));
+        nw::WorldTestAccess::set_state(world, 0, 1);
+        nw::WorldTestAccess::set_generation(world, 0, 1);
+        nw::WorldTestAccess::set_body(world, 0, nw::Body{0, 0, 1, 1});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        CHECK(nw::WorldTestAccess::set_cell(world, 0, 0,
+                                            nw::CellType::Empty));
+        nw::WorldTestAccess::set_state(world, 0, 1);
+        nw::WorldTestAccess::set_generation(world, 0, 1);
+        nw::WorldTestAccess::set_body(world, 0, nw::Body{0, 0, 1, 1});
+        expect_writer_invalid(world);
+    }
+    {
+        nw::World world = base;
+        CHECK(nw::WorldTestAccess::set_cell(
+            world, 0, 0, static_cast<nw::CellType>(2)));
+        expect_writer_invalid(world);
+    }
+}
+
+TEST(snapshot_v3_world_writer_valid_mixed_and_zero_cave) {
+    nw::World source;
+    CHECK(make_world(source, 16, 16));
+    CHECK(clear_rect(source, 1, 1, 2, 3));
+    nw::BodyId active{};
+    CHECK(source.add_body(nw::Body{1, 1, 2, 3}, active).ok());
+    nw::WorldTestAccess::set_start_cave(
+        source, nw::World::CellRect{0, 0, 0, 0});
+    nw::WorldTestAccess::set_state(source, 1, 0);
+    nw::WorldTestAccess::set_generation(source, 1, 7);
+    nw::WorldTestAccess::set_body(source, 1, nw::Body{});
+    nw::WorldTestAccess::set_state(source, 2, 2);
+    nw::WorldTestAccess::set_generation(source, 2, 0xFFFFFFFFU);
+    nw::WorldTestAccess::set_body(source, 2, nw::Body{});
+
+    CaptureSink sink;
+    CHECK(write_world_to(source, sink) == nw::SnapshotError::None);
+    CHECK(!sink.bytes.empty());
+    CHECK_EQ(sink.bytes.size(), v3w::section_size(256));
+    CHECK_EQ(read_i32(sink.bytes, 0), 0);
+    CHECK_EQ(read_u32(sink.bytes, v3w::active_bodies_offset(256)), 1U);
+    CHECK_EQ(sink.bytes[v3w::body_slot_offset(256, active.slot)], 1U);
+    CHECK_EQ(sink.bytes[v3w::body_slot_offset(256, 1)], 0U);
+    CHECK_EQ(sink.bytes[v3w::body_slot_offset(256, 2)], 2U);
+
+    nw::World parsed;
+    CHECK(parse_world(sink.bytes, sink.bytes.size(), 16, 16, 256, parsed) ==
+          nw::SnapshotError::None);
+    CHECK_EQ(nw::WorldTestAccess::body_state(parsed, 0), 1U);
+    CHECK_EQ(nw::WorldTestAccess::body_state(parsed, 1), 0U);
+    CHECK_EQ(nw::WorldTestAccess::body_generation(parsed, 1), 7U);
+    CHECK_EQ(nw::WorldTestAccess::body_state(parsed, 2), 2U);
+    CHECK_EQ(nw::WorldTestAccess::body_generation(parsed, 2), 0xFFFFFFFFU);
+    CHECK_EQ(parsed.start_cave().width, 0);
+    CHECK_EQ(parsed.start_cave().height, 0);
+    nw::SnapshotError error = nw::SnapshotError::InvalidWorld;
+    CHECK(write_world(parsed, error) == sink.bytes);
+    CHECK(error == nw::SnapshotError::None);
 }
 
 TEST(snapshot_v3_world_full_round_trip) {
