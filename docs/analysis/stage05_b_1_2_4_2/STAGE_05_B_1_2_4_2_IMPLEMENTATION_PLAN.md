@@ -1385,6 +1385,29 @@ Final ordered `state_hash_v3` contract (FNV-1a64, little-endian):
   state/organism/counts/revision/schemas, all 128 neurons and all 192 synapses.
 - Full detail and known vectors: `evidence/stage-05-b/phase-1.2.4.5/STATE_HASH_V3.md`.
 
+### 13.10 Phase 1.2.4.6 status — Finalization, evidence, no-consumer baselines
+
+Status: FINALIZATION/AUDIT COMPLETE — awaiting owner acceptance.
+
+- Audited NWS3 container, WORLD/ITEMS/PLANTS/SIMULATION/CONTROLLER layouts,
+  transactional restore, atomic `swap_sessions`, and `state_hash_v3` against the
+  frozen contract; no production defect or format/layout/hash mismatch found.
+- No-consumer baselines recorded in
+  `evidence/stage-05-b/phase-1.2.4.6/NO_CONSUMER_BASELINES.md`: Plant
+  suitability feeds Flora growth/regen; plant sensors encode schema3 channels
+  but the default schema-3 network has no synapses so default neural actions are
+  no-ops; Plant Eat and Growth/Regeneration are implemented consumers; Fungi,
+  Viewer Save/Load and public v3 restore are absent/deferred.
+- Traceability matrix, documentation audit, final audit and final report created
+  under `evidence/stage-05-b/phase-1.2.4.6/`.
+- Regression re-run: 768/768 Core tests (GCC, Clang, ASan/UBSan); GCC/Clang/ASan
+  CTest 2/2; Desktop CTest 3/3; MinGW cross build and Windows package succeeded.
+- Documentation statuses reconciled in roadmap, stages README, Stage 05 design
+  §23/§17 and architecture docs. Owner-accepted phases recorded: 1.2.4.1,
+  1.2.4.2, 1.2.4.3, 1.2.4.5 (Windows Runtime 1.2.4.5 owner-checked); 1.2.4.4 and
+  1.2.4.4-T evidence present. Stage 05-B acceptance not declared; Phase 1.2.4.6
+  awaits owner review.
+
 ---
 
 ## 14. Owner decisions C1–C6 — APPROVED

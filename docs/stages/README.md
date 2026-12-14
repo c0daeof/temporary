@@ -17,7 +17,7 @@
 | `STAGE_04_4.md` | Pickup/Drop and carrying costs | Реализован, проверен и принят |
 | `STAGE_04_5.md` | Food Decay, Fatigue and Rest | Реализован, проверен и принят |
 | `STAGE_04_6_DESIGN.md` | Snapshot v2 | Реализован, проверен и принят |
-| `STAGE_05_DESIGN.md` | Plants, Fungi and Environment | Architecture freeze; Phase 1.2.1–1.2.3.3 accepted/owner-verified; Phase 1.2.4 Snapshot v3 in progress; 1.2.4.1 implemented pending owner verification |
+| `STAGE_05_DESIGN.md` | Plants, Fungi and Environment | Architecture freeze; Phase 1.2.1–1.2.3.3 accepted/owner-verified; Phase 1.2.4 implementation 1.2.4.1–1.2.4.5 complete, 1.2.4.6 finalization/audit prepared, awaiting owner acceptance |
 | `STAGE_05.md` | Растения и грибы | Не подготовлен |
 | `STAGE_06.md` | Генетика и размножение | Не подготовлен |
 | `STAGE_07.md` | Индивидуальное обучение и память | Не подготовлен |
@@ -81,13 +81,14 @@ owner Windows Runtime verification. Phase 1.2.3.1 Flora update and
 Growth/Regeneration is accepted; Phase 1.2.3.2 Plant Eat and Uniform counter is
 accepted. Phase 1.2.3.3 Plant Sensors is accepted and owner-verified, including
 Windows Runtime; 599 Core tests and the Windows package are confirmed. No
-Phase 1.2 commit exists yet. Phase 1.2.4 is
-**IN PROGRESS** as `Stage 05-B / Phase 1.2.4 — Snapshot v3`; the six-subphase
-structure and four owner-approved decisions are recorded in the design
-document. The final section policy rejects unknown section IDs and nonzero
-directory flags, with only known optional FUNGI allowed to be absent.
-Subphase 1.2.4.1 is implemented and awaiting owner verification; 1.2.4.2 is not
-started.
+Phase 1.2 commit exists yet. Phase 1.2.4 (`Stage 05-B / Phase 1.2.4 — Snapshot
+v3`) is implemented through 1.2.4.1–1.2.4.5; 1.2.4.6 finalization/audit
+evidence are prepared and awaiting owner acceptance. Owner-accepted: 1.2.4.1,
+1.2.4.2, 1.2.4.3 and 1.2.4.5 (Windows Runtime 1.2.4.5 owner-checked);
+1.2.4.4/1.2.4.4-T evidence are present. The final section policy rejects
+unknown section IDs and nonzero directory flags, with only known optional FUNGI
+allowed to be absent; full restore rejects a present FUNGI section. Stage 05-B
+acceptance is not declared.
 Sensors schema3 80/14, прямое поедание живой растительной ткани,
 растения/грибница как структуры, ресурсы как Items, Snapshot v3, лимиты,
 субэтапы и Viewer зафиксированы; Species A/B, Bite250, rates, thresholds,

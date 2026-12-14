@@ -108,4 +108,10 @@ std::uint64_t state_hash() const noexcept;      // SIMU + NEUR + схема/seed
   формат v2, v1 отклоняется; Restore полностью заменяет target (любое прежнее
   содержимое, любые dims) и при ошибке оставляет target неизменным. Save/Load
   UI отсутствует; Desktop показывает только read-only diagnostics.
+- Snapshot v3 (NWS3, format 3) реализован в Phase 1.2.4.1–1.2.4.5:
+  `snapshot_measure_v3` и `snapshot_validate_v3` публичны; полный
+  transactional restore (WORLD/ITEMS/PLANTS/SIMULATION/CONTROLLER,
+  cross-checks, overlay rebuild, header/hash validation, `swap_sessions`)
+  реализован внутренне (test-declared) без нового публичного API. FUNGI
+  section отклоняется full restore. Save/Load UI отсутствует.
 - Обходных путей изменения биологии через `SimulationSession` нет.

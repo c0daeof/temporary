@@ -129,11 +129,19 @@ public:
 ## 5. Ограничения
 
 - Полный tick и Move-фаза реализованы; Controller вызывается из Tick.
-- `NeuralController`/`Network` runtime реализованы; default factory создаёт
-  schema v2 (64 input / 14 output / 78 neurons).
-- `Network::validate` принимает schema 1 (legacy 40/9) и schema 2 (64/14), но
-  `NeuralController` исполняет только schema 2. Schema 1 доступна только как
-  legacy snapshot/test fixture и не должна незаметно исполняться как schema 2.
+- `NeuralController`/`Network` runtime реализованы; текущий default factory
+  создаёт schema 3 (80 input / 14 output / 94 neurons, без synapses).
+  Historical schema 2 default (64/14/78, также без synapses) сохранён.
+- `Network::validate` принимает schema 1 (legacy 40/9), schema 2 (64/14) и
+  schema 3 (80/14). `NeuralController` исполняет schema 2 и schema 3; schema 1
+  допустима только как legacy/canonical empty/test fixture и не является
+  активным Bound controller в runtime.
+- Default factory не добавляет synapses, поэтому без custom/test network
+  стандартный neural path не производит действий; это ограничение, а не
+  inference-driven behavior.
+- Snapshot v3 CONTROLLER section (148384 B) и `state_hash_v3` реализованы в
+  Phase 1.2.4.5; см. `docs/stages/STAGE_05_DESIGN.md` §8.3.5/§23 и
+  `evidence/stage-05-b/phase-1.2.4.5/`.
 - RNG/шум не реализованы.
 - Generic Controller state не хэшируется и не откатывается Simulation;
   `NeuralController` state входит в session/controller hash. Replay

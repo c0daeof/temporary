@@ -17,9 +17,13 @@ panel) и Phase 1.2.2.4 (capture/evidence/documentation) приняты, вкл�
 (Flora update + Growth/Regeneration) принята. Phase 1.2.3.2 (Plant Eat +
 Uniform counter) принята. Phase 1.2.3.3 (Plant Sensors) принята и проверена
 владельцем, включая Windows Runtime; 599 Core tests и Windows package
-подтверждены. Phase 1.2.4: **IN PROGRESS** — официальное название
-`Stage 05-B / Phase 1.2.4 — Snapshot v3`; подэтап 1.2.4.1 реализован и ожидает
-owner verification. Commit для Phase 1.2 не создавался.
+подтверждены. Phase 1.2.4 (`Stage 05-B / Phase 1.2.4 — Snapshot v3`): implementation of
+subphases 1.2.4.1–1.2.4.5 is complete; 1.2.4.6 finalization/audit evidence is
+prepared and awaiting owner acceptance. Owner-accepted: 1.2.4.1, 1.2.4.2,
+1.2.4.3 and 1.2.4.5 (Windows Runtime 1.2.4.5 owner-checked). Evidence and tests
+for 1.2.4.4/1.2.4.4-T are present; a separate owner-acceptance record for them
+was not found. Stage 05-B acceptance is not declared. No Phase 1.2 commit has
+been created.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
@@ -1792,10 +1796,13 @@ categories, eating model, capacities) больше не открыты: они �
 thresholds синхронизированы и FROZEN. Открытые вопросы §15 не меняют эти
 значения. Phase 1.1 принята; Phase 1.2.1 принята. Phase 1.2.2.1–1.2.2.4
 приняты, включая Windows Runtime 1.2.2.4. Phase 1.2.3.1–1.2.3.3 приняты,
-включая Windows Runtime 1.2.3.3. Phase 1.2.4 имеет статус
-**IN PROGRESS** — `Stage 05-B / Phase 1.2.4 — Snapshot v3`;
-структура подэтапов утверждена. 1.2.4.1 реализован и ожидает owner verification;
-1.2.4.2 не начата.
+включая Windows Runtime 1.2.3.3. Phase 1.2.4 (`Stage 05-B / Phase 1.2.4 —
+Snapshot v3`) реализована через 1.2.4.1–1.2.4.5; 1.2.4.6 finalization/audit
+evidence подготовлены и ожидают owner acceptance. Приняты владельцем 1.2.4.1,
+1.2.4.2, 1.2.4.3 и 1.2.4.5 (Windows Runtime 1.2.4.5 проверен владельцем);
+evidence для 1.2.4.4/1.2.4.4-T присутствуют. Следующий основной фокус после
+принятия Stage 05-B — реальный neural inference и inference-driven поведение
+организмов (roadmap direction; не начато).
 
 ## 18. Phase 1.2.1 implementation status
 
@@ -1894,11 +1901,13 @@ Phase 1.2.3.2 принята. Plant sensors were not part of 1.2.3.2.
 Phase 1.2.3.3 принята и проверена владельцем, включая Windows Runtime.
 Подтверждены 599 Core tests, Desktop CTest, Windows MinGW package и Viewer
 Plant Sensors evidence. Snapshot v3, fungi, seeds and reproduction are not
-implemented.
+implemented at the time of Phase 1.2.3.3. (Snapshot v3 was subsequently
+implemented in Phase 1.2.4.1–1.2.4.5; fungi, seeds and reproduction remain not
+implemented.)
 
 ## 23. Phase 1.2.4 — Snapshot v3 status
 
-**IN PROGRESS**
+**IMPLEMENTATION COMPLETE — 1.2.4.6 FINALIZATION/AUDIT PREPARED — AWAITING OWNER ACCEPTANCE**
 
 Официальное название:
 
@@ -1909,24 +1918,36 @@ Stage 05-B / Phase 1.2.4 — Snapshot v3
 ### 23.1 Approved subphases
 
 - **1.2.4.1** — NWS3 container, version gate, header, directory, footer, CRC.
-  - **IMPLEMENTED / PENDING OWNER VERIFICATION**
-- **1.2.4.2** — WORLD + ITEMS.
+  - **IMPLEMENTED / OWNER-ACCEPTED**
+- **1.2.4.2** — WORLD + ITEMS (1.2.4.2.1–1.2.4.2.4).
+  - **IMPLEMENTED / OWNER-ACCEPTED**
 - **1.2.4.3** — PLANTS + derived overlay reconstruction.
+  - **IMPLEMENTED / OWNER-ACCEPTED**
 - **1.2.4.4** — SIMULATION, tuning, seed and Uniform counter.
+  - **IMPLEMENTED / EVIDENCE COMPLETE** (separate owner-acceptance record not found)
 - **1.2.4.5** — CONTROLLER, full serialization and transactional restore.
+  - **IMPLEMENTED / OWNER-ACCEPTED** (Windows Runtime owner-checked)
 - **1.2.4.6** — Evidence, documentation, no-consumer baselines and Windows
   Runtime acceptance.
+  - **EVIDENCE/FINALIZATION COMPLETE / AWAITING OWNER ACCEPTANCE**
 
 Dependencies and boundaries remain as specified in the planning audit. Scope is
 not expanded by this status freeze.
 
-1.2.4.1 реализован: NWS3 container validation, version gate, header/directory/
-footer CRC checks и snapshot_measure v3. Payload sections are not serialized in
-this subphase. Production Snapshot API is explicitly format-specific:
+Historical note: 1.2.4.1 реализовал NWS3 container validation, version gate,
+header/directory/footer CRC checks и `snapshot_measure_v3`; payload parsing was
+deferred at that subphase. Subsequently 1.2.4.2–1.2.4.5 implemented
+WORLD/ITEMS/PLANTS/SIMULATION/CONTROLLER serialization, cross-section
+validation, derived overlay reconstruction, full internal transactional restore
+and `state_hash_v3`. Production Snapshot API remains format-specific:
 `snapshot_measure_v3`, `snapshot_validate_v3`, `snapshot_write_v2`. Generic
-Snapshot APIs are absent. Historical v2 measure/validate/restore declarations
-are test-only; public v3 reader rejects v2. NWS3 writer and restore are not
-implemented. Subphase waits for owner verification, including Windows Runtime.
+Snapshot APIs and public v3 writer/restore are absent; the full v3 restore is
+internal and declared only in test headers
+(`tests/snapshot_v3_controller_layout.h`). Historical v2
+measure/validate/restore declarations remain test-only; public v3 reader rejects
+v2. Full restore rejects a present FUNGI section (see §23.2.2). Evidence:
+`evidence/stage-05-b/phase-1.2.4.*/` (including `phase-1.2.4.5/` and
+`phase-1.2.4.6/`).
 
 ### 23.2 OWNER-APPROVED decisions
 
@@ -1957,7 +1978,9 @@ policy replaces the earlier intent to skip unknown optional sections. It does
 not change the frozen header/directory/footer layout: header 128 B, directory
 entry 28 B, footer 8 B, and existing field placement/semantics remain fixed.
 FUNGI remains a known optional section for the future 05-D phase and is not
-implemented or serialized in Phase 1.2.4.
+implemented or serialized in Phase 1.2.4. Full v3 restore in Phase 1.2.4.5
+rejects a present FUNGI section with `SchemaMismatch` (owner-approved) rather
+than silently ignoring it.
 
 #### 23.2.3 Viewer Save/Load UI — OWNER-APPROVED
 
@@ -1989,9 +2012,17 @@ thresholds or performance requirements.
 - Core Snapshot API remains independent of filesystem, Desktop, SDL and OS.
 - MCU persistence policy is unchanged.
 
-### 23.4 State hash decision — OWNER DECISION REQUIRED
+### 23.4 State hash decision — OWNER-APPROVED / IMPLEMENTED
 
-Before 1.2.4.5 implementation, the owner must approve the exact content and
-field order of `state_hash_v3`. The current `state_hash_v3` scaffold is not
-automatically the final contract. No final hash composition is invented here;
-hash implementation is unchanged by this documentation freeze.
+The owner approved the final `state_hash_v3` contract for Phase 1.2.4.5:
+FNV-1a64 little-endian over the combined session hash (version 3, initialized,
+config seed, `SIMU` + simulation sub-hash, `NEUR` + controller sub-hash). The
+simulation sub-hash extends the existing `Simulation::state_hash()` with Active
+Uniform counters, seed, Flora/Environment tuning and Plant Registry state in a
+fixed order; the derived Plant overlay is excluded. The controller sub-hash
+covers factory identity (0 = schema-3 default, 1 = schema-2 historical default),
+factory seed, all 32 slots and the complete 128-neuron / 192-synapse capacity.
+Exact field order and known vectors are recorded in
+`evidence/stage-05-b/phase-1.2.4.5/STATE_HASH_V3.md` and in the implementation
+plan §13.9. Public `Simulation::state_hash()`, `SimulationSession::state_hash()`
+and `NeuralController::state_hash()` semantics are unchanged.

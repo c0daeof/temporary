@@ -150,12 +150,18 @@ registry, initial spawn, preflight, static Viewer) принята. Phase 1.2.2.1
 Phase 1.2.3.1 (Flora update + Growth/Regeneration) принята. Phase 1.2.3.2
 (Plant Eat + Uniform counter) принята. Phase 1.2.3.3 (Plant Sensors) принята
 и проверена владельцем, включая Windows Runtime; 599 Core tests и Windows
-package подтверждены. Phase 1.2.4 имеет статус **IN PROGRESS** —
-`Stage 05-B / Phase 1.2.4 — Snapshot v3`; утверждены шесть подэтапов и четыре
-owner-approved решения; финальная directory policy отклоняет неизвестные
+package подтверждены. Phase 1.2.4 (`Stage 05-B / Phase 1.2.4 — Snapshot v3`)
+реализована через 1.2.4.1–1.2.4.5; 1.2.4.6 finalization/audit evidence
+подготовлены и ожидают owner acceptance. Владельцем приняты 1.2.4.1, 1.2.4.2,
+1.2.4.3 и 1.2.4.5; Windows Runtime 1.2.4.5 проверен владельцем (все Windows
+tests passed). Для 1.2.4.4 и 1.2.4.4-T evidence присутствуют; отдельная запись
+owner acceptance не найдена. Финальная directory policy отклоняет неизвестные
 section IDs и nonzero flags, допуская отсутствие только известной optional
-FUNGI. Подэтап 1.2.4.1 реализован и ожидает owner verification; 1.2.4.2 не
-начата. Остальные открытые tuning-значения не меняют утверждённые.
+FUNGI; present FUNGI отклоняется full restore. Stage 05-B acceptance не
+объявляется; commit для Phase 1.2 не создавался. Следующий основной фокус
+после принятия Stage 05-B — реальный neural inference и inference-driven
+поведение организмов (не начато). Остальные открытые tuning-значения не меняют
+утверждённые.
 
 ### Stage 06. Генетика и размножение
 Генетические элементы с ID, симметричное скрещивание, уникальные и совпадающие гены, мутации, совместимость, активное спаривание, яйца, взросление, старение и смерть.
