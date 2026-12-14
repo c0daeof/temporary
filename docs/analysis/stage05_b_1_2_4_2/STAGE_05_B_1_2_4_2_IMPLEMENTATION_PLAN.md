@@ -1303,6 +1303,30 @@ Status: IMPLEMENTATION COMPLETE — awaiting owner acceptance.
 - Scope held: no SIMULATION/CONTROLLER/FUNGI, no public v3 restore API, no
   WORLD/ITEMS/container/`state_hash_v3` changes. Phase 1.2.4.4 not started.
 
+### 13.7 Phase 1.2.4.4 status — SIMULATION, tuning, seed, Uniform counter
+
+Status: IMPLEMENTATION COMPLETE — awaiting owner acceptance.
+
+- SIMULATION writer/parser implemented in `core/src/snapshot.cpp` with the
+  3104-byte frozen layout (`tick`, `seed`, Physiology/Flora/Environment tuning,
+  `active_organisms`, 32×91 organism slots), Uniform counter at `+87`.
+- Free/Retired counters require `0`; Active counters restore exactly, including
+  `0xFFFFFFFF`. Eat semantics and wrapping unchanged.
+- Cross-section ownership added: Body↔Organism and Item↔Inventory, reusing the
+  Core inventory-ownership validator; noncanonical empty Inventory entries are
+  rejected. Deferred boundary of the 1.2.4.3 prefix is preserved.
+- Full-prefix pipeline: WORLD → ITEMS → cross-check → PLANTS (deferred) →
+  SIMULATION (restores tuning) → ownership → full Plant/tuning validation →
+  overlay rebuild → atomic output assignment. Non-default valid tuning is not
+  rejected; Plant/tuning mismatches return `InvalidFlora`.
+- New tests: S 15 + U 12 + T 5 + R 9 (743/743 total under GCC, Clang,
+  ASan/UBSan).
+- Evidence recorded under `evidence/stage-05-b/phase-1.2.4.4/`.
+- Desktop CTest 3/3, MinGW cross build and Windows package succeed.
+- Scope held: no CONTROLLER/FUNGI, no public v3 restore API, no changes to
+  WORLD/ITEMS/PLANTS/container layout, public Snapshot API or `state_hash_v3`.
+  Phase 1.2.4.5 not started.
+
 ---
 
 ## 14. Owner decisions C1–C6 — APPROVED

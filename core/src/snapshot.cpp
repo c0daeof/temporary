@@ -199,6 +199,28 @@ struct SnapshotAccess {
     static std::vector<std::uint16_t>& overlay_scratch_mut(World& world) {
         return world.overlay_scratch_;
     }
+
+    // ---- simulation configuration / registry staging ----
+    static std::uint64_t seed(const Simulation& simulation) {
+        return simulation.seed_;
+    }
+    static std::uint64_t& seed_mut(Simulation& simulation) {
+        return simulation.seed_;
+    }
+    static FloraTuning& flora_tuning_mut(Simulation& simulation) {
+        return simulation.flora_tuning_;
+    }
+    static const EnvironmentTuning& environment_tuning(
+        const Simulation& simulation) {
+        return simulation.environment_tuning_;
+    }
+    static EnvironmentTuning& environment_tuning_mut(Simulation& simulation) {
+        return simulation.environment_tuning_;
+    }
+    static bool inventory_ownership_is_consistent(
+        const Simulation& simulation) {
+        return simulation.inventory_ownership_is_consistent();
+    }
     static const PhysiologyTuning& simulation_tuning(
         const Simulation& simulation) {
         return simulation.tuning_;
@@ -377,6 +399,7 @@ static_assert(kV3ItemSectionSize ==
               "v3 ITEMS section size");
 constexpr std::uint32_t kV3PlantSectionSize = 2692;
 constexpr std::uint32_t kV3SimulationSectionSize = 3104;
+constexpr std::uint32_t kV3OrganismSlotSize = 91;
 constexpr std::uint32_t kV3ControllerSectionSize = 148384;
 constexpr std::uint32_t kV3FungiSectionSize = 4612;
 constexpr std::uint64_t kV3NoFungiFixedSize = 165552;
@@ -428,6 +451,10 @@ static_assert(kItemSlotSize * kMaxItemsV2 + 4 == kItemSectionSize, "item size");
 static_assert(kSimulationSectionSize == 8 + kTuningFieldCount * 4 + 4 +
                                           kMaxOrganisms * kOrganismSlotSize,
               "simulation size");
+static_assert(kV3SimulationSectionSize ==
+                  8 + 8 + kTuningFieldCount * 4 + 60 + 28 + 4 +
+                      kMaxOrganisms * kV3OrganismSlotSize,
+              "v3 simulation size");
 static_assert(kControllerSlotSize ==
                   1 + 4 + 4 + 2 + 2 + 8 + 4 + 4 +
                       kMaxNeuronsV2 * kNeuronSize +
@@ -3021,21 +3048,10 @@ SnapshotError write_plants_section_v3(const Simulation& simulation,
     return SnapshotError::None;
 }
 
-SnapshotError parse_plants_section_v3(SnapshotSource& source,
-                                      std::uint64_t section_size,
-                                      Simulation& out) noexcept {
-    if (source.read == nullptr) {
-        return SnapshotError::InvalidSource;
-    }
-    if (section_size != kV3PlantSectionSize) {
-        return SnapshotError::SchemaMismatch;
-    }
-    const SnapshotError world_error =
-        validate_world_state_v3(SnapshotAccess::world(out));
-    if (world_error != SnapshotError::None) {
-        return world_error;
-    }
-    SourceReader reader(source, section_size);
+namespace {
+
+SnapshotError read_plants_slots_v3(SourceReader& reader,
+                                   Simulation& out) noexcept {
     std::uint32_t active_plants = 0;
     SnapshotError error = reader.read_u32(active_plants);
     if (error != SnapshotError::None) {
@@ -3113,12 +3129,65 @@ SnapshotError parse_plants_section_v3(SnapshotSource& source,
         SnapshotAccess::plant_slot_mut(out, slot) = plant;
     }
     SnapshotAccess::active_plants_mut(out) = active_plants;
+    return SnapshotError::None;
+}
+
+} // namespace
+
+SnapshotError parse_plants_section_v3(SnapshotSource& source,
+                                      std::uint64_t section_size,
+                                      Simulation& out) noexcept {
+    if (source.read == nullptr) {
+        return SnapshotError::InvalidSource;
+    }
+    if (section_size != kV3PlantSectionSize) {
+        return SnapshotError::SchemaMismatch;
+    }
+    const SnapshotError world_error =
+        validate_world_state_v3(SnapshotAccess::world(out));
+    if (world_error != SnapshotError::None) {
+        return world_error;
+    }
+    SourceReader reader(source, section_size);
+    const SnapshotError read_error = read_plants_slots_v3(reader, out);
+    if (read_error != SnapshotError::None) {
+        return read_error;
+    }
     if (!SnapshotAccess::plant_registry_is_valid(out)) {
         return SnapshotError::InvalidFlora;
     }
     if (!plants_placement_is_valid_v3(SnapshotAccess::world(out),
                                       SnapshotAccess::plant_slots(out))) {
         return SnapshotError::InvalidFlora;
+    }
+    if (reader.offset() != section_size) {
+        return SnapshotError::SchemaMismatch;
+    }
+    return SnapshotError::None;
+}
+
+// PLANTS parse without tuning-dependent validation. Used by the full-prefix
+// pipeline because the FloraTuning arrives later in the stream (SIMULATION),
+// while the PLANTS bytes come first. Full plant validation is performed after
+// SIMULATION parsing.
+SnapshotError parse_plants_section_deferred_v3(SnapshotSource& source,
+                                               std::uint64_t section_size,
+                                               Simulation& out) noexcept {
+    if (source.read == nullptr) {
+        return SnapshotError::InvalidSource;
+    }
+    if (section_size != kV3PlantSectionSize) {
+        return SnapshotError::SchemaMismatch;
+    }
+    const SnapshotError world_error =
+        validate_world_state_v3(SnapshotAccess::world(out));
+    if (world_error != SnapshotError::None) {
+        return world_error;
+    }
+    SourceReader reader(source, section_size);
+    const SnapshotError read_error = read_plants_slots_v3(reader, out);
+    if (read_error != SnapshotError::None) {
+        return read_error;
     }
     if (reader.offset() != section_size) {
         return SnapshotError::SchemaMismatch;
@@ -3194,6 +3263,582 @@ SnapshotError parse_world_items_plants_sections_v3(
         return error;
     }
     error = parse_plants_section_v3(source, plants_section_size, staging);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    error = rebuild_plant_overlay_v3(staging);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    try {
+        out = std::move(staging);
+    } catch (...) {
+        return SnapshotError::IoError;
+    }
+    return SnapshotError::None;
+}
+
+namespace {
+
+// v3 cross-section ownership. Body ownership mirrors Snapshot v2; item
+// ownership reuses the Core inventory-ownership validator (v3 has 256 item
+// slots) and additionally rejects noncanonical empty inventory entries.
+SnapshotError validate_ownership_v3(const Simulation& simulation) noexcept {
+    const World& world = SnapshotAccess::world(simulation);
+    std::array<std::uint8_t, kMaxBodies> owned_bodies{};
+    for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
+        if (SnapshotAccess::organism_state(simulation, slot) !=
+            kOrganismActive) {
+            continue;
+        }
+        const Organism organism =
+            SnapshotAccess::organism(simulation, slot);
+        if (organism.body.slot >= kMaxBodies ||
+            organism.body.generation == 0) {
+            return SnapshotError::InvalidOrganism;
+        }
+        if (SnapshotAccess::body_state(world, organism.body.slot) !=
+                kWorldActive ||
+            SnapshotAccess::body_generation(world, organism.body.slot) !=
+                organism.body.generation) {
+            return SnapshotError::InvalidOrganism;
+        }
+        const Body body =
+            SnapshotAccess::body(world, organism.body.slot);
+        if (body.width != 3 || body.height != 3) {
+            return SnapshotError::InvalidOrganism;
+        }
+        if (owned_bodies[organism.body.slot] != 0) {
+            return SnapshotError::InvalidOrganism;
+        }
+        owned_bodies[organism.body.slot] = 1;
+
+        for (const ItemId& id : organism.inventory.slots()) {
+            if (item_id_canonical_empty(id)) {
+                continue;
+            }
+            if (!id.is_valid() || id.slot >= kMaxItems ||
+                id.generation == 0) {
+                return SnapshotError::InvalidOrganism;
+            }
+        }
+    }
+    for (std::size_t slot = 0; slot < kBodySlotCount; ++slot) {
+        if (SnapshotAccess::body_state(world, slot) == kWorldActive &&
+            owned_bodies[slot] == 0) {
+            return SnapshotError::InvalidOrganism;
+        }
+    }
+    if (!SnapshotAccess::inventory_ownership_is_consistent(simulation)) {
+        return SnapshotError::InvalidOrganism;
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError validate_simulation_state_v3(
+    const Simulation& simulation) noexcept {
+    if (!physiology_tuning_is_valid(
+            SnapshotAccess::simulation_tuning(simulation))) {
+        return SnapshotError::InvalidOrganism;
+    }
+    if (!flora_tuning_is_valid(SnapshotAccess::flora_tuning(simulation))) {
+        return SnapshotError::InvalidFlora;
+    }
+    if (!environment_tuning_is_valid(
+            SnapshotAccess::environment_tuning(simulation))) {
+        return SnapshotError::SchemaMismatch;
+    }
+    std::uint32_t active = 0;
+    const std::uint32_t max_generation =
+        std::numeric_limits<std::uint32_t>::max();
+    for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
+        const std::uint8_t state =
+            SnapshotAccess::organism_state(simulation, slot);
+        const std::uint32_t generation =
+            SnapshotAccess::organism_generation(simulation, slot);
+        const Organism organism =
+            SnapshotAccess::organism(simulation, slot);
+        if (state > kOrganismRetired) {
+            return SnapshotError::InvalidOrganism;
+        }
+        if (state == kOrganismActive) {
+            if (generation == 0 || generation == max_generation ||
+                organism.id.slot != slot ||
+                organism.id.generation != generation ||
+                organism.body.slot >= kMaxBodies ||
+                organism.body.generation == 0 ||
+                !organism.phys.alive ||
+                !physiology_is_valid(organism.phys) ||
+                !valid_move_dir(
+                    static_cast<std::uint8_t>(organism.intent))) {
+                return SnapshotError::InvalidOrganism;
+            }
+            ++active;
+        } else {
+            if (!organism_is_canonical(organism)) {
+                return SnapshotError::InvalidOrganism;
+            }
+            if (state == kOrganismRetired &&
+                generation != max_generation) {
+                return SnapshotError::InvalidOrganism;
+            }
+            if (state == kOrganismFree &&
+                generation == max_generation) {
+                return SnapshotError::InvalidOrganism;
+            }
+        }
+    }
+    if (active != SnapshotAccess::active_organisms(simulation)) {
+        return SnapshotError::InvalidOrganism;
+    }
+    return validate_ownership_v3(simulation);
+}
+
+} // namespace
+
+SnapshotError write_simulation_section_v3(const Simulation& simulation,
+                                          SnapshotSink& sink) noexcept {
+    if (sink.write == nullptr) {
+        return SnapshotError::InvalidArgument;
+    }
+    const SnapshotError validation =
+        validate_simulation_state_v3(simulation);
+    if (validation != SnapshotError::None) {
+        return validation;
+    }
+    SnapshotWriter writer(sink);
+    if (!writer.write_u64(SnapshotAccess::tick_count(simulation)) ||
+        !writer.write_u64(SnapshotAccess::seed(simulation))) {
+        return SnapshotError::IoError;
+    }
+    const PhysiologyTuning& tuning =
+        SnapshotAccess::simulation_tuning(simulation);
+    const std::array<std::int32_t, kTuningFieldCount> raw{{
+        tuning.default_max_energy,
+        tuning.default_max_health,
+        tuning.initial_energy,
+        tuning.initial_health,
+        tuning.basal_cost_per_tick,
+        tuning.starvation_damage_per_tick,
+        tuning.regeneration_per_tick,
+        tuning.move_cost_per_tick,
+        tuning.max_fatigue,
+        tuning.initial_fatigue,
+        tuning.fatigue_per_move,
+        tuning.fatigue_per_carried_mass,
+        tuning.fatigue_recovery_per_tick,
+        tuning.carry_cost_per_mass,
+        tuning.eat_action_cost,
+        tuning.base_carry_mass,
+        tuning.pickup_action_cost,
+        tuning.drop_action_cost,
+        tuning.fatigue_cost_at_max,
+        tuning.rest_energy_cost_per_tick,
+        tuning.rest_recovery_per_tick,
+    }};
+    for (const std::int32_t value : raw) {
+        if (!writer.write_i32(value)) {
+            return SnapshotError::IoError;
+        }
+    }
+    const FloraTuning& flora =
+        SnapshotAccess::flora_tuning(simulation);
+    if (!writer.write_i32(flora.bite_biomass_milli) ||
+        !writer.write_i32(flora.seed_viability_loss_per_tick_milli) ||
+        !writer.write_u16(flora.seed_germination_rate_q8) ||
+        !writer.write_u8(flora.species_count) ||
+        !writer.write_u8(flora.reserved)) {
+        return SnapshotError::IoError;
+    }
+    for (const FloraSpeciesTuning& species : flora.species) {
+        if (!writer.write_i32(species.max_biomass_milli) ||
+            !writer.write_i32(species.max_segment_tissue_milli) ||
+            !writer.write_i32(species.growth_rate_milli) ||
+            !writer.write_i32(species.regen_rate_milli) ||
+            !writer.write_i32(
+                species.nutrition_per_1000_biomass_milli) ||
+            !writer.write_u32(species.flags)) {
+            return SnapshotError::IoError;
+        }
+    }
+    const EnvironmentTuning& environment =
+        SnapshotAccess::environment_tuning(simulation);
+    if (!writer.write_u32(environment.day_cycle_ticks) ||
+        !writer.write_i32(environment.temperature_base_milli) ||
+        !writer.write_i32(environment.temperature_amplitude_milli) ||
+        !writer.write_i32(environment.humidity_base_milli) ||
+        !writer.write_i32(environment.humidity_amplitude_milli) ||
+        !writer.write_u32(environment.precipitation_period_ticks) ||
+        !writer.write_u16(environment.precipitation_intensity_milli) ||
+        !writer.write_u16(environment.reserved)) {
+        return SnapshotError::IoError;
+    }
+    if (!writer.write_u32(
+            SnapshotAccess::active_organisms(simulation))) {
+        return SnapshotError::IoError;
+    }
+    for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
+        const std::uint8_t state =
+            SnapshotAccess::organism_state(simulation, slot);
+        const Organism organism =
+            SnapshotAccess::organism(simulation, slot);
+        const std::uint32_t counter =
+            state == kOrganismActive ? organism.uniform_attempt_counter : 0U;
+        if (!writer.write_u8(state) ||
+            !writer.write_u32(
+                SnapshotAccess::organism_generation(simulation, slot)) ||
+            !writer.write_u32(organism.id.slot) ||
+            !writer.write_u32(organism.id.generation) ||
+            !writer.write_u32(organism.body.slot) ||
+            !writer.write_u32(organism.body.generation) ||
+            !writer.write_i32(organism.phys.energy) ||
+            !writer.write_i32(organism.phys.max_energy) ||
+            !writer.write_i32(organism.phys.health) ||
+            !writer.write_i32(organism.phys.max_health) ||
+            !writer.write_i32(organism.phys.fatigue) ||
+            !writer.write_i32(organism.phys.max_fatigue) ||
+            !writer.write_u64(organism.phys.age_ticks) ||
+            !writer.write_u8(organism.phys.alive ? 1U : 0U) ||
+            !writer.write_u8(
+                static_cast<std::uint8_t>(organism.intent))) {
+            return SnapshotError::IoError;
+        }
+        for (const ItemId& item : organism.inventory.slots()) {
+            if (!writer.write_u32(item.slot) ||
+                !writer.write_u32(item.generation)) {
+                return SnapshotError::IoError;
+            }
+        }
+        if (!writer.write_u32(counter)) {
+            return SnapshotError::IoError;
+        }
+    }
+    if (!writer.flush()) {
+        return SnapshotError::IoError;
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError parse_simulation_section_v3(SnapshotSource& source,
+                                          std::uint64_t section_size,
+                                          Simulation& out) noexcept {
+    if (source.read == nullptr) {
+        return SnapshotError::InvalidSource;
+    }
+    if (section_size != kV3SimulationSectionSize) {
+        return SnapshotError::SchemaMismatch;
+    }
+    SourceReader reader(source, section_size);
+    std::uint64_t tick = 0;
+    std::uint64_t seed = 0;
+    SnapshotError error = reader.read_u64(tick);
+    if (error == SnapshotError::None) {
+        error = reader.read_u64(seed);
+    }
+    if (error != SnapshotError::None) {
+        return error;
+    }
+
+    PhysiologyTuning tuning{};
+    std::array<std::int32_t, kTuningFieldCount> raw{};
+    for (std::int32_t& value : raw) {
+        error = reader.read_i32(value);
+        if (error != SnapshotError::None) {
+            return error;
+        }
+    }
+    tuning.default_max_energy = raw[0];
+    tuning.default_max_health = raw[1];
+    tuning.initial_energy = raw[2];
+    tuning.initial_health = raw[3];
+    tuning.basal_cost_per_tick = raw[4];
+    tuning.starvation_damage_per_tick = raw[5];
+    tuning.regeneration_per_tick = raw[6];
+    tuning.move_cost_per_tick = raw[7];
+    tuning.max_fatigue = raw[8];
+    tuning.initial_fatigue = raw[9];
+    tuning.fatigue_per_move = raw[10];
+    tuning.fatigue_per_carried_mass = raw[11];
+    tuning.fatigue_recovery_per_tick = raw[12];
+    tuning.carry_cost_per_mass = raw[13];
+    tuning.eat_action_cost = raw[14];
+    tuning.base_carry_mass = raw[15];
+    tuning.pickup_action_cost = raw[16];
+    tuning.drop_action_cost = raw[17];
+    tuning.fatigue_cost_at_max = raw[18];
+    tuning.rest_energy_cost_per_tick = raw[19];
+    tuning.rest_recovery_per_tick = raw[20];
+    if (!physiology_tuning_is_valid(tuning)) {
+        return SnapshotError::InvalidOrganism;
+    }
+
+    FloraTuning flora{};
+    error = reader.read_i32(flora.bite_biomass_milli);
+    if (error == SnapshotError::None) {
+        error = reader.read_i32(
+            flora.seed_viability_loss_per_tick_milli);
+    }
+    if (error == SnapshotError::None) {
+        error = reader.read_u16(flora.seed_germination_rate_q8);
+    }
+    if (error == SnapshotError::None) {
+        error = reader.read_u8(flora.species_count);
+    }
+    if (error == SnapshotError::None) {
+        error = reader.read_u8(flora.reserved);
+    }
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    for (FloraSpeciesTuning& species : flora.species) {
+        error = reader.read_i32(species.max_biomass_milli);
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(species.max_segment_tissue_milli);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(species.growth_rate_milli);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(species.regen_rate_milli);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(
+                species.nutrition_per_1000_biomass_milli);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(species.flags);
+        }
+        if (error != SnapshotError::None) {
+            return error;
+        }
+    }
+    if (!flora_tuning_is_valid(flora)) {
+        return SnapshotError::InvalidFlora;
+    }
+
+    EnvironmentTuning environment{};
+    error = reader.read_u32(environment.day_cycle_ticks);
+    if (error == SnapshotError::None) {
+        error = reader.read_i32(environment.temperature_base_milli);
+    }
+    if (error == SnapshotError::None) {
+        error = reader.read_i32(environment.temperature_amplitude_milli);
+    }
+    if (error == SnapshotError::None) {
+        error = reader.read_i32(environment.humidity_base_milli);
+    }
+    if (error == SnapshotError::None) {
+        error = reader.read_i32(environment.humidity_amplitude_milli);
+    }
+    if (error == SnapshotError::None) {
+        error = reader.read_u32(environment.precipitation_period_ticks);
+    }
+    if (error == SnapshotError::None) {
+        error = reader.read_u16(
+            environment.precipitation_intensity_milli);
+    }
+    if (error == SnapshotError::None) {
+        error = reader.read_u16(environment.reserved);
+    }
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    if (!environment_tuning_is_valid(environment)) {
+        return SnapshotError::SchemaMismatch;
+    }
+
+    std::uint32_t active = 0;
+    error = reader.read_u32(active);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    if (active > kMaxOrganisms) {
+        return SnapshotError::InvalidOrganism;
+    }
+
+    const World& world = SnapshotAccess::world(out);
+    std::uint32_t active_count = 0;
+    const std::uint32_t max_generation =
+        std::numeric_limits<std::uint32_t>::max();
+    for (std::size_t slot = 0; slot < kOrganismSlotCount; ++slot) {
+        std::uint8_t state = 0;
+        std::uint32_t generation = 0;
+        Organism organism{};
+        error = reader.read_u8(state);
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(generation);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(organism.id.slot);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(organism.id.generation);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(organism.body.slot);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(organism.body.generation);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(organism.phys.energy);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(organism.phys.max_energy);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(organism.phys.health);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(organism.phys.max_health);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(organism.phys.fatigue);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(organism.phys.max_fatigue);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u64(organism.phys.age_ticks);
+        }
+        std::uint8_t alive = 0;
+        if (error == SnapshotError::None) {
+            error = reader.read_u8(alive);
+        }
+        std::uint8_t intent = 0;
+        if (error == SnapshotError::None) {
+            error = reader.read_u8(intent);
+        }
+        if (error != SnapshotError::None) {
+            return error;
+        }
+        if (alive > 1 || !valid_move_dir(intent)) {
+            return SnapshotError::InvalidOrganism;
+        }
+        organism.phys.alive = alive != 0;
+        organism.intent = static_cast<MoveDir>(intent);
+        for (std::size_t index = 0;
+             index < organism.inventory.capacity(); ++index) {
+            ItemId id{};
+            error = reader.read_u32(id.slot);
+            if (error == SnapshotError::None) {
+                error = reader.read_u32(id.generation);
+            }
+            if (error != SnapshotError::None) {
+                return error;
+            }
+            SnapshotAccess::set_inventory_slot(organism.inventory,
+                                               index, id);
+        }
+        std::uint32_t counter = 0;
+        error = reader.read_u32(counter);
+        if (error != SnapshotError::None) {
+            return error;
+        }
+        organism.uniform_attempt_counter = counter;
+
+        if (state > kOrganismRetired) {
+            return SnapshotError::InvalidOrganism;
+        }
+        if (state == kOrganismActive) {
+            if (generation == 0 || generation == max_generation ||
+                organism.id.slot != slot ||
+                organism.id.generation != generation ||
+                organism.body.slot >= kMaxBodies ||
+                organism.body.generation == 0 ||
+                !organism.phys.alive ||
+                !physiology_is_valid(organism.phys)) {
+                return SnapshotError::InvalidOrganism;
+            }
+            if (SnapshotAccess::body_state(world, organism.body.slot) !=
+                    kWorldActive ||
+                SnapshotAccess::body_generation(
+                    world, organism.body.slot) !=
+                    organism.body.generation) {
+                return SnapshotError::InvalidOrganism;
+            }
+            const Body body =
+                SnapshotAccess::body(world, organism.body.slot);
+            if (body.width != 3 || body.height != 3) {
+                return SnapshotError::InvalidOrganism;
+            }
+            ++active_count;
+        } else {
+            if (!organism_is_canonical(organism)) {
+                return SnapshotError::InvalidOrganism;
+            }
+            if (state == kOrganismRetired &&
+                generation != max_generation) {
+                return SnapshotError::InvalidOrganism;
+            }
+            if (state == kOrganismFree &&
+                generation == max_generation) {
+                return SnapshotError::InvalidOrganism;
+            }
+        }
+        SnapshotAccess::set_organism_slot(out, slot, state, generation,
+                                          organism);
+    }
+    if (active != active_count) {
+        return SnapshotError::InvalidOrganism;
+    }
+    if (reader.offset() != section_size) {
+        return SnapshotError::SchemaMismatch;
+    }
+
+    SnapshotAccess::simulation_tuning_mut(out) = tuning;
+    SnapshotAccess::flora_tuning_mut(out) = flora;
+    SnapshotAccess::environment_tuning_mut(out) = environment;
+    SnapshotAccess::seed_mut(out) = seed;
+    SnapshotAccess::tick_count_mut(out) = tick;
+    SnapshotAccess::active_organisms_mut(out) = active;
+    return SnapshotError::None;
+}
+
+SnapshotError parse_world_items_plants_simulation_sections_v3(
+    SnapshotSource& source,
+    std::uint64_t world_section_size,
+    std::uint64_t items_section_size,
+    std::uint64_t plants_section_size,
+    std::uint64_t simulation_section_size,
+    std::uint32_t world_width,
+    std::uint32_t world_height,
+    std::uint32_t cell_count,
+    Simulation& out) noexcept {
+    Simulation staging;
+    World& staging_world = SnapshotAccess::world_mut(staging);
+    SnapshotError error = parse_world_section_v3(
+        source, world_section_size, world_width, world_height, cell_count,
+        staging_world);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    error = parse_items_section_v3(source, items_section_size, staging_world);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    error = cross_validate_world_items_v3(staging_world);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    // PLANTS bytes precede SIMULATION in the stream. Parse them without
+    // tuning-dependent validation; the FloraTuning arrives with SIMULATION.
+    error = parse_plants_section_deferred_v3(
+        source, plants_section_size, staging);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    error = parse_simulation_section_v3(
+        source, simulation_section_size, staging);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    error = validate_ownership_v3(staging);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    // Full Plant validation against the restored tuning.
+    error = validate_plants_state_v3(staging);
     if (error != SnapshotError::None) {
         return error;
     }

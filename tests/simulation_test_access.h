@@ -51,6 +51,39 @@ struct SimulationTestAccess {
         sim.tick_count_ = value;
     }
 
+    static void set_seed(Simulation& sim, std::uint64_t value) {
+        sim.seed_ = value;
+    }
+
+    static std::uint8_t organism_state(const Simulation& sim,
+                                       std::uint32_t slot) {
+        return slot < nw::kMaxOrganisms
+                   ? static_cast<std::uint8_t>(
+                         sim.organism_slots_[slot].state)
+                   : 0U;
+    }
+
+    static std::uint32_t organism_generation(const Simulation& sim,
+                                             std::uint32_t slot) {
+        return slot < nw::kMaxOrganisms
+                   ? sim.organism_slots_[slot].generation
+                   : 0U;
+    }
+
+    static Organism& organism_payload(Simulation& sim,
+                                      std::uint32_t slot) {
+        return sim.organism_slots_[slot].organism;
+    }
+
+    static const Organism& organism_payload(const Simulation& sim,
+                                            std::uint32_t slot) {
+        return sim.organism_slots_[slot].organism;
+    }
+
+    static void set_organism_count(Simulation& sim, std::uint32_t count) {
+        sim.active_organisms_ = count;
+    }
+
     static World& world_mut(Simulation& sim) { return sim.world_; }
 
     static Plant& plant_slot(Simulation& sim, std::uint32_t slot) {
@@ -80,6 +113,16 @@ struct SimulationTestAccess {
 
     static void set_flora_tuning(Simulation& sim, const FloraTuning& tuning) {
         sim.flora_tuning_ = tuning;
+    }
+
+    static void set_physiology_tuning(Simulation& sim,
+                                      const PhysiologyTuning& tuning) {
+        sim.tuning_ = tuning;
+    }
+
+    static void set_environment_tuning(Simulation& sim,
+                                       const EnvironmentTuning& tuning) {
+        sim.environment_tuning_ = tuning;
     }
 
     static void set_organism_counter(Simulation& sim, std::uint32_t slot,
