@@ -17,9 +17,9 @@ panel) и Phase 1.2.2.4 (capture/evidence/documentation) приняты, вкл�
 (Flora update + Growth/Regeneration) принята. Phase 1.2.3.2 (Plant Eat +
 Uniform counter) принята. Phase 1.2.3.3 (Plant Sensors) принята и проверена
 владельцем, включая Windows Runtime; 599 Core tests и Windows package
-подтверждены. Phase 1.2.4: **APPROVED / NOT STARTED** — официальное название
-`Stage 05-B / Phase 1.2.4 — Snapshot v3`; структура подэтапов утверждена
-владельцем. Commit для Phase 1.2 не создавался.
+подтверждены. Phase 1.2.4: **IN PROGRESS** — официальное название
+`Stage 05-B / Phase 1.2.4 — Snapshot v3`; подэтап 1.2.4.1 реализован и ожидает
+owner verification. Commit для Phase 1.2 не создавался.
 
 Контрольная точка: branch `main`, HEAD
 `c39caee069882e0f6847419a4316281f23c627e3` (Stage 04.6 принят).
@@ -1793,8 +1793,9 @@ thresholds синхронизированы и FROZEN. Открытые вопр
 значения. Phase 1.1 принята; Phase 1.2.1 принята. Phase 1.2.2.1–1.2.2.4
 приняты, включая Windows Runtime 1.2.2.4. Phase 1.2.3.1–1.2.3.3 приняты,
 включая Windows Runtime 1.2.3.3. Phase 1.2.4 имеет статус
-**APPROVED / NOT STARTED** — `Stage 05-B / Phase 1.2.4 — Snapshot v3`;
-структура подэтапов утверждена. Реализация ещё не начата.
+**IN PROGRESS** — `Stage 05-B / Phase 1.2.4 — Snapshot v3`;
+структура подэтапов утверждена. 1.2.4.1 реализован и ожидает owner verification;
+1.2.4.2 не начата.
 
 ## 18. Phase 1.2.1 implementation status
 
@@ -1897,7 +1898,7 @@ implemented.
 
 ## 23. Phase 1.2.4 — Snapshot v3 status
 
-**APPROVED / NOT STARTED**
+**IN PROGRESS**
 
 Официальное название:
 
@@ -1908,6 +1909,7 @@ Stage 05-B / Phase 1.2.4 — Snapshot v3
 ### 23.1 Approved subphases
 
 - **1.2.4.1** — NWS3 container, version gate, header, directory, footer, CRC.
+  - **IMPLEMENTED / PENDING OWNER VERIFICATION**
 - **1.2.4.2** — WORLD + ITEMS.
 - **1.2.4.3** — PLANTS + derived overlay reconstruction.
 - **1.2.4.4** — SIMULATION, tuning, seed and Uniform counter.
@@ -1917,6 +1919,12 @@ Stage 05-B / Phase 1.2.4 — Snapshot v3
 
 Dependencies and boundaries remain as specified in the planning audit. Scope is
 not expanded by this status freeze.
+
+1.2.4.1 реализован: NWS3 container validation, version gate, header/directory/
+footer CRC checks и snapshot_measure v3. Payload sections are not serialized in
+this subphase. Historical v2 layout/helpers remain for regression tests; public
+v3 reader rejects v2. Subphase waits for owner verification, including Windows
+Runtime.
 
 ### 23.2 OWNER-APPROVED decisions
 

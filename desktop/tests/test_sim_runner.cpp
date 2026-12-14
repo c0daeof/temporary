@@ -1093,14 +1093,14 @@ void test_snapshot_diagnostics_are_read_only() {
     const std::uint64_t before = runner.simulation().state_hash();
     const nw::desktop::SimulationRunner::SnapshotDiagnostics diagnostics =
         runner.snapshot_diagnostics();
-    check(diagnostics.format_version == 2,
-          "snapshot diagnostics must report format v2");
-    check(!diagnostics.measure_ok,
-          "schema 3 session must not be representable in snapshot v2");
-    check(diagnostics.error == nw::SnapshotError::SchemaMismatch,
-          "schema 3 session must fail snapshot v2 with SchemaMismatch");
-    check(diagnostics.size == 0,
-          "failed snapshot measure must not report a v2 size");
+    check(diagnostics.format_version == 3,
+          "snapshot diagnostics must report format v3");
+    check(diagnostics.measure_ok,
+          "schema 3 session must be measurable in snapshot v3");
+    check(diagnostics.error == nw::SnapshotError::None,
+          "snapshot v3 measure must succeed");
+    check(diagnostics.size == 165552ULL + 256ULL * 128ULL,
+          "snapshot v3 measure must report the frozen size");
     check(runner.simulation().state_hash() == before,
           "snapshot diagnostics changed the state hash");
 
@@ -1111,9 +1111,10 @@ void test_snapshot_diagnostics_are_read_only() {
     const std::uint64_t after_steps = runner.simulation().state_hash();
     const nw::desktop::SimulationRunner::SnapshotDiagnostics populated =
         runner.snapshot_diagnostics();
-    check(!populated.measure_ok &&
-              populated.error == nw::SnapshotError::SchemaMismatch,
-          "schema 3 session must remain unavailable in snapshot v2");
+    check(populated.measure_ok &&
+              populated.error == nw::SnapshotError::None &&
+              populated.size == 165552ULL + 256ULL * 128ULL,
+          "schema 3 session must remain measurable in snapshot v3");
     check(runner.simulation().state_hash() == after_steps,
           "populated snapshot diagnostics changed the state hash");
 }

@@ -237,23 +237,23 @@ TEST(snapshot_measure_sizes_and_errors) {
     SimulationSession session;
     CHECK(SimulationSession::create(make_session_config(), session).ok());
     std::uint64_t size = 0;
-    CHECK(nw::snapshot_measure(session, size) == SnapshotError::None);
+    CHECK(nw::snapshot_measure_v2(session, size) == SnapshotError::None);
     CHECK_EQ(size, static_cast<std::uint64_t>(v2::total_size(32 * 32)));
 
     SimulationSession small;
     CHECK(SimulationSession::create(make_session_config(16, 16, 2), small).ok());
-    CHECK(nw::snapshot_measure(small, size) == SnapshotError::None);
+    CHECK(nw::snapshot_measure_v2(small, size) == SnapshotError::None);
     CHECK_EQ(size, static_cast<std::uint64_t>(v2::total_size(256)));
 
     SimulationSession large;
     CHECK(SimulationSession::create(make_session_config(1024, 1024, 3), large)
               .ok());
-    CHECK(nw::snapshot_measure(large, size) == SnapshotError::None);
+    CHECK(nw::snapshot_measure_v2(large, size) == SnapshotError::None);
     CHECK_EQ(size, static_cast<std::uint64_t>(v2::total_size(1048576)));
 
     SimulationSession uninitialized;
     std::uint64_t untouched = 77;
-    CHECK(nw::snapshot_measure(uninitialized, untouched) ==
+    CHECK(nw::snapshot_measure_v2(uninitialized, untouched) ==
           SnapshotError::InvalidSession);
     CHECK_EQ(untouched, 77ULL);
 
@@ -262,7 +262,7 @@ TEST(snapshot_measure_sizes_and_errors) {
     CHECK(SimulationSession::create(mismatch, mismatched).ok());
     nw::SimulationSessionTestAccess::tuning(mismatched).move_cost_per_tick += 1;
     untouched = 88;
-    CHECK(nw::snapshot_measure(mismatched, untouched) ==
+    CHECK(nw::snapshot_measure_v2(mismatched, untouched) ==
           SnapshotError::InvalidSession);
     CHECK_EQ(untouched, 88ULL);
 
@@ -272,7 +272,7 @@ TEST(snapshot_measure_sizes_and_errors) {
     custom.build = &custom_factory;
     nw::NeuralControllerTestAccess::set_factory(
         nw::SimulationSessionTestAccess::controller(custom_session), custom);
-    CHECK(nw::snapshot_measure(custom_session, untouched) ==
+    CHECK(nw::snapshot_measure_v2(custom_session, untouched) ==
           SnapshotError::UnsupportedFactory);
 
     // v2 supports items, inventory, fatigue and schema-2 networks.
@@ -286,7 +286,7 @@ TEST(snapshot_measure_sizes_and_errors) {
     CHECK(find_empty_cell(populated.simulation().world(), x, y));
     nw::ItemId item{};
     CHECK(populated.spawn_item(make_test_food(), x, y, item).ok());
-    CHECK(nw::snapshot_measure(populated, size) == SnapshotError::None);
+    CHECK(nw::snapshot_measure_v2(populated, size) == SnapshotError::None);
     CHECK_EQ(size, static_cast<std::uint64_t>(v2::total_size(32 * 32)));
 }
 
@@ -759,7 +759,7 @@ TEST(snapshot_v1_is_rejected_and_target_unchanged) {
     input.rewind = &BytesSource::rewind;
     input.size = &BytesSource::size;
     nw::SnapshotInfo info{};
-    CHECK(nw::snapshot_validate(input, info) ==
+    CHECK(nw::snapshot_validate_v2(input, info) ==
           SnapshotError::UnsupportedVersion);
 
     SimulationSession target;
@@ -778,7 +778,7 @@ TEST(snapshot_v1_is_rejected_and_target_unchanged) {
     restore_input.read = &BytesSource::read;
     restore_input.rewind = &BytesSource::rewind;
     restore_input.size = &BytesSource::size;
-    CHECK(nw::snapshot_restore(restore_input, target) ==
+    CHECK(nw::snapshot_restore_v2(restore_input, target) ==
           SnapshotError::UnsupportedVersion);
     CHECK_EQ(target.state_hash(), before_hash);
     CaptureSink after_sink;
@@ -796,12 +796,12 @@ TEST(snapshot_v1_is_rejected_and_target_unchanged) {
     old_input.read = &BytesSource::read;
     old_input.rewind = &BytesSource::rewind;
     old_input.size = &BytesSource::size;
-    CHECK(nw::snapshot_validate(old_input, info) ==
+    CHECK(nw::snapshot_validate_v2(old_input, info) ==
           SnapshotError::UnsupportedVersion);
 }
 
 TEST(snapshot_noexcept_contract) {
-    static_assert(noexcept(nw::snapshot_measure(
+    static_assert(noexcept(nw::snapshot_measure_v2(
                       std::declval<const SimulationSession&>(),
                       std::declval<std::uint64_t&>())),
                   "snapshot_measure must be noexcept");
@@ -809,11 +809,11 @@ TEST(snapshot_noexcept_contract) {
                       std::declval<const SimulationSession&>(),
                       std::declval<nw::SnapshotSink&>())),
                   "snapshot_write must be noexcept");
-    static_assert(noexcept(nw::snapshot_validate(
+    static_assert(noexcept(nw::snapshot_validate_v2(
                       std::declval<nw::SnapshotSource&>(),
                       std::declval<nw::SnapshotInfo&>())),
                   "snapshot_validate must be noexcept");
-    static_assert(noexcept(nw::snapshot_restore(
+    static_assert(noexcept(nw::snapshot_restore_v2(
                       std::declval<nw::SnapshotSource&>(),
                       std::declval<SimulationSession&>())),
                   "snapshot_restore must be noexcept");
@@ -857,7 +857,7 @@ TEST(snapshot_v2_uniform_counter_rejection_and_zero_restore) {
     source_input.read = &BytesSource::read;
     source_input.rewind = &BytesSource::rewind;
     source_input.size = &BytesSource::size;
-    CHECK(nw::snapshot_restore(source_input, target) == SnapshotError::None);
+    CHECK(nw::snapshot_restore_v2(source_input, target) == SnapshotError::None);
     Simulation& target_simulation =
         nw::SimulationSessionTestAccess::simulation(target);
     const nw::Organism* target_organism =

@@ -207,7 +207,7 @@ SnapshotError validate_bytes(std::vector<std::uint8_t> bytes,
     input.rewind = &VectorSource::rewind;
     input.size = &VectorSource::size;
     SnapshotInfo local{};
-    return nw::snapshot_validate(input, info != nullptr ? *info : local);
+    return nw::snapshot_validate_v2(input, info != nullptr ? *info : local);
 }
 
 SnapshotError restore_bytes(std::vector<std::uint8_t> bytes,
@@ -219,7 +219,7 @@ SnapshotError restore_bytes(std::vector<std::uint8_t> bytes,
     input.read = &VectorSource::read;
     input.rewind = &VectorSource::rewind;
     input.size = &VectorSource::size;
-    return nw::snapshot_restore(input, target);
+    return nw::snapshot_restore_v2(input, target);
 }
 
 void create_session(SimulationSession& session, std::uint32_t w = 256,
@@ -583,25 +583,25 @@ TEST(snapshot_validate_source_and_size_errors) {
     input.context = &source;
     input.read = nullptr;
     SnapshotInfo info{};
-    CHECK(nw::snapshot_validate(input, info) == SnapshotError::InvalidSource);
+    CHECK(nw::snapshot_validate_v2(input, info) == SnapshotError::InvalidSource);
 
     input.read = &VectorSource::read;
     input.size = nullptr;
-    CHECK(nw::snapshot_validate(input, info) == SnapshotError::InvalidSource);
+    CHECK(nw::snapshot_validate_v2(input, info) == SnapshotError::InvalidSource);
 
     input.size = &VectorSource::size;
     input.rewind = nullptr;
-    CHECK(nw::snapshot_validate(input, info) ==
+    CHECK(nw::snapshot_validate_v2(input, info) ==
           SnapshotError::SourceNotSeekable);
 
     input.rewind = &VectorSource::rewind;
     source.fail_rewind = true;
-    CHECK(nw::snapshot_validate(input, info) ==
+    CHECK(nw::snapshot_validate_v2(input, info) ==
           SnapshotError::SourceNotSeekable);
     source.fail_rewind = false;
 
     source.reported_size = bytes.size() + 1;
-    CHECK(nw::snapshot_validate(input, info) ==
+    CHECK(nw::snapshot_validate_v2(input, info) ==
           SnapshotError::SourceSizeMismatch);
 }
 
@@ -625,7 +625,7 @@ TEST(snapshot_validate_truncation) {
         input.rewind = &VectorSource::rewind;
         input.size = &VectorSource::size;
         SnapshotInfo info{};
-        CHECK(nw::snapshot_validate(input, info) == SnapshotError::Truncated);
+        CHECK(nw::snapshot_validate_v2(input, info) == SnapshotError::Truncated);
     }
 }
 
@@ -922,7 +922,7 @@ TEST(snapshot_restore_source_io_error_is_atomic) {
     input.read = &VectorSource::read;
     input.rewind = &VectorSource::rewind;
     input.size = &VectorSource::size;
-    CHECK(nw::snapshot_restore(input, target) == SnapshotError::IoError);
+    CHECK(nw::snapshot_restore_v2(input, target) == SnapshotError::IoError);
     CHECK_EQ(target.state_hash(), before_hash);
     CHECK(snapshot_bytes(target) == before_bytes);
 }
@@ -1058,11 +1058,11 @@ TEST(snapshot_restore_max_world) {
 }
 
 TEST(snapshot_noexcept_restore_contract) {
-    static_assert(noexcept(nw::snapshot_validate(
+    static_assert(noexcept(nw::snapshot_validate_v2(
                       std::declval<SnapshotSource&>(),
                       std::declval<SnapshotInfo&>())),
                   "snapshot_validate must be noexcept");
-    static_assert(noexcept(nw::snapshot_restore(
+    static_assert(noexcept(nw::snapshot_restore_v2(
                       std::declval<SnapshotSource&>(),
                       std::declval<SimulationSession&>())),
                   "snapshot_restore must be noexcept");
@@ -1083,7 +1083,7 @@ struct CountingSink {
 
 SnapshotError measure_session(const SimulationSession& session) {
     std::uint64_t size = 0;
-    return nw::snapshot_measure(session, size);
+    return nw::snapshot_measure_v2(session, size);
 }
 
 SnapshotError write_session(const SimulationSession& session,
@@ -1229,7 +1229,7 @@ TEST(snapshot_v2_schema2_factory_binds_schema2_after_restore) {
     OrganismId id{};
     CHECK(source.spawn_in_cave(make_physiology(), id).ok());
     std::uint64_t size = 0;
-    CHECK(nw::snapshot_measure(source, size) == SnapshotError::None);
+    CHECK(nw::snapshot_measure_v2(source, size) == SnapshotError::None);
 
     const auto bytes = snapshot_bytes(source);
     SimulationSession target;

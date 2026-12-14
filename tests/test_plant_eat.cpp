@@ -365,7 +365,7 @@ TEST(plant_eat_snapshot_v2_rejects_nonzero_counter) {
     nw::SimulationTestAccess::organism_slot(simulation, id.slot)
         ->uniform_attempt_counter = 1;
     std::uint64_t size = 0;
-    CHECK(nw::snapshot_measure(session, size) ==
+    CHECK(nw::snapshot_measure_v2(session, size) ==
           nw::SnapshotError::SchemaMismatch);
 }
 

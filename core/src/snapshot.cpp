@@ -317,10 +317,30 @@ namespace {
 // ---------------------------------------------------------------------------
 
 constexpr std::size_t kHeaderSize = 128;
-constexpr std::uint32_t kFormatVersion =
-    static_cast<std::uint32_t>(kCurrentSnapshotFormatVersion);
+constexpr std::uint32_t kFormatVersion = 2;
 constexpr std::uint32_t kMagicV2 = 0x3253574EU; // bytes 'N','W','S','2'
+constexpr std::uint32_t kMagicV3 = 0x3353574EU; // bytes 'N','W','S','3'
 constexpr std::uint32_t kMagicV1 = 0x3553574EU; // bytes 'N','W','S','5'
+constexpr std::uint32_t kFooterMagicV3 = 0x3346574EU; // bytes 'N','W','F','3'
+
+constexpr std::uint16_t kV3FormatVersion = 3;
+constexpr std::uint16_t kV3HeaderSize = 128;
+constexpr std::uint16_t kV3DirectoryEntrySize = 28;
+constexpr std::uint32_t kV3FooterSize = 8;
+constexpr std::uint32_t kV3WorldFixedSize = 1364;
+constexpr std::uint32_t kV3ItemSectionSize = 9732;
+constexpr std::uint32_t kV3PlantSectionSize = 2692;
+constexpr std::uint32_t kV3SimulationSectionSize = 3104;
+constexpr std::uint32_t kV3ControllerSectionSize = 148384;
+constexpr std::uint32_t kV3FungiSectionSize = 4612;
+constexpr std::uint64_t kV3NoFungiFixedSize = 165552;
+constexpr std::uint64_t kV3WithFungiFixedSize = 170192;
+constexpr std::uint16_t kV3WorldId = 0x4F57;
+constexpr std::uint16_t kV3ItemsId = 0x5449;
+constexpr std::uint16_t kV3PlantsId = 0x4C50;
+constexpr std::uint16_t kV3SimulationId = 0x4953;
+constexpr std::uint16_t kV3ControllerId = 0x4F43;
+constexpr std::uint16_t kV3FungiId = 0x5546;
 
 constexpr std::uint32_t kWorldFixedSize = 1364;
 constexpr std::uint32_t kItemSlotSize = 38;
@@ -1948,10 +1968,318 @@ std::uint32_t write_header(const SimulationSession& session,
     return header_crc.value();
 }
 
+// ---------------------------------------------------------------------------
+// Snapshot v3 container (Phase 1.2.4.1). Payload sections are bounds/CRC
+// checked only; WORLD/ITEMS/PLANTS/SIMULATION/CONTROLLER parsing is deferred.
+// ---------------------------------------------------------------------------
+
+struct V3HeaderFields {
+    std::uint32_t magic = 0;
+    std::uint16_t format_version = 0;
+    std::uint16_t header_size = 0;
+    std::uint32_t flags = 0;
+    std::uint64_t total_size = 0;
+    std::uint16_t section_count = 0;
+    std::uint16_t reserved0 = 0;
+    std::uint64_t directory_offset = 0;
+    std::uint64_t directory_size = 0;
+    std::uint32_t input_schema_version = 0;
+    std::uint32_t output_schema_version = 0;
+    std::uint16_t factory_kind = 0;
+    std::uint8_t log_level = 0;
+    std::uint8_t reserved1 = 0;
+    std::uint64_t factory_seed = 0;
+    std::uint64_t config_seed = 0;
+    std::uint64_t tick_count = 0;
+    std::uint64_t simulation_hash = 0;
+    std::uint64_t controller_hash = 0;
+    std::uint64_t state_hash = 0;
+    std::uint32_t world_width = 0;
+    std::uint32_t world_height = 0;
+    std::uint32_t cell_count = 0;
+    std::array<std::uint8_t, 12> reserved2{};
+    std::uint32_t header_crc32 = 0;
+};
+
+struct V3DirectoryEntry {
+    std::uint16_t section_id = 0;
+    std::uint16_t flags = 0;
+    std::uint64_t offset = 0;
+    std::uint64_t size = 0;
+    std::uint32_t crc32 = 0;
+    std::uint32_t reserved = 0;
+};
+
+V3HeaderFields parse_v3_header(const std::uint8_t* raw) noexcept {
+    V3HeaderFields h{};
+    h.magic = get_u32(raw + 0);
+    h.format_version = get_u16(raw + 4);
+    h.header_size = get_u16(raw + 6);
+    h.flags = get_u32(raw + 8);
+    h.total_size = get_u64(raw + 12);
+    h.section_count = get_u16(raw + 20);
+    h.reserved0 = get_u16(raw + 22);
+    h.directory_offset = get_u64(raw + 24);
+    h.directory_size = get_u64(raw + 32);
+    h.input_schema_version = get_u32(raw + 40);
+    h.output_schema_version = get_u32(raw + 44);
+    h.factory_kind = get_u16(raw + 48);
+    h.log_level = raw[50];
+    h.reserved1 = raw[51];
+    h.factory_seed = get_u64(raw + 52);
+    h.config_seed = get_u64(raw + 60);
+    h.tick_count = get_u64(raw + 68);
+    h.simulation_hash = get_u64(raw + 76);
+    h.controller_hash = get_u64(raw + 84);
+    h.state_hash = get_u64(raw + 92);
+    h.world_width = get_u32(raw + 100);
+    h.world_height = get_u32(raw + 104);
+    h.cell_count = get_u32(raw + 108);
+    for (std::size_t i = 0; i < h.reserved2.size(); ++i) {
+        h.reserved2[i] = raw[112 + i];
+    }
+    h.header_crc32 = get_u32(raw + 124);
+    return h;
+}
+
+V3DirectoryEntry parse_v3_directory_entry(const std::uint8_t* raw) noexcept {
+    V3DirectoryEntry e{};
+    e.section_id = get_u16(raw + 0);
+    e.flags = get_u16(raw + 2);
+    e.offset = get_u64(raw + 4);
+    e.size = get_u64(raw + 12);
+    e.crc32 = get_u32(raw + 20);
+    e.reserved = get_u32(raw + 24);
+    return e;
+}
+
+SnapshotError validate_v3_header(const V3HeaderFields& h,
+                                 std::uint64_t source_size) noexcept {
+    if (h.magic == kMagicV1 || h.magic == kMagicV2) {
+        return SnapshotError::UnsupportedVersion;
+    }
+    if (h.magic != kMagicV3) {
+        return SnapshotError::InvalidMagic;
+    }
+    if (h.format_version != kV3FormatVersion ||
+        h.header_size != kV3HeaderSize) {
+        return SnapshotError::UnsupportedVersion;
+    }
+    if (h.flags != 0 || h.reserved0 != 0 || h.reserved1 != 0) {
+        return SnapshotError::SchemaMismatch;
+    }
+    for (std::uint8_t byte : h.reserved2) {
+        if (byte != 0) {
+            return SnapshotError::SchemaMismatch;
+        }
+    }
+    if (h.factory_kind != 0) {
+        return SnapshotError::UnsupportedFactory;
+    }
+    if (h.log_level > static_cast<std::uint8_t>(LogLevel::Off) ||
+        h.input_schema_version != 3 || h.output_schema_version != 3) {
+        return SnapshotError::SchemaMismatch;
+    }
+    if (h.world_width == 0 || h.world_height == 0) {
+        return SnapshotError::InvalidWorld;
+    }
+    const std::uint64_t cells =
+        static_cast<std::uint64_t>(h.world_width) * h.world_height;
+    if (cells == 0 || cells != h.cell_count || cells > kMaxWorldCells) {
+        return SnapshotError::InvalidWorld;
+    }
+    if (h.section_count != 5 && h.section_count != 6) {
+        return SnapshotError::SchemaMismatch;
+    }
+    const std::uint64_t directory_size =
+        static_cast<std::uint64_t>(h.section_count) * kV3DirectoryEntrySize;
+    if (h.directory_offset != kV3HeaderSize ||
+        h.directory_size != directory_size) {
+        return SnapshotError::SchemaMismatch;
+    }
+    const std::uint64_t fixed =
+        h.section_count == 5 ? kV3NoFungiFixedSize : kV3WithFungiFixedSize;
+    if (h.total_size != fixed + cells) {
+        return SnapshotError::SchemaMismatch;
+    }
+    if (source_size != h.total_size) {
+        return SnapshotError::SourceSizeMismatch;
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError validate_v3_directory(
+    const V3HeaderFields& h,
+    const std::array<V3DirectoryEntry, 6>& entries) noexcept {
+    static constexpr std::array<std::uint16_t, 5> kRequiredIds{
+        kV3WorldId, kV3ItemsId, kV3PlantsId, kV3SimulationId, kV3ControllerId};
+    const std::uint16_t count = h.section_count;
+    const std::uint64_t cells = h.cell_count;
+    const std::uint64_t header_end =
+        kV3HeaderSize + static_cast<std::uint64_t>(count) * 28;
+    const std::uint64_t footer_offset = h.total_size - kV3FooterSize;
+    std::uint64_t expected_offset = header_end;
+    for (std::uint16_t i = 0; i < count; ++i) {
+        const V3DirectoryEntry& e = entries[i];
+        if (e.flags != 0 || e.reserved != 0) {
+            return SnapshotError::SchemaMismatch;
+        }
+        if (i < kRequiredIds.size()) {
+            if (e.section_id != kRequiredIds[i]) {
+                return SnapshotError::SchemaMismatch;
+            }
+        } else if (e.section_id != kV3FungiId || count != 6) {
+            return SnapshotError::SchemaMismatch;
+        }
+        if (e.offset != expected_offset || e.size == 0 ||
+            e.size > footer_offset - e.offset) {
+            return SnapshotError::SchemaMismatch;
+        }
+        std::uint64_t expected_size = 0;
+        switch (e.section_id) {
+        case kV3WorldId:
+            expected_size = static_cast<std::uint64_t>(kV3WorldFixedSize) + cells;
+            break;
+        case kV3ItemsId:
+            expected_size = kV3ItemSectionSize;
+            break;
+        case kV3PlantsId:
+            expected_size = kV3PlantSectionSize;
+            break;
+        case kV3SimulationId:
+            expected_size = kV3SimulationSectionSize;
+            break;
+        case kV3ControllerId:
+            expected_size = kV3ControllerSectionSize;
+            break;
+        case kV3FungiId:
+            expected_size = kV3FungiSectionSize;
+            break;
+        default:
+            return SnapshotError::SchemaMismatch;
+        }
+        if (e.size != expected_size) {
+            return SnapshotError::SchemaMismatch;
+        }
+        expected_offset += e.size;
+        if (expected_offset > footer_offset) {
+            return SnapshotError::SchemaMismatch;
+        }
+    }
+    if (expected_offset != footer_offset) {
+        return SnapshotError::SchemaMismatch;
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError validate_v3_container(SnapshotSource& source,
+                                    SnapshotInfo& out_info) noexcept {
+    if (source.read == nullptr || source.size == nullptr) {
+        return SnapshotError::InvalidSource;
+    }
+    if (source.rewind == nullptr) {
+        return SnapshotError::SourceNotSeekable;
+    }
+    std::uint64_t source_size = 0;
+    if (!source.size(source.context, source_size)) {
+        return SnapshotError::InvalidSource;
+    }
+    if (!source.rewind(source.context)) {
+        return SnapshotError::SourceNotSeekable;
+    }
+
+    SourceReader reader(source, source_size);
+    std::array<std::uint8_t, kV3HeaderSize> header_raw{};
+    SnapshotError error = reader.read_raw(header_raw.data(), header_raw.size());
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    Crc32IsoHdlc full_crc;
+    full_crc.update_bytes(header_raw.data(), header_raw.size());
+    const V3HeaderFields header = parse_v3_header(header_raw.data());
+    error = validate_v3_header(header, source_size);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    Crc32IsoHdlc header_crc;
+    header_crc.update_bytes(header_raw.data(), header_raw.size() - 4);
+    if (header_crc.value() != header.header_crc32) {
+        return SnapshotError::BadChecksum;
+    }
+
+    std::array<std::uint8_t, 6 * 28> directory_raw{};
+    const std::size_t directory_size =
+        static_cast<std::size_t>(header.directory_size);
+    error = reader.read_raw(directory_raw.data(), directory_size);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    full_crc.update_bytes(directory_raw.data(), directory_size);
+    std::array<V3DirectoryEntry, 6> entries{};
+    for (std::uint16_t i = 0; i < header.section_count; ++i) {
+        entries[i] = parse_v3_directory_entry(
+            directory_raw.data() + static_cast<std::size_t>(i) * 28);
+    }
+    error = validate_v3_directory(header, entries);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+
+    std::array<std::uint8_t, 256> chunk{};
+    for (std::uint16_t i = 0; i < header.section_count; ++i) {
+        const V3DirectoryEntry& e = entries[i];
+        Crc32IsoHdlc section_crc;
+        std::uint64_t remaining = e.size;
+        while (remaining != 0) {
+            const std::size_t amount = remaining < chunk.size()
+                                           ? static_cast<std::size_t>(remaining)
+                                           : chunk.size();
+            error = reader.read_raw(chunk.data(), amount);
+            if (error != SnapshotError::None) {
+                return error;
+            }
+            section_crc.update_bytes(chunk.data(), amount);
+            full_crc.update_bytes(chunk.data(), amount);
+            remaining -= amount;
+        }
+        if (section_crc.value() != e.crc32) {
+            return SnapshotError::BadChecksum;
+        }
+    }
+
+    std::array<std::uint8_t, kV3FooterSize> footer_raw{};
+    error = reader.read_raw(footer_raw.data(), footer_raw.size());
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    if (reader.offset() != header.total_size ||
+        get_u32(footer_raw.data()) != kFooterMagicV3 ||
+        get_u32(footer_raw.data() + 4) != full_crc.value()) {
+        return SnapshotError::BadChecksum;
+    }
+
+    out_info = SnapshotInfo{};
+    out_info.format_version = header.format_version;
+    out_info.factory_kind = header.factory_kind;
+    out_info.reserved = header.reserved0;
+    out_info.input_schema_version = header.input_schema_version;
+    out_info.output_schema_version = header.output_schema_version;
+    out_info.world_width = header.world_width;
+    out_info.world_height = header.world_height;
+    out_info.cell_count = header.cell_count;
+    out_info.factory_seed = header.factory_seed;
+    out_info.config_seed = header.config_seed;
+    out_info.tick_count = header.tick_count;
+    out_info.simulation_hash = header.simulation_hash;
+    out_info.controller_hash = header.controller_hash;
+    out_info.state_hash = header.state_hash;
+    return SnapshotError::None;
+}
+
 } // namespace
 
-SnapshotError snapshot_measure(const SimulationSession& session,
-                               std::uint64_t& out_size) noexcept {
+SnapshotError snapshot_measure_v2(const SimulationSession& session,
+                                  std::uint64_t& out_size) noexcept {
     SnapshotError error = SnapshotError::None;
     if (!session_preconditions(session, error)) {
         return error;
@@ -1961,6 +2289,25 @@ SnapshotError snapshot_measure(const SimulationSession& session,
         return SnapshotError::InvalidWorld;
     }
     out_size = size;
+    return SnapshotError::None;
+}
+
+SnapshotError snapshot_measure(const SimulationSession& session,
+                               std::uint64_t& out_size) noexcept {
+    if (!SnapshotAccess::initialized(session)) {
+        return SnapshotError::InvalidSession;
+    }
+    const World& world =
+        SnapshotAccess::world(SnapshotAccess::simulation(session));
+    const std::uint64_t cells =
+        static_cast<std::uint64_t>(world.width()) * world.height();
+    if (world.width() == 0 || world.height() == 0 ||
+        world.cell_count() != cells || cells == 0 ||
+        cells > kMaxWorldCells ||
+        cells > std::numeric_limits<std::uint32_t>::max()) {
+        return SnapshotError::InvalidWorld;
+    }
+    out_size = kV3NoFungiFixedSize + cells;
     return SnapshotError::None;
 }
 
@@ -1997,8 +2344,8 @@ SnapshotError snapshot_write(const SimulationSession& session,
     return SnapshotError::None;
 }
 
-SnapshotError snapshot_validate(SnapshotSource& source,
-                                SnapshotInfo& out_info) noexcept {
+SnapshotError snapshot_validate_v2(SnapshotSource& source,
+                                   SnapshotInfo& out_info) noexcept {
     std::unique_ptr<SimulationSession> staging(
         new (std::nothrow) SimulationSession());
     if (!staging) {
@@ -2016,8 +2363,22 @@ SnapshotError snapshot_validate(SnapshotSource& source,
     return SnapshotError::None;
 }
 
-SnapshotError snapshot_restore(SnapshotSource& source,
-                               SimulationSession& out_session) noexcept {
+SnapshotError snapshot_validate(SnapshotSource& source,
+                                SnapshotInfo& out_info) noexcept {
+    SnapshotInfo info{};
+    const SnapshotError error = validate_v3_container(source, info);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    if (!source.rewind(source.context)) {
+        return SnapshotError::SourceNotSeekable;
+    }
+    out_info = info;
+    return SnapshotError::None;
+}
+
+SnapshotError snapshot_restore_v2(SnapshotSource& source,
+                                SimulationSession& out_session) noexcept {
     std::unique_ptr<SimulationSession> staging(
         new (std::nothrow) SimulationSession());
     if (!staging) {
@@ -2030,6 +2391,21 @@ SnapshotError snapshot_restore(SnapshotSource& source,
     }
     SnapshotAccess::swap_sessions(out_session, *staging);
     return SnapshotError::None;
+}
+
+SnapshotError snapshot_restore(SnapshotSource& source,
+                               SimulationSession& out_session) noexcept {
+    // Snapshot v3 payload/transactional restore is intentionally not part of
+    // Phase 1.2.4.1. Validate the complete v3 container, then report that
+    // restore is not available yet. This also makes v2 sources consistently
+    // UnsupportedVersion through the current public reader.
+    (void)out_session;
+    SnapshotInfo info{};
+    const SnapshotError error = validate_v3_container(source, info);
+    if (error == SnapshotError::None) {
+        return SnapshotError::UnsupportedVersion;
+    }
+    return error;
 }
 
 } // namespace nw

@@ -29,9 +29,10 @@ Viewer не содержит биологических правил и не п�
 - Viewer не меняет координаты организмов напрямую, не ищет и не имитирует еду,
   не меняет состояние Core ради визуального эффекта. Временный источник команд
   проходит через реальный Core pipeline и отключаем.
-- Snapshot v2 binary/Save/Load Viewer не реализует и не изменяет. Stage 04.6
+- Snapshot binary/Save/Load Viewer не реализует и не изменяет. Viewer
   показывает read-only snapshot diagnostics (format version, measure
-  size/status, error) через `snapshot_measure`; Save/Load UI отсутствует.
+  size/status, error) через `snapshot_measure`; текущий диагностический формат
+  — v3. Save/Load UI отсутствует.
   Restore contract (полная замена target, target unchanged при ошибке)
   относится к Core. Stage 04.4
   (Pickup/Drop, carry capacity, load costs) и Stage 04.5 (Food Decay,

@@ -370,7 +370,7 @@ TEST(snapshot_v2_rejects_plant_state) {
     PlantId id{};
     CHECK(session.spawn_plant(0, anchor, id).ok());
     std::uint64_t size = 0;
-    CHECK(nw::snapshot_measure(session, size) ==
+    CHECK(nw::snapshot_measure_v2(session, size) ==
           nw::SnapshotError::SchemaMismatch);
 }
 

@@ -150,12 +150,12 @@ registry, initial spawn, preflight, static Viewer) принята. Phase 1.2.2.1
 Phase 1.2.3.1 (Flora update + Growth/Regeneration) принята. Phase 1.2.3.2
 (Plant Eat + Uniform counter) принята. Phase 1.2.3.3 (Plant Sensors) принята
 и проверена владельцем, включая Windows Runtime; 599 Core tests и Windows
-package подтверждены. Phase 1.2.4 имеет статус
-**APPROVED / NOT STARTED** — `Stage 05-B / Phase 1.2.4 — Snapshot v3`;
-утверждены шесть подэтапов и четыре owner-approved решения; финальная
-directory policy отклоняет неизвестные section IDs и nonzero flags, допуская
-отсутствие только известной optional FUNGI. Реализация ещё не начата;
-остальные открытые tuning-значения не меняют утверждённые.
+package подтверждены. Phase 1.2.4 имеет статус **IN PROGRESS** —
+`Stage 05-B / Phase 1.2.4 — Snapshot v3`; утверждены шесть подэтапов и четыре
+owner-approved решения; финальная directory policy отклоняет неизвестные
+section IDs и nonzero flags, допуская отсутствие только известной optional
+FUNGI. Подэтап 1.2.4.1 реализован и ожидает owner verification; 1.2.4.2 не
+начата. Остальные открытые tuning-значения не меняют утверждённые.
 
 ### Stage 06. Генетика и размножение
 Генетические элементы с ID, симметричное скрещивание, уникальные и совпадающие гены, мутации, совместимость, активное спаривание, яйца, взросление, старение и смерть.

@@ -99,7 +99,7 @@ public:
                        PlantId& out);
     Status remove_plant(PlantId id);
 
-    // Read-only Snapshot v2 diagnostics. Calls Core snapshot_measure on the
+    // Read-only Snapshot v3 diagnostics. Calls Core snapshot_measure on the
     // underlying session without mutating it. No save/load UI is provided.
     struct SnapshotDiagnostics {
         std::uint16_t format_version = kCurrentSnapshotFormatVersion;

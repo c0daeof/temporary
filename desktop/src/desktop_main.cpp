@@ -154,6 +154,7 @@ const char* snapshot_error_name(nw::SnapshotError error) {
     case nw::SnapshotError::SchemaMismatch: return "schema mismatch";
     case nw::SnapshotError::InvalidWorld: return "invalid world";
     case nw::SnapshotError::InvalidOrganism: return "invalid organism";
+    case nw::SnapshotError::InvalidFlora: return "invalid flora";
     case nw::SnapshotError::InvalidNetwork: return "invalid network";
     case nw::SnapshotError::InvalidBinding: return "invalid binding";
     case nw::SnapshotError::TargetMismatch: return "target mismatch";

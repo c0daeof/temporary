@@ -121,7 +121,7 @@ bool restore_bytes(const std::vector<std::uint8_t>& bytes,
     input.read = &VectorSource::read;
     input.rewind = &VectorSource::rewind;
     input.size = &VectorSource::size;
-    return nw::snapshot_restore(input, target) == SnapshotError::None;
+    return nw::snapshot_restore_v2(input, target) == SnapshotError::None;
 }
 
 bool run_ticks(SimulationSession& session, std::size_t count,
