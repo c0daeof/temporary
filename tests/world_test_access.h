@@ -33,6 +33,41 @@ struct WorldTestAccess {
         }
     }
 
+    static void set_body(World& world, std::uint32_t slot,
+                         const Body& body) {
+        if (slot < nw::kMaxBodies) {
+            world.body_slots_[slot].body = body;
+        }
+    }
+
+    static std::uint8_t body_state(const World& world,
+                                   std::uint32_t slot) {
+        return slot < nw::kMaxBodies
+                   ? static_cast<std::uint8_t>(
+                         world.body_slots_[slot].state)
+                   : 0U;
+    }
+
+    static std::uint32_t body_generation(const World& world,
+                                         std::uint32_t slot) {
+        return slot < nw::kMaxBodies
+                   ? world.body_slots_[slot].generation
+                   : 0U;
+    }
+
+    static Body body(const World& world, std::uint32_t slot) {
+        return slot < nw::kMaxBodies ? world.body_slots_[slot].body
+                                    : Body{};
+    }
+
+    static std::uint32_t active_bodies(const World& world) {
+        return world.active_bodies_;
+    }
+
+    static void set_start_cave(World& world, const World::CellRect& cave) {
+        world.start_cave_ = cave;
+    }
+
     static void set_item_state(World& world, std::uint32_t slot,
                                std::uint8_t state) {
         if (slot < nw::kMaxItems) {
