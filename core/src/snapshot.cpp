@@ -333,7 +333,12 @@ constexpr std::size_t kV3BodySlotCount = kMaxBodies;
 static_assert(kV3WorldFixedSize ==
                   16 + kV3BodySlotCount * kV3BodySlotSize + 4,
               "v3 WORLD fixed size");
+constexpr std::uint32_t kV3ItemSlotSize = 38;
+constexpr std::size_t kV3ItemSlotCount = kMaxItems;
 constexpr std::uint32_t kV3ItemSectionSize = 9732;
+static_assert(kV3ItemSectionSize ==
+                  4 + kV3ItemSlotCount * kV3ItemSlotSize,
+              "v3 ITEMS section size");
 constexpr std::uint32_t kV3PlantSectionSize = 2692;
 constexpr std::uint32_t kV3SimulationSectionSize = 3104;
 constexpr std::uint32_t kV3ControllerSectionSize = 148384;
@@ -2569,6 +2574,246 @@ SnapshotError parse_world_section_v3(SnapshotSource& source,
         return SnapshotError::InvalidWorld;
     }
     SnapshotAccess::active_bodies_mut(out) = active;
+    if (reader.offset() != section_size) {
+        return SnapshotError::SchemaMismatch;
+    }
+    return SnapshotError::None;
+}
+
+namespace {
+
+SnapshotError validate_items_state_v3(const World& world) noexcept {
+    const SnapshotError world_error = validate_world_state_v3(world);
+    if (world_error != SnapshotError::None) {
+        return world_error;
+    }
+    const std::int64_t width = world.width();
+    const std::int64_t height = world.height();
+    std::uint32_t active_count = 0;
+    for (std::size_t slot = 0; slot < kV3ItemSlotCount; ++slot) {
+        const std::uint8_t state = SnapshotAccess::item_state(world, slot);
+        const std::uint32_t generation =
+            SnapshotAccess::item_generation(world, slot);
+        const Item item = SnapshotAccess::item(world, slot);
+        const bool carried = SnapshotAccess::item_carried(world, slot);
+        if (state > kItemRetired) {
+            return SnapshotError::InvalidWorld;
+        }
+        if (state == kItemActive) {
+            if (generation == 0 ||
+                generation == std::numeric_limits<std::uint32_t>::max() ||
+                item.id.slot != slot || item.id.generation != generation ||
+                !item_value_is_valid(item.value)) {
+                return SnapshotError::InvalidWorld;
+            }
+            if (item.x < 0 || item.y < 0 ||
+                static_cast<std::int64_t>(item.x) >= width ||
+                static_cast<std::int64_t>(item.y) >= height) {
+                return SnapshotError::InvalidWorld;
+            }
+            if (!carried) {
+                if (!cell_is_empty(world, item.x, item.y) ||
+                    any_body_covers(world, item.x, item.y)) {
+                    return SnapshotError::InvalidWorld;
+                }
+                for (std::size_t prior = 0; prior < slot; ++prior) {
+                    if (SnapshotAccess::item_state(world, prior) !=
+                            kItemActive ||
+                        SnapshotAccess::item_carried(world, prior)) {
+                        continue;
+                    }
+                    const Item other = SnapshotAccess::item(world, prior);
+                    if (other.x == item.x && other.y == item.y) {
+                        return SnapshotError::InvalidWorld;
+                    }
+                }
+            }
+            ++active_count;
+        } else {
+            if (!item_is_canonical(item) || carried) {
+                return SnapshotError::InvalidWorld;
+            }
+            if (state == kItemRetired &&
+                generation != std::numeric_limits<std::uint32_t>::max()) {
+                return SnapshotError::InvalidWorld;
+            }
+            if (state == kItemFree &&
+                generation == std::numeric_limits<std::uint32_t>::max()) {
+                return SnapshotError::InvalidWorld;
+            }
+        }
+    }
+    if (SnapshotAccess::active_items(world) != active_count) {
+        return SnapshotError::InvalidWorld;
+    }
+    return SnapshotError::None;
+}
+
+} // namespace
+
+SnapshotError write_items_section_v3(const World& world,
+                                     SnapshotSink& sink) noexcept {
+    if (sink.write == nullptr) {
+        return SnapshotError::InvalidArgument;
+    }
+    const SnapshotError validation = validate_items_state_v3(world);
+    if (validation != SnapshotError::None) {
+        return validation;
+    }
+    SnapshotWriter writer(sink);
+    if (!writer.write_u32(SnapshotAccess::active_items(world))) {
+        return SnapshotError::IoError;
+    }
+    for (std::size_t slot = 0; slot < kV3ItemSlotCount; ++slot) {
+        const Item item = SnapshotAccess::item(world, slot);
+        if (!writer.write_u8(SnapshotAccess::item_state(world, slot)) ||
+            !writer.write_u32(
+                SnapshotAccess::item_generation(world, slot)) ||
+            !writer.write_u32(item.id.slot) ||
+            !writer.write_u32(item.id.generation) ||
+            !writer.write_u8(
+                static_cast<std::uint8_t>(item.value.category)) ||
+            !writer.write_u8(static_cast<std::uint8_t>(item.value.kind)) ||
+            !writer.write_u16(item.value.quantity) ||
+            !writer.write_i32(item.value.unit_mass) ||
+            !writer.write_i32(item.value.unit_nutrition) ||
+            !writer.write_u16(item.value.freshness) ||
+            !writer.write_u16(item.value.decay_per_tick) ||
+            !writer.write_i32(item.x) || !writer.write_i32(item.y) ||
+            !writer.write_u8(
+                SnapshotAccess::item_carried(world, slot) ? 1U : 0U)) {
+            return SnapshotError::IoError;
+        }
+    }
+    if (!writer.flush()) {
+        return SnapshotError::IoError;
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError parse_items_section_v3(SnapshotSource& source,
+                                     std::uint64_t section_size,
+                                     World& out) noexcept {
+    if (source.read == nullptr) {
+        return SnapshotError::InvalidSource;
+    }
+    if (section_size != kV3ItemSectionSize) {
+        return SnapshotError::SchemaMismatch;
+    }
+    const SnapshotError world_error = validate_world_state_v3(out);
+    if (world_error != SnapshotError::None) {
+        return world_error;
+    }
+    SourceReader reader(source, section_size);
+    std::uint32_t active_items = 0;
+    SnapshotError error = reader.read_u32(active_items);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    if (active_items > kMaxItems) {
+        return SnapshotError::InvalidWorld;
+    }
+    std::uint32_t active_count = 0;
+    for (std::size_t slot = 0; slot < kV3ItemSlotCount; ++slot) {
+        std::uint8_t state = 0;
+        std::uint32_t generation = 0;
+        Item item{};
+        std::uint8_t category = 0;
+        std::uint8_t kind = 0;
+        std::uint16_t quantity = 0;
+        std::int32_t unit_mass = 0;
+        std::int32_t unit_nutrition = 0;
+        std::uint16_t freshness = 0;
+        std::uint16_t decay = 0;
+        std::uint8_t carried = 0;
+        error = reader.read_u8(state);
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(generation);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(item.id.slot);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(item.id.generation);
+        }
+        if (error == SnapshotError::None) error = reader.read_u8(category);
+        if (error == SnapshotError::None) error = reader.read_u8(kind);
+        if (error == SnapshotError::None) error = reader.read_u16(quantity);
+        if (error == SnapshotError::None) error = reader.read_i32(unit_mass);
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(unit_nutrition);
+        }
+        if (error == SnapshotError::None) error = reader.read_u16(freshness);
+        if (error == SnapshotError::None) error = reader.read_u16(decay);
+        if (error == SnapshotError::None) error = reader.read_i32(item.x);
+        if (error == SnapshotError::None) error = reader.read_i32(item.y);
+        if (error == SnapshotError::None) error = reader.read_u8(carried);
+        if (error != SnapshotError::None) {
+            return error;
+        }
+        if (state > kItemRetired || carried > 1) {
+            return SnapshotError::InvalidWorld;
+        }
+        item.value.category = static_cast<ItemCategory>(category);
+        item.value.kind = static_cast<ItemKind>(kind);
+        item.value.quantity = quantity;
+        item.value.unit_mass = unit_mass;
+        item.value.unit_nutrition = unit_nutrition;
+        item.value.freshness = freshness;
+        item.value.decay_per_tick = decay;
+        const bool is_carried = carried != 0;
+        const std::int64_t width = out.width();
+        const std::int64_t height = out.height();
+        if (state == kItemActive) {
+            if (generation == 0 ||
+                generation == std::numeric_limits<std::uint32_t>::max() ||
+                item.id.slot != slot || item.id.generation != generation ||
+                !item_value_is_valid(item.value)) {
+                return SnapshotError::InvalidWorld;
+            }
+            if (item.x < 0 || item.y < 0 ||
+                static_cast<std::int64_t>(item.x) >= width ||
+                static_cast<std::int64_t>(item.y) >= height) {
+                return SnapshotError::InvalidWorld;
+            }
+            if (!is_carried) {
+                if (!cell_is_empty(out, item.x, item.y) ||
+                    any_body_covers(out, item.x, item.y)) {
+                    return SnapshotError::InvalidWorld;
+                }
+                for (std::size_t prior = 0; prior < slot; ++prior) {
+                    if (SnapshotAccess::item_state(out, prior) !=
+                            kItemActive ||
+                        SnapshotAccess::item_carried(out, prior)) {
+                        continue;
+                    }
+                    const Item other = SnapshotAccess::item(out, prior);
+                    if (other.x == item.x && other.y == item.y) {
+                        return SnapshotError::InvalidWorld;
+                    }
+                }
+            }
+            ++active_count;
+        } else {
+            if (!item_is_canonical(item) || is_carried) {
+                return SnapshotError::InvalidWorld;
+            }
+            if (state == kItemRetired &&
+                generation != std::numeric_limits<std::uint32_t>::max()) {
+                return SnapshotError::InvalidWorld;
+            }
+            if (state == kItemFree &&
+                generation == std::numeric_limits<std::uint32_t>::max()) {
+                return SnapshotError::InvalidWorld;
+            }
+        }
+        SnapshotAccess::set_item_slot(out, slot, state, generation, item,
+                                      is_carried);
+    }
+    if (active_count != active_items) {
+        return SnapshotError::InvalidWorld;
+    }
+    SnapshotAccess::active_items_mut(out) = active_items;
     if (reader.offset() != section_size) {
         return SnapshotError::SchemaMismatch;
     }

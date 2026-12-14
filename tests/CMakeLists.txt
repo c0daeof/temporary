@@ -29,6 +29,7 @@ add_executable(nw_tests
     test_snapshot_replay.cpp
     test_snapshot_v3.cpp
     test_snapshot_v3_world.cpp
+    test_snapshot_v3_items.cpp
     test_tick.cpp
     test_tuning_tick.cpp
     test_world.cpp

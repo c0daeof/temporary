@@ -86,6 +86,58 @@ struct WorldTestAccess {
         }
     }
 
+    static void set_item(World& world, std::uint32_t slot,
+                         const Item& item) {
+        if (slot < nw::kMaxItems) {
+            world.item_slots_[slot].item = item;
+        }
+    }
+
+    static void set_item_slot(World& world, std::uint32_t slot,
+                              std::uint8_t state, std::uint32_t generation,
+                              const Item& item, bool carried) {
+        if (slot < nw::kMaxItems) {
+            World::ItemSlot& target = world.item_slots_[slot];
+            target.state = static_cast<World::SlotState>(state);
+            target.generation = generation;
+            target.item = item;
+            target.carried = carried;
+        }
+    }
+
+    static Item item(const World& world, std::uint32_t slot) {
+        return slot < nw::kMaxItems ? world.item_slots_[slot].item
+                                    : Item{};
+    }
+
+    static std::uint8_t item_state(const World& world,
+                                   std::uint32_t slot) {
+        return slot < nw::kMaxItems
+                   ? static_cast<std::uint8_t>(
+                         world.item_slots_[slot].state)
+                   : 0U;
+    }
+
+    static std::uint32_t item_generation(const World& world,
+                                         std::uint32_t slot) {
+        return slot < nw::kMaxItems
+                   ? world.item_slots_[slot].generation
+                   : 0U;
+    }
+
+    static bool item_carried(const World& world, std::uint32_t slot) {
+        return slot < nw::kMaxItems &&
+               world.item_slots_[slot].carried;
+    }
+
+    static std::uint32_t active_items(const World& world) {
+        return world.active_items_;
+    }
+
+    static void set_active_items(World& world, std::uint32_t count) {
+        world.active_items_ = count;
+    }
+
     static bool set_cell(World& world, int x, int y, CellType type) {
         if (!world.in_bounds(x, y)) {
             return false;
