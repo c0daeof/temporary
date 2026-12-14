@@ -335,6 +335,33 @@ struct SnapshotAccess {
                            input_schema, output_schema);
     }
 
+    // ---- v3 controller network staging (128 neurons / 192 synapses) ----
+    static Network& controller_network_mut(NeuralController& controller,
+                                           std::size_t slot) {
+        return controller.slots_[slot].network;
+    }
+    static void set_network_fields_v3(
+        Network& network,
+        const std::array<Neuron, kMaxNeuronsPerNetwork>& neurons,
+        const std::array<Synapse, kMaxSynapsesPerNetwork>& synapses,
+        std::uint16_t active_neurons, std::uint16_t active_synapses,
+        std::uint64_t topology_revision, std::uint32_t input_schema,
+        std::uint32_t output_schema) {
+        network.neurons_ = neurons;
+        network.synapses_ = synapses;
+        network.active_neurons_ = active_neurons;
+        network.active_synapses_ = active_synapses;
+        network.topology_revision_ = topology_revision;
+        network.input_schema_version_ = input_schema;
+        network.output_schema_version_ = output_schema;
+    }
+    static void set_factory(NeuralController& controller,
+                            NetworkFactoryFn build,
+                            std::uint64_t seed) {
+        controller.factory_.build = build;
+        controller.factory_.seed = seed;
+    }
+
     // ---- session mutation / atomic swap ----
     static Config& config_mut(SimulationSession& session) {
         return session.config_;
@@ -365,6 +392,29 @@ struct SnapshotAccess {
         swap(a.simulation_, b.simulation_);
         swap(a.controller_, b.controller_);
         swap(a.initialized_, b.initialized_);
+    }
+
+    // ---- v3 hash composition (owner-approved contract) ----
+    static std::uint64_t simulation_hash_v3(const Simulation& simulation) {
+        return simulation.state_hash_v3();
+    }
+    static std::uint64_t controller_hash_v3(
+        const NeuralController& controller) {
+        return controller.state_hash_v3();
+    }
+    static std::uint64_t session_hash_v3(
+        const SimulationSession& session) {
+        constexpr std::uint8_t kSimuDomain[4] = {'S', 'I', 'M', 'U'};
+        constexpr std::uint8_t kNeurDomain[4] = {'N', 'E', 'U', 'R'};
+        Fnv1a64 hash;
+        hash.update_u16(3);
+        hash.update_u8(session.initialized_ ? 1U : 0U);
+        hash.update_u64(session.config_.seed);
+        hash.update_bytes(kSimuDomain, 4);
+        hash.update_u64(session.simulation_.state_hash_v3());
+        hash.update_bytes(kNeurDomain, 4);
+        hash.update_u64(session.controller_.state_hash_v3());
+        return hash.value();
     }
 };
 
@@ -400,7 +450,14 @@ static_assert(kV3ItemSectionSize ==
 constexpr std::uint32_t kV3PlantSectionSize = 2692;
 constexpr std::uint32_t kV3SimulationSectionSize = 3104;
 constexpr std::uint32_t kV3OrganismSlotSize = 91;
+constexpr std::uint32_t kV3ControllerSlotSize = 4637;
+static_assert(kV3ControllerSlotSize ==
+                  29 + kMaxNeuronsPerNetwork * 12 +
+                      kMaxSynapsesPerNetwork * 16,
+              "v3 controller slot size");
 constexpr std::uint32_t kV3ControllerSectionSize = 148384;
+static_assert(kV3ControllerSectionSize == 32 * kV3ControllerSlotSize,
+              "v3 controller section size");
 constexpr std::uint32_t kV3FungiSectionSize = 4612;
 constexpr std::uint64_t kV3NoFungiFixedSize = 165552;
 constexpr std::uint64_t kV3WithFungiFixedSize = 170192;
@@ -2146,7 +2203,7 @@ SnapshotError validate_v3_header(const V3HeaderFields& h,
             return SnapshotError::SchemaMismatch;
         }
     }
-    if (h.factory_kind != 0) {
+    if (h.factory_kind > 1) {
         return SnapshotError::UnsupportedFactory;
     }
     if (h.log_level > static_cast<std::uint8_t>(LogLevel::Off) ||
@@ -2245,8 +2302,10 @@ SnapshotError validate_v3_directory(
     return SnapshotError::None;
 }
 
-SnapshotError validate_v3_container(SnapshotSource& source,
-                                    SnapshotInfo& out_info) noexcept {
+SnapshotError validate_v3_container_layout(
+    SnapshotSource& source, V3HeaderFields* out_header,
+    std::array<V3DirectoryEntry, 6>* out_entries,
+    SnapshotInfo& out_info) noexcept {
     if (source.read == nullptr || source.size == nullptr) {
         return SnapshotError::InvalidSource;
     }
@@ -2331,6 +2390,13 @@ SnapshotError validate_v3_container(SnapshotSource& source,
         return SnapshotError::BadChecksum;
     }
 
+    if (out_header != nullptr) {
+        *out_header = header;
+    }
+    if (out_entries != nullptr) {
+        *out_entries = entries;
+    }
+
     out_info = SnapshotInfo{};
     out_info.format_version = header.format_version;
     out_info.factory_kind = header.factory_kind;
@@ -2347,6 +2413,11 @@ SnapshotError validate_v3_container(SnapshotSource& source,
     out_info.controller_hash = header.controller_hash;
     out_info.state_hash = header.state_hash;
     return SnapshotError::None;
+}
+
+SnapshotError validate_v3_container(SnapshotSource& source,
+                                    SnapshotInfo& out_info) noexcept {
+    return validate_v3_container_layout(source, nullptr, nullptr, out_info);
 }
 
 } // namespace
@@ -3795,6 +3866,293 @@ SnapshotError parse_simulation_section_v3(SnapshotSource& source,
     return SnapshotError::None;
 }
 
+namespace {
+
+// Owner-approved stable factory identities: 0 = schema-3 default, 1 =
+// schema-2 historical default. Anything else is unsupported.
+std::uint8_t controller_factory_kind_v3(NetworkFactoryFn build) noexcept {
+    if (build == &build_default_network) {
+        return 0U;
+    }
+    if (build == &build_default_network_schema2) {
+        return 1U;
+    }
+    return 0xFFU;
+}
+
+} // namespace
+
+SnapshotError validate_controller_state_v3(
+    const NeuralController& controller) noexcept {
+    if (controller_factory_kind_v3(
+            SnapshotAccess::factory_build(controller)) > 1U) {
+        return SnapshotError::UnsupportedFactory;
+    }
+    for (std::size_t slot = 0; slot < kControllerSlotCount; ++slot) {
+        const std::uint8_t state =
+            SnapshotAccess::controller_state(controller, slot);
+        const OrganismId organism =
+            SnapshotAccess::controller_organism(controller, slot);
+        const Network& network =
+            SnapshotAccess::controller_network(controller, slot);
+        if (state > kControllerFailed) {
+            return SnapshotError::InvalidBinding;
+        }
+        if (state == kControllerEmpty) {
+            if (organism.slot != 0 || organism.generation != 0) {
+                return SnapshotError::InvalidBinding;
+            }
+            if (SnapshotAccess::active_neurons(network) != 0 ||
+                SnapshotAccess::active_synapses(network) != 0 ||
+                SnapshotAccess::topology_revision(network) != 0 ||
+                SnapshotAccess::input_schema(network) != 1 ||
+                SnapshotAccess::output_schema(network) != 1) {
+                return SnapshotError::InvalidNetwork;
+            }
+        } else {
+            if (organism.slot != slot || organism.generation == 0) {
+                return SnapshotError::InvalidBinding;
+            }
+            if (state == kControllerFailed) {
+                if (SnapshotAccess::active_neurons(network) != 0 ||
+                    SnapshotAccess::active_synapses(network) != 0 ||
+                    SnapshotAccess::topology_revision(network) != 0 ||
+                    SnapshotAccess::input_schema(network) != 1 ||
+                    SnapshotAccess::output_schema(network) != 1) {
+                    return SnapshotError::InvalidNetwork;
+                }
+            } else {
+                if ((SnapshotAccess::input_schema(network) != 2 ||
+                     SnapshotAccess::output_schema(network) != 2) &&
+                    (SnapshotAccess::input_schema(network) != 3 ||
+                     SnapshotAccess::output_schema(network) != 3)) {
+                    return SnapshotError::InvalidNetwork;
+                }
+            }
+        }
+        if (!network.validate().ok()) {
+            return SnapshotError::InvalidNetwork;
+        }
+        for (const Neuron& neuron : SnapshotAccess::neurons(network)) {
+            if (neuron.id.slot == kInvalidNetworkSlot &&
+                !empty_neuron_is_canonical(neuron)) {
+                return SnapshotError::InvalidNetwork;
+            }
+        }
+        for (const Synapse& synapse : SnapshotAccess::synapses(network)) {
+            if (synapse.id.slot == kInvalidNetworkSlot &&
+                !empty_synapse_is_canonical(synapse)) {
+                return SnapshotError::InvalidNetwork;
+            }
+        }
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError write_controller_section_v3(
+    const NeuralController& controller, SnapshotSink& sink) noexcept {
+    if (sink.write == nullptr) {
+        return SnapshotError::InvalidArgument;
+    }
+    const SnapshotError validation =
+        validate_controller_state_v3(controller);
+    if (validation != SnapshotError::None) {
+        return validation;
+    }
+    SnapshotWriter writer(sink);
+    for (std::size_t slot = 0; slot < kControllerSlotCount; ++slot) {
+        const Network& network =
+            SnapshotAccess::controller_network(controller, slot);
+        const OrganismId organism =
+            SnapshotAccess::controller_organism(controller, slot);
+        if (!writer.write_u8(
+                SnapshotAccess::controller_state(controller, slot)) ||
+            !writer.write_u32(organism.slot) ||
+            !writer.write_u32(organism.generation) ||
+            !writer.write_u16(SnapshotAccess::active_neurons(network)) ||
+            !writer.write_u16(SnapshotAccess::active_synapses(network)) ||
+            !writer.write_u64(
+                SnapshotAccess::topology_revision(network)) ||
+            !writer.write_u32(SnapshotAccess::input_schema(network)) ||
+            !writer.write_u32(SnapshotAccess::output_schema(network))) {
+            return SnapshotError::IoError;
+        }
+        for (const Neuron& neuron : SnapshotAccess::neurons(network)) {
+            if (!writer.write_u16(neuron.id.slot) ||
+                !writer.write_u16(neuron.id.generation) ||
+                !writer.write_i16(neuron.bias_q8_8) ||
+                !writer.write_i16(neuron.output_q8_8) ||
+                !writer.write_u8(
+                    static_cast<std::uint8_t>(neuron.kind)) ||
+                !writer.write_u8(
+                    static_cast<std::uint8_t>(neuron.activation)) ||
+                !writer.write_u8(neuron.channel) ||
+                !writer.write_u8(neuron.flags)) {
+                return SnapshotError::IoError;
+            }
+        }
+        for (const Synapse& synapse :
+             SnapshotAccess::synapses(network)) {
+            if (!writer.write_u16(synapse.id.slot) ||
+                !writer.write_u16(synapse.id.generation) ||
+                !writer.write_u16(synapse.from.slot) ||
+                !writer.write_u16(synapse.from.generation) ||
+                !writer.write_u16(synapse.to.slot) ||
+                !writer.write_u16(synapse.to.generation) ||
+                !writer.write_i16(synapse.weight_q8_8) ||
+                !writer.write_u8(synapse.flags) ||
+                !writer.write_u8(synapse.reserved)) {
+                return SnapshotError::IoError;
+            }
+        }
+    }
+    if (!writer.flush()) {
+        return SnapshotError::IoError;
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError parse_controller_section_v3(
+    SnapshotSource& source, std::uint64_t section_size,
+    std::uint16_t factory_kind, std::uint64_t factory_seed,
+    NeuralController& out) noexcept {
+    if (source.read == nullptr) {
+        return SnapshotError::InvalidSource;
+    }
+    if (section_size != kV3ControllerSectionSize) {
+        return SnapshotError::SchemaMismatch;
+    }
+    if (factory_kind > 1U) {
+        return SnapshotError::UnsupportedFactory;
+    }
+    SnapshotAccess::set_factory(
+        out,
+        factory_kind == 0U ? &build_default_network
+                           : &build_default_network_schema2,
+        factory_seed);
+    SourceReader reader(source, section_size);
+    for (std::size_t slot = 0; slot < kControllerSlotCount; ++slot) {
+        std::uint8_t state = 0;
+        OrganismId organism{};
+        std::uint16_t active_neurons = 0;
+        std::uint16_t active_synapses = 0;
+        std::uint64_t revision = 0;
+        std::uint32_t input_schema = 0;
+        std::uint32_t output_schema = 0;
+        SnapshotError error = reader.read_u8(state);
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(organism.slot);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(organism.generation);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u16(active_neurons);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u16(active_synapses);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u64(revision);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(input_schema);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(output_schema);
+        }
+        if (error != SnapshotError::None) {
+            return error;
+        }
+
+        std::array<Neuron, kMaxNeuronsPerNetwork> neurons{};
+        for (Neuron& neuron : neurons) {
+            std::uint16_t id_slot = 0;
+            std::uint16_t id_generation = 0;
+            std::uint8_t kind = 0;
+            std::uint8_t activation = 0;
+            error = reader.read_u16(id_slot);
+            if (error == SnapshotError::None) {
+                error = reader.read_u16(id_generation);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_i16(neuron.bias_q8_8);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_i16(neuron.output_q8_8);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_u8(kind);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_u8(activation);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_u8(neuron.channel);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_u8(neuron.flags);
+            }
+            if (error != SnapshotError::None) {
+                return error;
+            }
+            neuron.id.slot = id_slot;
+            neuron.id.generation = id_generation;
+            neuron.kind = static_cast<NeuronKind>(kind);
+            neuron.activation = static_cast<Activation>(activation);
+        }
+
+        std::array<Synapse, kMaxSynapsesPerNetwork> synapses{};
+        for (Synapse& synapse : synapses) {
+            std::uint16_t id_slot = 0;
+            std::uint16_t id_generation = 0;
+            std::uint8_t flags = 0;
+            error = reader.read_u16(id_slot);
+            if (error == SnapshotError::None) {
+                error = reader.read_u16(id_generation);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_u16(synapse.from.slot);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_u16(synapse.from.generation);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_u16(synapse.to.slot);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_u16(synapse.to.generation);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_i16(synapse.weight_q8_8);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_u8(flags);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_u8(synapse.reserved);
+            }
+            if (error != SnapshotError::None) {
+                return error;
+            }
+            synapse.id.slot = id_slot;
+            synapse.id.generation = id_generation;
+            synapse.flags = flags;
+        }
+
+        Network& network =
+            SnapshotAccess::controller_network_mut(out, slot);
+        SnapshotAccess::set_network_fields_v3(
+            network, neurons, synapses, active_neurons, active_synapses,
+            revision, input_schema, output_schema);
+        SnapshotAccess::set_controller_slot(out, slot, state, organism);
+    }
+    if (reader.offset() != section_size) {
+        return SnapshotError::SchemaMismatch;
+    }
+    return validate_controller_state_v3(out);
+}
+
 SnapshotError parse_world_items_plants_simulation_sections_v3(
     SnapshotSource& source,
     std::uint64_t world_section_size,
@@ -3852,6 +4210,394 @@ SnapshotError parse_world_items_plants_simulation_sections_v3(
         return SnapshotError::IoError;
     }
     return SnapshotError::None;
+}
+
+namespace {
+
+struct CrcOnlyContext {
+    Crc32IsoHdlc crc{};
+    std::uint64_t bytes = 0;
+};
+
+bool crc_only_write(void* context, const void* data,
+                    std::size_t size) noexcept {
+    auto* ctx = static_cast<CrcOnlyContext*>(context);
+    ctx->crc.update_bytes(static_cast<const std::uint8_t*>(data), size);
+    ctx->bytes += size;
+    return true;
+}
+
+struct ForwardContext {
+    SnapshotSink* base = nullptr;
+    Crc32IsoHdlc crc{};
+    std::uint64_t bytes = 0;
+};
+
+bool forward_write(void* context, const void* data,
+                   std::size_t size) noexcept {
+    auto* ctx = static_cast<ForwardContext*>(context);
+    ctx->crc.update_bytes(static_cast<const std::uint8_t*>(data), size);
+    ctx->bytes += size;
+    return ctx->base->write(ctx->base->context, data, size);
+}
+
+} // namespace
+
+SnapshotError write_full_v3_container(const SimulationSession& session,
+                                      SnapshotSink& sink) noexcept {
+    if (sink.write == nullptr) {
+        return SnapshotError::InvalidArgument;
+    }
+    if (!SnapshotAccess::initialized(session)) {
+        return SnapshotError::InvalidSession;
+    }
+    const Simulation& simulation = SnapshotAccess::simulation(session);
+    const World& world = SnapshotAccess::world(simulation);
+    const NeuralController& controller =
+        SnapshotAccess::controller(session);
+    const Config& config = SnapshotAccess::config(session);
+    const std::uint64_t cell_count64 = world.cell_count();
+    if (world.width() == 0 || world.height() == 0 ||
+        cell_count64 !=
+            static_cast<std::uint64_t>(world.width()) * world.height() ||
+        cell_count64 > kMaxWorldCells) {
+        return SnapshotError::InvalidWorld;
+    }
+    const std::uint32_t cell_count =
+        static_cast<std::uint32_t>(cell_count64);
+    if (SnapshotAccess::seed(simulation) != config.seed) {
+        return SnapshotError::SchemaMismatch;
+    }
+    if (!same_tuning(
+            SnapshotAccess::session_tuning(session),
+            SnapshotAccess::simulation_tuning(simulation))) {
+        return SnapshotError::SchemaMismatch;
+    }
+    const std::uint8_t factory_kind =
+        controller_factory_kind_v3(
+            SnapshotAccess::factory_build(controller));
+    if (factory_kind > 1U) {
+        return SnapshotError::UnsupportedFactory;
+    }
+    const std::uint8_t log_level =
+        static_cast<std::uint8_t>(config.log_level);
+    if (log_level > static_cast<std::uint8_t>(LogLevel::Off)) {
+        return SnapshotError::SchemaMismatch;
+    }
+
+    const std::uint64_t world_size =
+        static_cast<std::uint64_t>(kV3WorldFixedSize) + cell_count;
+    const std::uint64_t items_size = kV3ItemSectionSize;
+    const std::uint64_t plants_size = kV3PlantSectionSize;
+    const std::uint64_t simulation_size = kV3SimulationSectionSize;
+    const std::uint64_t controller_size = kV3ControllerSectionSize;
+    constexpr std::uint16_t kSectionCount = 5;
+    const std::uint64_t directory_size =
+        static_cast<std::uint64_t>(kSectionCount) * kV3DirectoryEntrySize;
+    const std::uint64_t header_end = kV3HeaderSize + directory_size;
+    const std::uint64_t total_size =
+        header_end + world_size + items_size + plants_size +
+        simulation_size + controller_size + kV3FooterSize;
+
+    auto crc_section = [](auto writer, std::uint64_t expected,
+                          std::uint32_t& out_crc) -> SnapshotError {
+        CrcOnlyContext context{};
+        SnapshotSink sink_api{};
+        sink_api.context = &context;
+        sink_api.write = &crc_only_write;
+        const SnapshotError error = writer(sink_api);
+        if (error != SnapshotError::None) {
+            return error;
+        }
+        if (context.bytes != expected) {
+            return SnapshotError::SchemaMismatch;
+        }
+        out_crc = context.crc.value();
+        return SnapshotError::None;
+    };
+
+    std::uint32_t crc_world = 0;
+    std::uint32_t crc_items = 0;
+    std::uint32_t crc_plants = 0;
+    std::uint32_t crc_simulation = 0;
+    std::uint32_t crc_controller = 0;
+    SnapshotError error = crc_section(
+        [&](SnapshotSink& s) {
+            return write_world_section_v3(world, s);
+        },
+        world_size, crc_world);
+    if (error == SnapshotError::None) {
+        error = crc_section(
+            [&](SnapshotSink& s) {
+                return write_items_section_v3(world, s);
+            },
+            items_size, crc_items);
+    }
+    if (error == SnapshotError::None) {
+        error = crc_section(
+            [&](SnapshotSink& s) {
+                return write_plants_section_v3(simulation, s);
+            },
+            plants_size, crc_plants);
+    }
+    if (error == SnapshotError::None) {
+        error = crc_section(
+            [&](SnapshotSink& s) {
+                return write_simulation_section_v3(simulation, s);
+            },
+            simulation_size, crc_simulation);
+    }
+    if (error == SnapshotError::None) {
+        error = crc_section(
+            [&](SnapshotSink& s) {
+                return write_controller_section_v3(controller, s);
+            },
+            controller_size, crc_controller);
+    }
+    if (error != SnapshotError::None) {
+        return error;
+    }
+
+    std::array<std::uint8_t, kV3HeaderSize> header{};
+    put_u32(header.data(), 0, kMagicV3);
+    put_u16(header.data(), 4,
+            static_cast<std::uint16_t>(kV3FormatVersion));
+    put_u16(header.data(), 6, static_cast<std::uint16_t>(kV3HeaderSize));
+    put_u32(header.data(), 8, 0);
+    put_u64(header.data(), 12, total_size);
+    put_u16(header.data(), 20, kSectionCount);
+    put_u16(header.data(), 22, 0);
+    put_u64(header.data(), 24, kV3HeaderSize);
+    put_u64(header.data(), 32, directory_size);
+    put_u32(header.data(), 40, 3);
+    put_u32(header.data(), 44, 3);
+    put_u16(header.data(), 48, factory_kind);
+    put_u8(header.data(), 50, log_level);
+    put_u8(header.data(), 51, 0);
+    put_u64(header.data(), 52,
+            SnapshotAccess::factory_seed(controller));
+    put_u64(header.data(), 60, SnapshotAccess::seed(simulation));
+    put_u64(header.data(), 68,
+            SnapshotAccess::tick_count(simulation));
+    put_u64(header.data(), 76,
+            SnapshotAccess::simulation_hash_v3(simulation));
+    put_u64(header.data(), 84,
+            SnapshotAccess::controller_hash_v3(controller));
+    put_u64(header.data(), 92,
+            SnapshotAccess::session_hash_v3(session));
+    put_u32(header.data(), 100, world.width());
+    put_u32(header.data(), 104, world.height());
+    put_u32(header.data(), 108, cell_count);
+    for (std::size_t i = 112; i < 124; ++i) {
+        header[i] = 0;
+    }
+    Crc32IsoHdlc header_crc;
+    header_crc.update_bytes(header.data(), kV3HeaderSize - 4);
+    put_u32(header.data(), 124, header_crc.value());
+
+    std::array<std::uint8_t, 6 * kV3DirectoryEntrySize> directory{};
+    const std::array<std::uint16_t, kSectionCount> ids{
+        kV3WorldId, kV3ItemsId, kV3PlantsId, kV3SimulationId,
+        kV3ControllerId};
+    const std::array<std::uint64_t, kSectionCount> sizes{
+        world_size, items_size, plants_size, simulation_size,
+        controller_size};
+    const std::array<std::uint32_t, kSectionCount> crcs{
+        crc_world, crc_items, crc_plants, crc_simulation, crc_controller};
+    std::uint64_t offset = header_end;
+    for (std::uint16_t i = 0; i < kSectionCount; ++i) {
+        const std::size_t entry =
+            static_cast<std::size_t>(i) * kV3DirectoryEntrySize;
+        put_u16(directory.data(), entry, ids[i]);
+        put_u16(directory.data(), entry + 2, 0);
+        put_u64(directory.data(), entry + 4, offset);
+        put_u64(directory.data(), entry + 12, sizes[i]);
+        put_u32(directory.data(), entry + 20, crcs[i]);
+        put_u32(directory.data(), entry + 24, 0);
+        offset += sizes[i];
+    }
+
+    ForwardContext forward{};
+    forward.base = &sink;
+    SnapshotSink forward_sink{};
+    forward_sink.context = &forward;
+    forward_sink.write = &forward_write;
+    if (!forward_sink.write(forward_sink.context, header.data(),
+                            header.size())) {
+        return SnapshotError::IoError;
+    }
+    if (!forward_sink.write(forward_sink.context, directory.data(),
+                            static_cast<std::size_t>(directory_size))) {
+        return SnapshotError::IoError;
+    }
+    error = write_world_section_v3(world, forward_sink);
+    if (error == SnapshotError::None) {
+        error = write_items_section_v3(world, forward_sink);
+    }
+    if (error == SnapshotError::None) {
+        error = write_plants_section_v3(simulation, forward_sink);
+    }
+    if (error == SnapshotError::None) {
+        error = write_simulation_section_v3(simulation, forward_sink);
+    }
+    if (error == SnapshotError::None) {
+        error = write_controller_section_v3(controller, forward_sink);
+    }
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    std::array<std::uint8_t, kV3FooterSize> footer{};
+    put_u32(footer.data(), 0, kFooterMagicV3);
+    put_u32(footer.data(), 4, forward.crc.value());
+    if (!sink.write(sink.context, footer.data(), footer.size())) {
+        return SnapshotError::IoError;
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError restore_full_v3(SnapshotSource& source,
+                              SimulationSession& out) noexcept {
+    V3HeaderFields header{};
+    std::array<V3DirectoryEntry, 6> entries{};
+    SnapshotInfo info{};
+    SnapshotError error =
+        validate_v3_container_layout(source, &header, &entries, info);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    if (header.section_count != 5) {
+        // FUNGI payload is not implemented in this phase; reject rather than
+        // silently accept and ignore it.
+        return SnapshotError::SchemaMismatch;
+    }
+    std::unique_ptr<SimulationSession> staging(
+        new (std::nothrow) SimulationSession());
+    if (!staging) {
+        return SnapshotError::IoError;
+    }
+    if (!source.rewind(source.context)) {
+        return SnapshotError::SourceNotSeekable;
+    }
+    SourceReader reader(source, header.total_size);
+    std::array<std::uint8_t, kV3HeaderSize> header_raw{};
+    error = reader.read_raw(header_raw.data(), header_raw.size());
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    std::array<std::uint8_t, 6 * kV3DirectoryEntrySize> directory_raw{};
+    error = reader.read_raw(
+        directory_raw.data(),
+        static_cast<std::size_t>(header.directory_size));
+    if (error != SnapshotError::None) {
+        return error;
+    }
+
+    Simulation& simulation = SnapshotAccess::simulation_mut(*staging);
+    World& world = SnapshotAccess::world_mut(simulation);
+    Config& config = SnapshotAccess::config_mut(*staging);
+    config.seed = header.config_seed;
+    config.log_level = static_cast<LogLevel>(header.log_level);
+    config.world_width = header.world_width;
+    config.world_height = header.world_height;
+
+    error = parse_world_section_v3(
+        source, entries[0].size, header.world_width, header.world_height,
+        header.cell_count, world);
+    if (error == SnapshotError::None) {
+        error = parse_items_section_v3(source, entries[1].size, world);
+    }
+    if (error == SnapshotError::None) {
+        error = cross_validate_world_items_v3(world);
+    }
+    if (error == SnapshotError::None) {
+        error = parse_plants_section_deferred_v3(
+            source, entries[2].size, simulation);
+    }
+    if (error == SnapshotError::None) {
+        error = parse_simulation_section_v3(
+            source, entries[3].size, simulation);
+    }
+    NeuralController& controller =
+        SnapshotAccess::controller_mut(*staging);
+    if (error == SnapshotError::None) {
+        error = parse_controller_section_v3(
+            source, entries[4].size, header.factory_kind,
+            header.factory_seed, controller);
+    }
+    if (error == SnapshotError::None) {
+        error = validate_controller_state_v3(controller);
+    }
+    if (error == SnapshotError::None) {
+        error = validate_ownership_v3(simulation);
+    }
+    if (error == SnapshotError::None) {
+        error = validate_plants_state_v3(simulation);
+    }
+    if (error == SnapshotError::None) {
+        error = rebuild_plant_overlay_v3(simulation);
+    }
+    if (error != SnapshotError::None) {
+        return error;
+    }
+
+    std::array<std::uint8_t, kV3FooterSize> footer_raw{};
+    SourceReader footer_reader(source, kV3FooterSize);
+    error = footer_reader.read_raw(footer_raw.data(), footer_raw.size());
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    if (get_u32(footer_raw.data()) != kFooterMagicV3) {
+        return SnapshotError::BadChecksum;
+    }
+
+    if (header.world_width != world.width() ||
+        header.world_height != world.height() ||
+        header.cell_count != world.cell_count()) {
+        return SnapshotError::SchemaMismatch;
+    }
+    if (SnapshotAccess::seed(simulation) != header.config_seed ||
+        SnapshotAccess::tick_count(simulation) != header.tick_count) {
+        return SnapshotError::SchemaMismatch;
+    }
+    if (SnapshotAccess::factory_seed(controller) != header.factory_seed ||
+        controller_factory_kind_v3(
+            SnapshotAccess::factory_build(controller)) !=
+            header.factory_kind) {
+        return SnapshotError::SchemaMismatch;
+    }
+    SnapshotAccess::session_tuning_mut(*staging) =
+        SnapshotAccess::simulation_tuning(simulation);
+    SnapshotAccess::set_initialized(*staging, true);
+
+    if (SnapshotAccess::simulation_hash_v3(simulation) !=
+        header.simulation_hash) {
+        return SnapshotError::HashMismatch;
+    }
+    if (SnapshotAccess::controller_hash_v3(controller) !=
+        header.controller_hash) {
+        return SnapshotError::HashMismatch;
+    }
+    if (SnapshotAccess::session_hash_v3(*staging) != header.state_hash) {
+        return SnapshotError::HashMismatch;
+    }
+
+    SnapshotAccess::swap_sessions(out, *staging);
+    return SnapshotError::None;
+}
+
+std::uint64_t simulation_state_hash_v3(
+    const Simulation& simulation) noexcept {
+    return SnapshotAccess::simulation_hash_v3(simulation);
+}
+
+std::uint64_t controller_state_hash_v3(
+    const NeuralController& controller) noexcept {
+    return SnapshotAccess::controller_hash_v3(controller);
+}
+
+std::uint64_t session_state_hash_v3(
+    const SimulationSession& session) noexcept {
+    return SnapshotAccess::session_hash_v3(session);
 }
 
 } // namespace snapshot_v3_internal

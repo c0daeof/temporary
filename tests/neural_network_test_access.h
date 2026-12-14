@@ -17,6 +17,10 @@ struct NetworkTestAccess {
     static Synapse& synapse(Network& network, std::uint16_t slot) {
         return network.synapses_[slot];
     }
+    static const Synapse& synapse(const Network& network,
+                                  std::uint16_t slot) {
+        return network.synapses_[slot];
+    }
     static std::uint16_t& active_neurons(Network& network) {
         return network.active_neurons_;
     }
@@ -30,6 +34,9 @@ struct NetworkTestAccess {
         return network.output_schema_version_;
     }
     static std::uint64_t& topology_revision(Network& network) {
+        return network.topology_revision_;
+    }
+    static std::uint64_t topology_revision(const Network& network) {
         return network.topology_revision_;
     }
     static std::int32_t q8_mul(std::int16_t a, std::int16_t b) {

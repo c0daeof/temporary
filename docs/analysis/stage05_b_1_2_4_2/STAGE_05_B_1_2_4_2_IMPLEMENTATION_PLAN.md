@@ -1345,6 +1345,46 @@ Status: TEST COMPLETE — awaiting owner acceptance.
   changed. Evidence under `evidence/stage-05-b/phase-1.2.4.4-t/`. Phase
   1.2.4.5 not started.
 
+### 13.9 Phase 1.2.4.5 status — CONTROLLER + transactional full restore + v3 hash
+
+Status: IMPLEMENTATION COMPLETE — awaiting owner acceptance.
+
+- CONTROLLER section (148384 bytes, 32×4637 slots, 128 neurons, 192 synapses)
+  writer/parser implemented with explicit little-endian field serialization.
+- Factory identity: 0 = schema-3 default, 1 = schema-2 historical default;
+  other build identities → `UnsupportedFactory`. Bound schema is `(2,2)` or
+  `(3,3)`; Empty/Failed are `(1,1)`; schema-1 Bound is rejected.
+- Internal transactional full restore: WORLD → ITEMS → cross-check → PLANTS
+  structural → SIMULATION → CONTROLLER → ownership → Plant/tuning → overlay →
+  header/hash consistency → `SnapshotAccess::swap_sessions`. FUNGI present is
+  rejected with `SchemaMismatch`. Target unchanged on every failure.
+- Derived Plant overlay is excluded from `state_hash_v3`. The final ordered
+  contract is recorded in `evidence/stage-05-b/phase-1.2.4.5/STATE_HASH_V3.md`
+  (Simulation sub-hash, controller sub-hash with all capacity slots, combined
+  session hash version 3; FNV-1a64 LE).
+- New tests: 16 CONTROLLER + 6 hash + 2 behavioral. Total 768/768 under GCC,
+  Clang, ASan/UBSan; GCC CTest 2/2, Clang 2/2, ASan 2/2, Desktop 3/3; MinGW
+  cross build and Windows package succeed.
+- Public `Simulation::state_hash`, `SimulationSession::state_hash` and
+  `NeuralController::state_hash` semantics unchanged; no public partial restore
+  API added; `snapshot.h` unchanged. WORLD/ITEMS/PLANTS/SIMULATION layouts
+  unchanged. No FUNGI implementation or Viewer Save/Load UI. Phase 1.2.4.6 not
+  started.
+
+Final ordered `state_hash_v3` contract (FNV-1a64, little-endian):
+
+- Combined session hash: `u16 3`, `u8 initialized`, `u64 config.seed`,
+  `"SIMU"`, `u64 simulation_state_hash_v3`, `"NEUR"`,
+  `u64 controller_state_hash_v3`.
+- Simulation sub-hash: `Simulation::state_hash()` (world/tick/21 physiology
+  tuning/organism slots) then Active Uniform counters in slot order, `u64
+  seed`, FloraTuning fields, EnvironmentTuning fields, Plant slots
+  (state/generation + Active payload/segments). Derived overlay excluded.
+- Controller sub-hash: `"NCTR"`, `u16 3`, `u8 factory_kind` (0 schema3,
+  1 schema2, 0xFF other), `u64 factory.seed`, then 32 slots each with
+  state/organism/counts/revision/schemas, all 128 neurons and all 192 synapses.
+- Full detail and known vectors: `evidence/stage-05-b/phase-1.2.4.5/STATE_HASH_V3.md`.
+
 ---
 
 ## 14. Owner decisions C1–C6 — APPROVED

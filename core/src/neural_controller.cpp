@@ -25,6 +25,17 @@ bool supported_runtime_network(const Network& network) noexcept {
             network.output_schema_version() == 3);
 }
 
+// Stable v3 factory identities (owner-approved).
+std::uint8_t v3_factory_kind(NetworkFactoryFn build) noexcept {
+    if (build == &build_default_network) {
+        return 0U;
+    }
+    if (build == &build_default_network_schema2) {
+        return 1U;
+    }
+    return 0xFFU;
+}
+
 } // namespace
 
 NeuralController::NeuralController(NetworkFactory factory) noexcept
@@ -48,15 +59,24 @@ bool NeuralController::configure(NetworkFactory factory) noexcept {
 }
 
 std::uint64_t NeuralController::state_hash() const noexcept {
-    Fnv1a64 hash;
-    hash.update_bytes(kControllerHashDomain, sizeof(kControllerHashDomain));
-    hash.update_u16(kControllerHashSchemaVersion);
-
-    const std::uint8_t factory_kind =
+    const std::uint8_t kind =
         (factory_.build == &build_default_network ||
          factory_.build == &build_default_network_schema2)
             ? 0U
             : 1U;
+    return state_hash_impl(kind);
+}
+
+std::uint64_t NeuralController::state_hash_v3() const noexcept {
+    return state_hash_impl(v3_factory_kind(factory_.build));
+}
+
+std::uint64_t NeuralController::state_hash_impl(
+    std::uint8_t factory_kind) const noexcept {
+    Fnv1a64 hash;
+    hash.update_bytes(kControllerHashDomain, sizeof(kControllerHashDomain));
+    hash.update_u16(kControllerHashSchemaVersion);
+
     hash.update_u8(factory_kind);
     hash.update_u64(factory_.seed);
 

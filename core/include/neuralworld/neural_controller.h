@@ -48,6 +48,11 @@ private:
     ActionCommand evaluate(Network& network, const Sensors& sensors) const
         noexcept;
 
+    // v3 hash: factory identity is 0 for the schema-3 default factory, 1 for
+    // the schema-2 historical default factory, 0xFF for unsupported factories.
+    std::uint64_t state_hash_v3() const noexcept;
+    std::uint64_t state_hash_impl(std::uint8_t factory_kind) const noexcept;
+
     NetworkFactory factory_{};
     mutable std::array<NetworkSlot, kMaxOrganisms> slots_{};
 

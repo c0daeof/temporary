@@ -36,6 +36,9 @@ add_executable(nw_tests
     test_snapshot_v3_simulation.cpp
     test_snapshot_v3_ownership_tuning.cpp
     test_snapshot_v3_full_prefix.cpp
+    test_snapshot_v3_controller.cpp
+    test_snapshot_v3_hash.cpp
+    test_snapshot_v3_behavioral.cpp
     test_tick.cpp
     test_tuning_tick.cpp
     test_world.cpp

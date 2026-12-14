@@ -1864,9 +1864,8 @@ std::uint64_t Simulation::state_hash_v3() const noexcept {
             mix_u32(hash, slot.organism.uniform_attempt_counter);
         }
     }
-    for (const std::uint16_t ref : world_.overlay_) {
-        mix_u16(hash, ref);
-    }
+    // Derived Plant overlay is excluded from state_hash_v3 (owner decision); it
+    // is reconstructed from the Plant Registry.
     mix_u64(hash, seed_);
     mix_u32(hash, static_cast<std::uint32_t>(flora_tuning_.bite_biomass_milli));
     mix_u32(hash, static_cast<std::uint32_t>(

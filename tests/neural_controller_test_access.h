@@ -57,6 +57,15 @@ struct NeuralControllerTestAccess {
                             NetworkFactory factory) {
         controller.factory_ = factory;
     }
+
+    static NetworkFactory factory(const NeuralController& controller) {
+        return controller.factory_;
+    }
+
+    static std::uint8_t state(const NeuralController& controller,
+                              std::uint32_t slot) {
+        return static_cast<std::uint8_t>(controller.slots_[slot].state);
+    }
     static void set_state(NeuralController& controller, std::uint32_t slot,
                           std::uint8_t state) {
         controller.slots_[slot].state =
