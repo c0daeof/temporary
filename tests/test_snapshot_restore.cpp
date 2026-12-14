@@ -193,7 +193,7 @@ std::vector<std::uint8_t> snapshot_bytes(const SimulationSession& session) {
     nw::SnapshotSink out{};
     out.context = &sink;
     out.write = &CaptureSink::write;
-    CHECK(nw::snapshot_write(session, out) == SnapshotError::None);
+    CHECK(nw::snapshot_write_v2(session, out) == SnapshotError::None);
     return sink.bytes;
 }
 
@@ -1091,7 +1091,7 @@ SnapshotError write_session(const SimulationSession& session,
     nw::SnapshotSink out{};
     out.context = &sink;
     out.write = &CountingSink::write;
-    return nw::snapshot_write(session, out);
+    return nw::snapshot_write_v2(session, out);
 }
 
 void reject_nonrepresentable(SimulationSession& session) {

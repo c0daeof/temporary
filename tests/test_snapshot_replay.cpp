@@ -1,5 +1,7 @@
 #include "test_framework.h"
 
+#include "snapshot_v2_layout.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -108,7 +110,7 @@ std::vector<std::uint8_t> snapshot_bytes(const SimulationSession& session) {
     nw::SnapshotSink out{};
     out.context = &sink;
     out.write = &CaptureSink::write;
-    CHECK(nw::snapshot_write(session, out) == SnapshotError::None);
+    CHECK(nw::snapshot_write_v2(session, out) == SnapshotError::None);
     return sink.bytes;
 }
 

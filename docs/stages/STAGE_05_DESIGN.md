@@ -1922,9 +1922,11 @@ not expanded by this status freeze.
 
 1.2.4.1 реализован: NWS3 container validation, version gate, header/directory/
 footer CRC checks и snapshot_measure v3. Payload sections are not serialized in
-this subphase. Historical v2 layout/helpers remain for regression tests; public
-v3 reader rejects v2. Subphase waits for owner verification, including Windows
-Runtime.
+this subphase. Production Snapshot API is explicitly format-specific:
+`snapshot_measure_v3`, `snapshot_validate_v3`, `snapshot_write_v2`. Generic
+Snapshot APIs are absent. Historical v2 measure/validate/restore declarations
+are test-only; public v3 reader rejects v2. NWS3 writer and restore are not
+implemented. Subphase waits for owner verification, including Windows Runtime.
 
 ### 23.2 OWNER-APPROVED decisions
 

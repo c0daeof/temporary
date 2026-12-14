@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "neuralworld/snapshot.h"
+
 // Snapshot v2 binary layout constants shared by the Snapshot tests. Must match
 // docs/stages/STAGE_04_6_DESIGN.md and core/src/snapshot.cpp.
 namespace nw::test::snapshot_v2 {
@@ -102,5 +104,18 @@ inline std::size_t synapse_offset(std::size_t cell_count,
 }
 
 } // namespace nw::test::snapshot_v2
+
+// Test-only historical NWS2 APIs. These declarations are intentionally absent
+// from the production snapshot.h header.
+namespace nw {
+SnapshotError snapshot_measure_v2(const SimulationSession& session,
+                                  std::uint64_t& out_size) noexcept;
+SnapshotError snapshot_validate_v2(SnapshotSource& source,
+                                   SnapshotInfo& out_info) noexcept;
+SnapshotError snapshot_restore_v2(SnapshotSource& source,
+                                 SimulationSession& out_session) noexcept;
+} // namespace nw
+
+
 
 #endif // NEURALWORLD_TESTS_SNAPSHOT_V2_LAYOUT_H

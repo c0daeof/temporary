@@ -2292,8 +2292,8 @@ SnapshotError snapshot_measure_v2(const SimulationSession& session,
     return SnapshotError::None;
 }
 
-SnapshotError snapshot_measure(const SimulationSession& session,
-                               std::uint64_t& out_size) noexcept {
+SnapshotError snapshot_measure_v3(const SimulationSession& session,
+                                  std::uint64_t& out_size) noexcept {
     if (!SnapshotAccess::initialized(session)) {
         return SnapshotError::InvalidSession;
     }
@@ -2311,8 +2311,8 @@ SnapshotError snapshot_measure(const SimulationSession& session,
     return SnapshotError::None;
 }
 
-SnapshotError snapshot_write(const SimulationSession& session,
-                             SnapshotSink& sink) noexcept {
+SnapshotError snapshot_write_v2(const SimulationSession& session,
+                                SnapshotSink& sink) noexcept {
     SnapshotError error = SnapshotError::None;
     if (!session_preconditions(session, error)) {
         return error;
@@ -2363,8 +2363,8 @@ SnapshotError snapshot_validate_v2(SnapshotSource& source,
     return SnapshotError::None;
 }
 
-SnapshotError snapshot_validate(SnapshotSource& source,
-                                SnapshotInfo& out_info) noexcept {
+SnapshotError snapshot_validate_v3(SnapshotSource& source,
+                                   SnapshotInfo& out_info) noexcept {
     SnapshotInfo info{};
     const SnapshotError error = validate_v3_container(source, info);
     if (error != SnapshotError::None) {
@@ -2393,19 +2393,5 @@ SnapshotError snapshot_restore_v2(SnapshotSource& source,
     return SnapshotError::None;
 }
 
-SnapshotError snapshot_restore(SnapshotSource& source,
-                               SimulationSession& out_session) noexcept {
-    // Snapshot v3 payload/transactional restore is intentionally not part of
-    // Phase 1.2.4.1. Validate the complete v3 container, then report that
-    // restore is not available yet. This also makes v2 sources consistently
-    // UnsupportedVersion through the current public reader.
-    (void)out_session;
-    SnapshotInfo info{};
-    const SnapshotError error = validate_v3_container(source, info);
-    if (error == SnapshotError::None) {
-        return SnapshotError::UnsupportedVersion;
-    }
-    return error;
-}
 
 } // namespace nw

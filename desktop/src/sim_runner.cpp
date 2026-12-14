@@ -430,7 +430,7 @@ SimulationRunner::SnapshotDiagnostics SimulationRunner::snapshot_diagnostics()
     const {
     SnapshotDiagnostics diagnostics{};
     std::uint64_t size = 0;
-    diagnostics.error = nw::snapshot_measure(session_, size);
+    diagnostics.error = nw::snapshot_measure_v3(session_, size);
     diagnostics.measure_ok = diagnostics.error == SnapshotError::None;
     diagnostics.size = diagnostics.measure_ok ? size : 0;
     diagnostics.format_version = kCurrentSnapshotFormatVersion;

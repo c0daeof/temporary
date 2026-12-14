@@ -1,5 +1,7 @@
 #include "test_framework.h"
 
+#include "snapshot_v2_layout.h"
+
 #include <array>
 #include <cstdint>
 #include <limits>

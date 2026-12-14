@@ -6,8 +6,9 @@
 
 namespace nw {
 
-// Current on-disk format written by snapshot_write and accepted by
-// snapshot_validate/snapshot_restore. Snapshot v1 is not supported.
+// Current supported reader/container format is NWS3 (format 3). NWS3 payload
+// writing and restore are not implemented in Phase 1.2.4.1. The only production
+// writer currently available is the historical NWS2 writer.
 inline constexpr std::uint16_t kCurrentSnapshotFormatVersion = 3;
 
 class SimulationSession;
@@ -73,28 +74,20 @@ struct SnapshotInfo {
     std::uint64_t state_hash = 0;
 };
 
-SnapshotError snapshot_measure(const SimulationSession& session,
-                               std::uint64_t& out_size) noexcept;
-
-SnapshotError snapshot_write(const SimulationSession& session,
-                             SnapshotSink& sink) noexcept;
-
-SnapshotError snapshot_validate(SnapshotSource& source,
-                                SnapshotInfo& out_info) noexcept;
-
-SnapshotError snapshot_restore(SnapshotSource& source,
-                               SimulationSession& out_session) noexcept;
-
-// Historical Snapshot v2 regression/test helpers. The current public v3 reader
-// (snapshot_validate) rejects v2. These functions keep the frozen v2 reader and
-// size calculation available for historical layout tests; they are not a v2->v3
-// migration path and do not alter v2 binary layout.
-SnapshotError snapshot_validate_v2(SnapshotSource& source,
-                                   SnapshotInfo& out_info) noexcept;
-SnapshotError snapshot_measure_v2(const SimulationSession& session,
+// Measure the complete future NWS3 container size. Payload writing is not
+// implemented in this subphase.
+SnapshotError snapshot_measure_v3(const SimulationSession& session,
                                   std::uint64_t& out_size) noexcept;
-SnapshotError snapshot_restore_v2(SnapshotSource& source,
-                                 SimulationSession& out_session) noexcept;
+
+// Validate the complete NWS3 container (header, directory, footer and CRCs).
+// Payload section parsing/restore is not implemented in this subphase.
+SnapshotError snapshot_validate_v3(SnapshotSource& source,
+                                   SnapshotInfo& out_info) noexcept;
+
+// Historical NWS2 writer retained for regression tests and compatibility.
+// NWS2 is rejected by the current NWS3 reader.
+SnapshotError snapshot_write_v2(const SimulationSession& session,
+                                SnapshotSink& sink) noexcept;
 
 } // namespace nw
 

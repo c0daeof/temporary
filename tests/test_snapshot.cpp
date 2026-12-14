@@ -175,7 +175,7 @@ bool snapshot_ok(const SimulationSession& session, CaptureSink& sink) {
     nw::SnapshotSink out{};
     out.context = &sink;
     out.write = &CaptureSink::write;
-    return nw::snapshot_write(session, out) == SnapshotError::None;
+    return nw::snapshot_write_v2(session, out) == SnapshotError::None;
 }
 
 nw::ItemValue make_test_food() {
@@ -362,14 +362,14 @@ TEST(snapshot_write_sink_errors_and_no_state_change) {
     const std::uint64_t hash = session.state_hash();
 
     nw::SnapshotSink missing{};
-    CHECK(nw::snapshot_write(session, missing) == SnapshotError::InvalidArgument);
+    CHECK(nw::snapshot_write_v2(session, missing) == SnapshotError::InvalidArgument);
 
     CaptureSink sink;
     sink.accept_limit = 100;
     nw::SnapshotSink out{};
     out.context = &sink;
     out.write = &CaptureSink::write;
-    CHECK(nw::snapshot_write(session, out) == SnapshotError::IoError);
+    CHECK(nw::snapshot_write_v2(session, out) == SnapshotError::IoError);
     CHECK_EQ(session.state_hash(), hash);
 }
 
@@ -703,7 +703,7 @@ TEST(snapshot_write_rejects_bad_session_before_sink) {
     nw::SnapshotSink out{};
     out.context = &uninitialized_out;
     out.write = &CaptureSink::write;
-    CHECK(nw::snapshot_write(uninitialized, out) ==
+    CHECK(nw::snapshot_write_v2(uninitialized, out) ==
           SnapshotError::InvalidSession);
     CHECK_EQ(uninitialized_out.calls, 0U);
 
@@ -714,7 +714,7 @@ TEST(snapshot_write_rejects_bad_session_before_sink) {
     nw::SnapshotSink out2{};
     out2.context = &mismatch_out;
     out2.write = &CaptureSink::write;
-    CHECK(nw::snapshot_write(mismatched, out2) == SnapshotError::InvalidSession);
+    CHECK(nw::snapshot_write_v2(mismatched, out2) == SnapshotError::InvalidSession);
     CHECK_EQ(mismatch_out.calls, 0U);
 
     SimulationSession custom_session;
@@ -727,7 +727,7 @@ TEST(snapshot_write_rejects_bad_session_before_sink) {
     nw::SnapshotSink out3{};
     out3.context = &custom_out;
     out3.write = &CaptureSink::write;
-    CHECK(nw::snapshot_write(custom_session, out3) ==
+    CHECK(nw::snapshot_write_v2(custom_session, out3) ==
           SnapshotError::UnsupportedFactory);
     CHECK_EQ(custom_out.calls, 0U);
 }
@@ -805,7 +805,7 @@ TEST(snapshot_noexcept_contract) {
                       std::declval<const SimulationSession&>(),
                       std::declval<std::uint64_t&>())),
                   "snapshot_measure must be noexcept");
-    static_assert(noexcept(nw::snapshot_write(
+    static_assert(noexcept(nw::snapshot_write_v2(
                       std::declval<const SimulationSession&>(),
                       std::declval<nw::SnapshotSink&>())),
                   "snapshot_write must be noexcept");
@@ -840,7 +840,7 @@ TEST(snapshot_v2_uniform_counter_rejection_and_zero_restore) {
     nw::SnapshotSink rejected_out{};
     rejected_out.context = &rejected;
     rejected_out.write = &CaptureSink::write;
-    CHECK(nw::snapshot_write(source, rejected_out) ==
+    CHECK(nw::snapshot_write_v2(source, rejected_out) ==
           SnapshotError::SchemaMismatch);
     CHECK_EQ(rejected.calls, 0U);
 

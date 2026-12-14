@@ -165,7 +165,7 @@ nw::SnapshotError validate(std::vector<std::uint8_t> bytes,
     input.rewind = &VectorSource::rewind;
     input.size = &VectorSource::size;
     nw::SnapshotInfo info{};
-    return nw::snapshot_validate(input, out != nullptr ? *out : info);
+    return nw::snapshot_validate_v3(input, out != nullptr ? *out : info);
 }
 
 nw::Config make_config(std::uint32_t width, std::uint32_t height) {
@@ -282,12 +282,12 @@ TEST(snapshot_v3_measure_formula_and_limits) {
     nw::SimulationSession session;
     CHECK(nw::SimulationSession::create(config, session).ok());
     std::uint64_t size = 0;
-    CHECK(nw::snapshot_measure(session, size) == nw::SnapshotError::None);
+    CHECK(nw::snapshot_measure_v3(session, size) == nw::SnapshotError::None);
     CHECK_EQ(size, 165552ULL + kCells);
 
     nw::SimulationSession empty;
     std::uint64_t untouched = 77;
-    CHECK(nw::snapshot_measure(empty, untouched) ==
+    CHECK(nw::snapshot_measure_v3(empty, untouched) ==
           nw::SnapshotError::InvalidSession);
     CHECK_EQ(untouched, 77ULL);
 
@@ -296,40 +296,8 @@ TEST(snapshot_v3_measure_formula_and_limits) {
     max_config.factory = nw::NetworkFactory{};
     nw::SimulationSession max_session;
     CHECK(nw::SimulationSession::create(max_config, max_session).ok());
-    CHECK(nw::snapshot_measure(max_session, size) == nw::SnapshotError::None);
+    CHECK(nw::snapshot_measure_v3(max_session, size) == nw::SnapshotError::None);
     CHECK_EQ(size, 165552ULL + 1048576ULL);
-}
-
-TEST(snapshot_v3_public_restore_rejects_v2_and_v3_in_this_subphase) {
-    nw::SimulationSessionConfig config{};
-    config.config = make_config(32, 32);
-    config.factory = nw::NetworkFactory{};
-    nw::SimulationSession target;
-    CHECK(nw::SimulationSession::create(config, target).ok());
-
-    auto v2 = std::vector<std::uint8_t>(128, 0);
-    put_u32(v2, 0, 0x3253574EU);
-    put_u16(v2, 4, 2);
-    put_u16(v2, 6, 128);
-    VectorSource v2_source;
-    v2_source.bytes = std::move(v2);
-    nw::SnapshotSource v2_input{};
-    v2_input.context = &v2_source;
-    v2_input.read = &VectorSource::read;
-    v2_input.rewind = &VectorSource::rewind;
-    v2_input.size = &VectorSource::size;
-    CHECK(nw::snapshot_restore(v2_input, target) ==
-          nw::SnapshotError::UnsupportedVersion);
-
-    VectorSource v3_source;
-    v3_source.bytes = make_v3_container();
-    nw::SnapshotSource v3_input{};
-    v3_input.context = &v3_source;
-    v3_input.read = &VectorSource::read;
-    v3_input.rewind = &VectorSource::rewind;
-    v3_input.size = &VectorSource::size;
-    CHECK(nw::snapshot_restore(v3_input, target) ==
-          nw::SnapshotError::UnsupportedVersion);
 }
 
 TEST(snapshot_v3_header_reserved_and_extra_bytes) {
