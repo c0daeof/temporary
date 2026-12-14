@@ -3,6 +3,7 @@
 
 Дата аудита: 2026-12-14  
 Режим: audit / planning only  
+Owner decisions C1–C6: **APPROVED** (см. §14)  
 Реализация: **не начиналась**  
 Snapshot binary contract: **не изменялся**  
 Git commit: **не создавался**
@@ -92,8 +93,20 @@ Phase 1.2.4.1 разрешена и принята владельцем; Phase 1
 - не изменяется Desktop UI;
 - не выполняется commit.
 
-Любое противоречие между frozen документацией и фактическим Core описано в
-§14 и требует решения владельца. Оно не исправляется в этом аудите.
+Ранее обнаруженные противоречия C1–C6 зафиксированы и утверждены владельцем
+(owner decisions sync); точные решения — в §14. Этот документ остаётся
+планом; реализация Phase 1.2.4.2 не начиналась.
+
+### 2.1 Owner decisions status
+
+```text
+C1 ItemKind            APPROVED
+C2 Cave                APPROVED
+C3 Cross-section       APPROVED
+C4 Heap/staging        APPROVED
+C5 Error mapping       APPROVED
+C6 Future Item design  APPROVED
+```
 
 ---
 
@@ -317,6 +330,12 @@ struct Item {
 };
 ```
 
+В Phase 1.2.4.2 поддерживаются только текущие runtime kinds:
+`TestFood=0` и `TestMaterial=1`. Значения `Fruit=2`, `Seed=3`, `Spore=4`,
+`Mushroom=5` из frozen design являются **зарезервированными будущими
+значениями** и не принимаются текущим runtime validator, пока их семантика не
+реализована. Новые ItemKind и Item-семантика в 1.2.4.2 не добавляются.
+
 `Milli` = `std::int32_t`; допустимый физиологический диапазон:
 
 ```text
@@ -369,7 +388,7 @@ Lifecycle из фактического кода:
 | Field | C++ type | Width | Допустимые значения (current runtime) |
 |---|---:|---:|---|
 | `category` | `ItemCategory` (u8) | 1 | Food=0, Material=1 |
-| `kind` | `ItemKind` (u8) | 1 | TestFood=0, TestMaterial=1 |
+| `kind` | `ItemKind` (u8) | 1 | TestFood=0, TestMaterial=1 (runtime); Fruit=2/Seed=3/Spore=4/Mushroom=5 reserved future design |
 | `quantity` | `std::uint16_t` | 2 | > 0 |
 | `unit_mass` | `Milli` i32 | 4 | 1..1,000,000 |
 | `unit_nutrition` | `Milli` i32 | 4 | 0..1,000,000; Food > 0; Material = 0 |
@@ -599,12 +618,11 @@ size       = 1049940
 
 ### 6.4 Замечание по cave
 
-Frozen WORLD layout не задаёт отдельного `cave` flag и не требует
-непустого прямоугольника. Фактический `World::create` может дать нулевую
-ширину/высоту cave для очень маленького мира (например, 1×1). Поэтому
-планируемая validation сохраняет v2-подход: координаты неотрицательны,
-прямоугольник не выходит за границы; `width/height == 0` не запрещены.
-Необходимость более строгого правила — owner decision (§14).
+Owner decision C2: сохраняется текущая v2 validation semantics. Нулевые
+`cave.width` и/или `cave.height` допустимы. Координаты и прямоугольник должны
+оставаться в пределах World; проверки границ выполняются безопасной
+арифметикой без signed overflow. Более строгая nonempty cave validation не
+вводится.
 
 ---
 
@@ -629,7 +647,7 @@ Frozen WORLD layout не задаёт отдельного `cave` flag и не �
 | 5 | 4 | `item.id.slot` | u32 LE | Active `== slot`; Free/Retired `0xFFFFFFFF` |
 | 9 | 4 | `item.id.generation` | u32 LE | Active `== generation`; Free/Retired `0` |
 | 13 | 1 | `item.value.category` | u8 | Active `0=Food`, `1=Material`; Free/Retired canonical Food=0 |
-| 14 | 1 | `item.value.kind` | u8 | Active current 0/1 only; Free/Retired canonical TestFood=0 |
+| 14 | 1 | `item.value.kind` | u8 | Active current `0=TestFood`/`1=TestMaterial` only; `2..5` reserved and rejected; Free/Retired canonical TestFood=0 |
 | 15 | 2 | `item.value.quantity` | u16 LE | Active `> 0`; Free/Retired 0 |
 | 17 | 4 | `item.value.unit_mass` | i32 LE | Active `1..1,000,000`; Free/Retired 0 |
 | 21 | 4 | `item.value.unit_nutrition` | i32 LE | Active valid milli; Food >0, Material =0; Free/Retired 0 |
@@ -747,6 +765,12 @@ Snapshot v2 (`snapshot_restore_v2`) использует:
 
 В 1.2.4.2 реализуются/тестируются только WORLD и ITEMS sections.
 
+Owner decision C3: 1.2.4.2 проверяет только инварианты WORLD и ITEMS. Plant
+occupancy и Plant/Item compatibility проверяются после реализации PLANTS в
+Phase 1.2.4.3. Carried Item ownership и Body/Organism ownership проверяются
+после SIMULATION в Phase 1.2.4.4. WORLD+ITEMS не считаются полностью
+восстановленной SimulationSession.
+
 В этой фазе **не должно быть публичного partial restore**, который оставил бы
 target с частично заменённым миром. WORLD+ITEMS без PLANTS/SIMULATION/
 CONTROLLER не образуют полное состояние:
@@ -790,7 +814,17 @@ CONTROLLER не образуют полное состояние:
 
 ### 8.5 Transactional staging и memory
 
-Для полного restore сохраняется модель v2:
+Для полного restore сохраняется модель v2.
+
+Owner decision C4:
+
+- внутренние WORLD/ITEMS parser helpers не требуют временных heap-буферов
+  размера секции;
+- полный transactional restore реализуется позднее через staging session;
+- для PC-only Snapshot restore допускается allocation, необходимая для
+  staging;
+- это разрешение не переносится на Core hot path или MCU runtime;
+- ESP32-C6 не обязан выполнять полный Snapshot restore.
 
 - staging `SimulationSession` создаётся в cold path (как в v2) или
   предоставляется caller-owned workspace (см. §9);
@@ -937,7 +971,7 @@ temp-контейнеры.
 | I18 | `snapshot_v3_items_active_count` | active count mismatch reject |
 | I19 | `snapshot_v3_items_truncated_section` | cuts inside slot/header/counter → Truncated |
 | I20 | `snapshot_v3_items_round_trip_full` | parse(write(items)) exact all states and fields |
-| I21 | `snapshot_v3_items_future_kind_policy` | values 2..5 only after owner decision; currently expected reject |
+| I21 | `snapshot_v3_items_future_kind_policy` | C1 approved: values 2..5 are reserved and rejected; current runtime accepts only TestFood/TestMaterial |
 
 ### 10.3 WORLD + ITEMS cross-checks
 
@@ -983,7 +1017,7 @@ temp-контейнеры.
 
 ### 10.6 Acceptance for section-level tests
 
-- W1–W15 and I1–I20 must pass before 1.2.4.2 implementation can be accepted.
+- W1–W15 and I1–I21 must pass before 1.2.4.2 implementation can be accepted.
 - X1–X8 must pass with staging/helper tests.
 - T1–T10 are gated by 1.2.4.5 and are not claimed in 1.2.4.2.
 - Existing NWS2 and NWS3 container tests remain mandatory regressions.
@@ -1053,13 +1087,15 @@ MCU restarts from seed and does not keep two full sessions.
 
 ### 11.4 No-heap boundary
 
-- Snapshot section parsing/validation uses scalar reads and fixed arrays, no new
-  heap allocation.
+- WORLD/ITEMS parser helpers use scalar reads and fixed arrays; no temporary
+  heap buffer of section size is required (C4).
 - `snapshot_measure_v3` is allocation-free.
-- Full restore staging uses the existing World vector allocation and cold-path
-  session creation; no full-file buffer.
-- A future MCU/no-heap restore workspace (§9.3) is an owner decision, not part
-  of 1.2.4.2.
+- Full PC-only restore may allocate a staging `SimulationSession`; allocation is
+  permitted there, but not in Core hot path or MCU runtime (C4).
+- Snapshot/restore remains PC-only; ESP32-C6 is not required to perform full
+  restore.
+- A future MCU/no-heap restore workspace (§9.3) is optional and not part of
+  1.2.4.2.
 - No filesystem, OS, Desktop, SDL or floating-point dependency is introduced.
 - Integer-only serialization; all offsets/sizes use `u64`/fixed constants.
 
@@ -1084,15 +1120,18 @@ MCU restarts from seed and does not keep two full sessions.
 
 ## 12. Technical risks
 
-1. **ItemKind/docs mismatch** — §14, blocking ITEMS kind policy.
-2. **Partial cross-section validation** — World/Items alone cannot prove body or
-   inventory ownership.
+1. **ItemKind forward compatibility** — C1 is resolved for this phase: only
+   TestFood/TestMaterial are accepted; values 2..5 are reserved and rejected.
+   Future ItemKinds require a separate approved implementation.
+2. **Partial cross-section validation** — resolved boundary C3: World/Items
+   alone do not prove body or inventory ownership; those checks belong to
+   1.2.4.3/1.2.4.4.
 3. **Plant overlay timing** — ground Items and Plants can only be fully
-   cross-checked after PLANTS and overlay rebuild.
-4. **Cave validation ambiguity** — frozen layout does not say whether zero-size
-   cave is acceptable; current tiny worlds can produce zero-size cave.
-5. **Staging heap** — existing World uses `std::vector`; full no-heap restore
-   needs a future workspace decision.
+   cross-checked after PLANTS and overlay rebuild (C3).
+4. **Cave validation ambiguity** — resolved by C2: keep v2 semantics, zero
+   width/height permitted, rectangle in bounds with overflow-safe arithmetic.
+5. **Staging heap** — resolved by C4: section parser is heap-temp-free; PC-only
+   full restore may allocate staging; no hot-path/MCU permission.
 6. **Max-world memory** — max NWS3 is ~1.16 MiB; full staging session plus
    target is far beyond C6; only streaming/section tests are realistic there.
 7. **V2/v3 constant confusion** — v2 uses 128 items/4868 B; v3 uses 256/9732 B.
@@ -1103,14 +1142,14 @@ MCU restarts from seed and does not keep two full sessions.
    canonical item bytes are easy to regress.
 10. **Carried coordinates** — carried items retain last x/y; in-bounds check is
     required, but ground occupancy must not be applied.
-11. **Error classification** — v2 maps payload errors to `InvalidWorld`;
-    owner should confirm v3 uses the same for WORLD/ITEMS.
+11. **Error classification** — resolved by C5: WORLD/ITEMS payload validation
+    returns existing `SnapshotError::InvalidWorld`; no new error code.
 12. **Header/hash finalization** — full restore hash/state contract remains
     pending until 1.2.4.4/1.2.4.5; 1.2.4.2 must not invent it.
 13. **No full snapshot buffer** — code must stream; tests must not normalize a
     design where a full section vector is required.
-14. **Documentation drift** — §7/§8.3.2 mention future ItemKinds and Seed/Spore
-    semantics not present in current Core.
+14. **Documentation drift** — C1/C6 resolve the scope: Fruit/Seed/Spore/
+    Mushroom are future reserved design semantics, not implemented runtime kinds.
 
 ---
 
@@ -1150,9 +1189,9 @@ Acceptance:
 Acceptance:
 
 - ITEMS size always 9732;
-- all I1–I20 tests pass;
+- all I1–I21 tests pass;
 - generation wrap, canonical Free/Retired, all ItemValue ranges;
-- exactly current ItemKind policy (pending §14 decision);
+- C1 policy: only TestFood=0/TestMaterial=1 accepted; values 2..5 rejected;
 - no v2 `kMaxItemsV2` reuse for v3;
 - no ownership/Plant cross-checks inside ITEMS parser;
 - all regressions pass.
@@ -1207,105 +1246,77 @@ Acceptance:
 
 ---
 
-## 14. Обнаруженные противоречия / owner decisions
+## 14. Owner decisions C1–C6 — APPROVED
 
-### C1 — ItemKind: frozen enum vs current Core (BLOCKING for ITEMS kind policy)
+Настоящий раздел фиксирует утверждённые владельцем решения. Он заменяет
+прежние формулировки «owner decision required» и «blocking conflict» в этом
+документе.
 
-Документ `STAGE_05_DESIGN.md` §8.6 фиксирует:
+### C1 — ItemKind — APPROVED
 
-```text
-ItemKind: TestFood=0, TestMaterial=1, Fruit=2, Seed=3, Spore=4, Mushroom=5
-```
+- В Phase 1.2.4.2 поддерживаются только существующие runtime kinds:
+  - `TestFood = 0`;
+  - `TestMaterial = 1`.
+- `Fruit`, `Seed`, `Spore`, `Mushroom` остаются **зарезервированными
+  значениями будущего frozen design**.
+- Текущий runtime validator не должен принимать значения `2..5`, пока
+  соответствующая семантика не реализована.
+- Новые ItemKind не добавляются и Item semantics в этой фазе не меняются.
+- Следствие: v3 ITEMS parser в 1.2.4.2 принимает Active `kind` только 0/1;
+  значения `2..5` возвращают `InvalidWorld`.
 
-а §8.3.2 требует для Active Item проверку `item_value_is_valid`
-с учётом новых kinds §7.
+### C2 — Cave — APPROVED
 
-Фактический Core (`core/include/neuralworld/item.h`) содержит только:
+- Сохраняется текущая v2 validation semantics.
+- Нулевые `cave.width` и/или `cave.height` допустимы.
+- Координаты и прямоугольник должны оставаться в пределах World.
+- Проверки границ выполняются безопасной арифметикой без signed overflow.
+- Дополнительная nonempty-cave validation не вводится.
 
-```cpp
-enum class ItemKind : std::uint8_t {
-    TestFood = 0,
-    TestMaterial = 1,
-};
-```
+### C3 — Cross-section validation — APPROVED
 
-`item_value_is_valid` отвергает все значения, кроме 0/1, и не знает
-семантики Fruit/Seed/Spore/Mushroom, их freshness/decay/eat/germination.
+- Phase 1.2.4.2 проверяет только инварианты WORLD и ITEMS.
+- Plant occupancy и Plant/Item compatibility проверяются после реализации
+  PLANTS в Phase 1.2.4.3.
+- Carried Item ownership и Body/Organism ownership проверяются после
+  реализации SIMULATION в Phase 1.2.4.4.
+- Публичный partial restore не вводится.
+- WORLD+ITEMS не считаются самостоятельно полностью восстановленной
+  `SimulationSession`.
 
-Следствие: v3 ITEMS parser не может одновременно:
+### C4 — Heap and staging — APPROVED
 
-1. соблюдать frozen §8.3.2 для будущих kinds;
-2. не добавлять новую Item-семантику в Phase 1.2.4.2.
+- Внутренние WORLD/ITEMS parser helpers не должны требовать временных
+  heap-буферов размера секции.
+- Полный transactional restore реализуется позднее через staging session.
+- Для PC-only Snapshot restore допускается allocation, необходимая для
+  staging.
+- Это разрешение не переносится на Core hot path или MCU runtime.
+- ESP32-C6 не обязан выполнять полный Snapshot restore.
 
-Варианты для owner:
+### C5 — Error mapping — APPROVED
 
-- **A**: 1.2.4.2 валидирует только текущие TestFood/TestMaterial (0/1);
-  значения 2..5 отвергаются до отдельного approval и реализации ItemKinds.
-  Это сохраняет текущую семантику, но означает, что v3 snapshot с future kinds
-  этим reader не принимается.
-- **B**: owner разрешает добавить enum values 2..5 и validation semantics
-  сейчас (выход за границы 1.2.4.2; требует отдельного subphase).
-- **C**: зафиксировать отдельный compatibility policy для unknown ItemKind
-  (например, reject) и не обещать чтение future-kind snapshots этим reader.
+- Ошибки валидации WORLD и ITEMS возвращают существующий
+  `SnapshotError::InvalidWorld`.
+- `InvalidItem` и другие новые `SnapshotError` в Phase 1.2.4.2 не добавляются.
+- Различение ошибок контейнера и ошибок payload сохраняется там, где это уже
+  предусмотрено API.
 
-Решение не выбирается этим аудитом. До решения C1 реализация ITEMS kind
-validation должна считаться заблокированной.
+### C6 — Future Item semantics — APPROVED
 
-### C2 — Cave validation не полностью задана frozen layout
+- Описания `Fruit`/`Seed`/`Spore`/`Mushroom` в frozen design являются будущей
+  семантикой.
+- Они не означают, что соответствующие runtime kinds уже реализованы.
+- Документация Phase 1.2.4.2 явно разделяет текущие поддерживаемые значения
+  (`TestFood`, `TestMaterial`) и будущие зарезервированные значения
+  (`Fruit`, `Seed`, `Spore`, `Mushroom`).
+- Биологическая функциональность ради Snapshot не добавляется.
 
-Frozen WORLD layout задаёт поля cave, но не задаёт:
+### 14.1 Влияние на план
 
-- обязательна ли `cave.width > 0`/`cave.height > 0`;
-- допустимо ли `x == world_width` при `width == 0` (маленькие миры);
-- является ли cave полностью derived от `World::generate` или независимым
-  persistent state.
-
-Фактический v2 validation разрешает нулевые width/height и проверяет только
-границы; `World::create` может дать нулевую cave для очень маленького мира.
-Предложение — сохранить это поведение, но owner должен подтвердить, что v3
-не требует более строгой nonempty cave.
-
-### C3 — Ownership и Plant cross-checks не могут быть завершены в 1.2.4.2
-
-ITEMS не содержит inventory. WORLD не содержит organism bindings. ITEMS
-ground occupancy не может проверить Plant до PLANTS/overlay rebuild.
-
-Предложение:
-
-- 1.2.4.2 выполняет только WORLD/ITEMS-local checks;
-- body ownership, carried ownership, Plant/Item cross-check выполняются в
-  1.2.4.3/1.2.4.4;
-- публичный partial restore не вводится.
-
-Если owner ожидает полную семантическую валидацию WORLD+ITEMS уже в 1.2.4.2,
-это невозможно без привлечения будущих секций или ослабления frozen
-инвариантов. Требуется подтверждение границы.
-
-### C4 — No-heap restore vs существующий staging
-
-Текущий v2 restore использует heap staging `SimulationSession`, а World
-хранит cells/overlay в `std::vector`. Полностью allocation-free restore
-невозможен без нового workspace/layout.
-
-Предложение: 1.2.4.2 section parser не аллоцирует temp-контейнеры; полный
-restore остаётся staging-based (PC-only). Если требуется no-heap MCU restore,
-owner должен утвердить future workspace API отдельно.
-
-### C5 — Error mapping
-
-Текущий v2 использует `InvalidWorld` для WORLD и ITEMS payload-ошибок.
-Frozen v3 текст упоминает `InvalidWorld`/`InvalidSnapshot`, но отдельного
-`InvalidItem` нет.
-
-Предложение: сохранить `InvalidWorld` для WORLD/ITEMS, `InvalidFlora` — для
-Plant. Если owner хочет Item-specific error, это отдельное API-изменение.
-
-### C6 — Документация §7/§8.3.2 опережает runtime
-
-Помимо enum (§C1), §7 описывает Seed/Spore viability, decay, germination и
-Fruit/Mushroom taxonomy, которых нет в текущем Core. Это не конфликт размера
-секции, но конфликт допустимых ItemKind/семантики. До решения C1 этот раздел
-нельзя использовать как реализованную validation.
+Все C1–C6 считаются закрытыми для целей Phase 1.2.4.2 planning. Открытым
+остаётся только будущий `state_hash_v3` contract (1.2.4.4/1.2.4.5), который
+не входит в 1.2.4.2. Реализация Phase 1.2.4.2 по-прежнему не начиналась.
 
 ---
 
@@ -1318,14 +1329,18 @@ Fruit/Mushroom taxonomy, которых нет в текущем Core. Это н
    является cross-section, а не ITEMS-local.
 4. NWS3 frozen layout не требует изменения размеров, offsets, IDs, порядка,
    CRC или flags.
-5. WORLD+ITEMS parser можно реализовать без heap temp-buffer и без изменения
-   Core semantics; полный transactional restore остаётся staging-based.
-6. Phase 1.2.4.2 не может дать публичный partial restore; полный restore —
-   1.2.4.5.
-7. Главный blocking conflict: ItemKind frozen values 0..5 vs current runtime
-   0..1. Требуется owner decision до ITEMS kind validation.
-8. Дополнительно требуют подтверждения: cave zero-size rule, граница
-   cross-section validation и no-heap workspace policy.
+5. WORLD+ITEMS parser helpers могут работать без temp heap-буферов размера
+   секции; для PC-only полного restore допускается staging allocation, но не
+   в Core hot path/MCU (C4).
+6. Phase 1.2.4.2 не даёт публичный partial restore; полный restore — 1.2.4.5
+   (C3).
+7. ItemKind policy зафиксирована: текущий runtime принимает только
+   `TestFood=0`/`TestMaterial=1`; `2..5` зарезервированы и отвергаются (C1/C6).
+8. Cave validation сохраняет v2 semantics, включая нулевые width/height, с
+   безопасными границами (C2).
+9. WORLD/ITEMS ошибки возвращают `SnapshotError::InvalidWorld`; новый
+   `InvalidItem` не добавляется (C5).
+10. C1–C6 APPROVED; открытым для будущих фаз остаётся только `state_hash_v3`.
 
 Phase 1.2.4.2 implementation **не начиналась**. Этот документ — единственный
 созданный файл; исходный код, Snapshot contract и другие документы не
