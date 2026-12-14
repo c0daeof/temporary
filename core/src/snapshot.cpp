@@ -163,6 +163,42 @@ struct SnapshotAccess {
     static bool overlay_is_empty(const World& world) {
         return world.plant_overlay_is_empty();
     }
+
+    // ---- plant registry / derived overlay staging ----
+    static const FloraTuning& flora_tuning(const Simulation& simulation) {
+        return simulation.flora_tuning_;
+    }
+    static const std::array<Plant, nw::kMaxPlants>& plant_slots(
+        const Simulation& simulation) {
+        return simulation.plant_slots_;
+    }
+    static std::uint32_t active_plants(const Simulation& simulation) {
+        return simulation.active_plants_;
+    }
+    static std::uint32_t& active_plants_mut(Simulation& simulation) {
+        return simulation.active_plants_;
+    }
+    static Plant& plant_slot_mut(Simulation& simulation, std::size_t slot) {
+        return simulation.plant_slots_[slot];
+    }
+    static bool plant_registry_is_valid(const Simulation& simulation) {
+        return simulation.plant_registry_is_valid();
+    }
+    static bool rebuild_plant_overlay_scratch(Simulation& simulation) {
+        return simulation.rebuild_plant_overlay_scratch();
+    }
+    static bool plant_overlay_matches(const Simulation& simulation) {
+        return simulation.plant_overlay_matches();
+    }
+    static const std::vector<std::uint16_t>& overlay(const World& world) {
+        return world.overlay_;
+    }
+    static std::vector<std::uint16_t>& overlay_mut(World& world) {
+        return world.overlay_;
+    }
+    static std::vector<std::uint16_t>& overlay_scratch_mut(World& world) {
+        return world.overlay_scratch_;
+    }
     static const PhysiologyTuning& simulation_tuning(
         const Simulation& simulation) {
         return simulation.tuning_;
@@ -2866,6 +2902,302 @@ SnapshotError parse_world_items_sections_v3(
         return error;
     }
     error = cross_validate_world_items_v3(staging);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    try {
+        out = std::move(staging);
+    } catch (...) {
+        return SnapshotError::IoError;
+    }
+    return SnapshotError::None;
+}
+
+namespace {
+
+// Const placement preflight used by the PLANTS writer. Mirrors the placement
+// portion of Simulation::rebuild_plant_overlay_scratch (base cell Empty, no
+// body, no ground Item, no duplicate segment cell) without mutating the source
+// World or its overlay scratch buffer.
+bool plants_placement_is_valid_v3(
+    const World& world,
+    const std::array<Plant, nw::kMaxPlants>& slots) noexcept {
+    const std::uint32_t cell_count =
+        static_cast<std::uint32_t>(world.cell_count());
+    for (std::uint32_t slot = 0; slot < nw::kMaxPlants; ++slot) {
+        const Plant& plant = slots[slot];
+        if (plant.state != PlantState::Active) {
+            continue;
+        }
+        for (std::uint8_t index = 0; index < plant.segment_count; ++index) {
+            const std::uint32_t cell = plant.segments[index].cell_index;
+            if (cell >= cell_count) {
+                return false;
+            }
+            int x = 0;
+            int y = 0;
+            world.coords_of(cell, x, y);
+            if (world.cell(x, y) != CellType::Empty ||
+                world.body_at(x, y, nullptr) ||
+                world.item_at(x, y, nullptr)) {
+                return false;
+            }
+            for (std::uint32_t prior_slot = 0; prior_slot <= slot;
+                 ++prior_slot) {
+                const Plant& prior = slots[prior_slot];
+                if (prior.state != PlantState::Active) {
+                    continue;
+                }
+                const std::uint8_t limit =
+                    prior_slot == slot ? index : prior.segment_count;
+                for (std::uint8_t prior_index = 0; prior_index < limit;
+                     ++prior_index) {
+                    if (prior.segments[prior_index].cell_index == cell) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+SnapshotError validate_plants_state_v3(
+    const Simulation& simulation) noexcept {
+    if (!SnapshotAccess::plant_registry_is_valid(simulation)) {
+        return SnapshotError::InvalidFlora;
+    }
+    if (!plants_placement_is_valid_v3(
+            SnapshotAccess::world(simulation),
+            SnapshotAccess::plant_slots(simulation))) {
+        return SnapshotError::InvalidFlora;
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError write_plants_section_v3(const Simulation& simulation,
+                                      SnapshotSink& sink) noexcept {
+    if (sink.write == nullptr) {
+        return SnapshotError::InvalidArgument;
+    }
+    const SnapshotError validation = validate_plants_state_v3(simulation);
+    if (validation != SnapshotError::None) {
+        return validation;
+    }
+    SnapshotWriter writer(sink);
+    if (!writer.write_u32(SnapshotAccess::active_plants(simulation))) {
+        return SnapshotError::IoError;
+    }
+    const std::array<Plant, nw::kMaxPlants>& slots =
+        SnapshotAccess::plant_slots(simulation);
+    for (std::uint32_t slot = 0; slot < nw::kMaxPlants; ++slot) {
+        const Plant& plant = slots[slot];
+        if (!writer.write_u8(static_cast<std::uint8_t>(plant.state)) ||
+            !writer.write_u32(plant.generation) ||
+            !writer.write_u8(plant.species) ||
+            !writer.write_u8(plant.flags) ||
+            !writer.write_u32(plant.age_ticks) ||
+            !writer.write_i32(plant.biomass_milli) ||
+            !writer.write_i32(plant.max_biomass_milli) ||
+            !writer.write_u8(plant.segment_count)) {
+            return SnapshotError::IoError;
+        }
+        for (std::uint32_t index = 0; index < nw::kMaxPlantSegments;
+             ++index) {
+            const PlantSegment& segment = plant.segments[index];
+            if (!writer.write_u32(segment.cell_index) ||
+                !writer.write_u8(static_cast<std::uint8_t>(segment.kind)) ||
+                !writer.write_u8(segment.flags) ||
+                !writer.write_u16(segment.remaining_tissue_milli)) {
+                return SnapshotError::IoError;
+            }
+        }
+    }
+    if (!writer.flush()) {
+        return SnapshotError::IoError;
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError parse_plants_section_v3(SnapshotSource& source,
+                                      std::uint64_t section_size,
+                                      Simulation& out) noexcept {
+    if (source.read == nullptr) {
+        return SnapshotError::InvalidSource;
+    }
+    if (section_size != kV3PlantSectionSize) {
+        return SnapshotError::SchemaMismatch;
+    }
+    const SnapshotError world_error =
+        validate_world_state_v3(SnapshotAccess::world(out));
+    if (world_error != SnapshotError::None) {
+        return world_error;
+    }
+    SourceReader reader(source, section_size);
+    std::uint32_t active_plants = 0;
+    SnapshotError error = reader.read_u32(active_plants);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    if (active_plants > nw::kMaxPlants) {
+        return SnapshotError::InvalidFlora;
+    }
+    for (std::uint32_t slot = 0; slot < nw::kMaxPlants; ++slot) {
+        std::uint8_t state = 0;
+        std::uint32_t generation = 0;
+        std::uint8_t species = 0;
+        std::uint8_t flags = 0;
+        std::uint32_t age_ticks = 0;
+        std::int32_t biomass_milli = 0;
+        std::int32_t max_biomass_milli = 0;
+        std::uint8_t segment_count = 0;
+        Plant plant{};
+        error = reader.read_u8(state);
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(generation);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u8(species);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u8(flags);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u32(age_ticks);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(biomass_milli);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_i32(max_biomass_milli);
+        }
+        if (error == SnapshotError::None) {
+            error = reader.read_u8(segment_count);
+        }
+        if (error != SnapshotError::None) {
+            return error;
+        }
+        plant.state = static_cast<PlantState>(state);
+        plant.generation = generation;
+        plant.species = species;
+        plant.flags = flags;
+        plant.age_ticks = age_ticks;
+        plant.biomass_milli = biomass_milli;
+        plant.max_biomass_milli = max_biomass_milli;
+        plant.segment_count = segment_count;
+        for (std::uint32_t index = 0; index < nw::kMaxPlantSegments;
+             ++index) {
+            std::uint32_t cell_index = 0;
+            std::uint8_t kind = 0;
+            std::uint8_t segment_flags = 0;
+            std::uint16_t tissue = 0;
+            error = reader.read_u32(cell_index);
+            if (error == SnapshotError::None) {
+                error = reader.read_u8(kind);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_u8(segment_flags);
+            }
+            if (error == SnapshotError::None) {
+                error = reader.read_u16(tissue);
+            }
+            if (error != SnapshotError::None) {
+                return error;
+            }
+            plant.segments[index] = PlantSegment{
+                cell_index, static_cast<PlantSegmentKind>(kind),
+                segment_flags, tissue};
+        }
+        SnapshotAccess::plant_slot_mut(out, slot) = plant;
+    }
+    SnapshotAccess::active_plants_mut(out) = active_plants;
+    if (!SnapshotAccess::plant_registry_is_valid(out)) {
+        return SnapshotError::InvalidFlora;
+    }
+    if (!plants_placement_is_valid_v3(SnapshotAccess::world(out),
+                                      SnapshotAccess::plant_slots(out))) {
+        return SnapshotError::InvalidFlora;
+    }
+    if (reader.offset() != section_size) {
+        return SnapshotError::SchemaMismatch;
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError rebuild_plant_overlay_v3(Simulation& simulation) noexcept {
+    World& world = SnapshotAccess::world_mut(simulation);
+    std::vector<std::uint16_t>& overlay = SnapshotAccess::overlay_mut(world);
+    std::vector<std::uint16_t>& scratch =
+        SnapshotAccess::overlay_scratch_mut(world);
+    if (overlay.size() != world.cell_count() ||
+        scratch.size() != world.cell_count()) {
+        return SnapshotError::InvalidFlora;
+    }
+    if (!SnapshotAccess::rebuild_plant_overlay_scratch(simulation)) {
+        return SnapshotError::InvalidFlora;
+    }
+    for (std::size_t i = 0; i < overlay.size(); ++i) {
+        overlay[i] = scratch[i];
+    }
+    const std::array<Plant, nw::kMaxPlants>& slots =
+        SnapshotAccess::plant_slots(simulation);
+    for (std::size_t cell = 0; cell < overlay.size(); ++cell) {
+        const std::uint16_t ref = overlay[cell];
+        if (ref == 0xFFFFU) {
+            continue;
+        }
+        if (ref > 0x00FFU) {
+            return SnapshotError::InvalidFlora;
+        }
+        const std::uint32_t slot =
+            static_cast<std::uint32_t>(ref) / nw::kMaxPlantSegments;
+        const std::uint8_t index = static_cast<std::uint8_t>(
+            static_cast<std::uint32_t>(ref) % nw::kMaxPlantSegments);
+        if (slot >= nw::kMaxPlants) {
+            return SnapshotError::InvalidFlora;
+        }
+        const Plant& plant = slots[slot];
+        if (plant.state != PlantState::Active ||
+            index >= plant.segment_count ||
+            plant.segments[index].cell_index != cell) {
+            return SnapshotError::InvalidFlora;
+        }
+    }
+    return SnapshotError::None;
+}
+
+SnapshotError parse_world_items_plants_sections_v3(
+    SnapshotSource& source,
+    std::uint64_t world_section_size,
+    std::uint64_t items_section_size,
+    std::uint64_t plants_section_size,
+    std::uint32_t world_width,
+    std::uint32_t world_height,
+    std::uint32_t cell_count,
+    Simulation& out) noexcept {
+    Simulation staging;
+    World& staging_world = SnapshotAccess::world_mut(staging);
+    SnapshotError error = parse_world_section_v3(
+        source, world_section_size, world_width, world_height, cell_count,
+        staging_world);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    error = parse_items_section_v3(source, items_section_size, staging_world);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    error = cross_validate_world_items_v3(staging_world);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    error = parse_plants_section_v3(source, plants_section_size, staging);
+    if (error != SnapshotError::None) {
+        return error;
+    }
+    error = rebuild_plant_overlay_v3(staging);
     if (error != SnapshotError::None) {
         return error;
     }

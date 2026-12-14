@@ -1286,6 +1286,23 @@ Status (1.2.4.2.4): COMPLETE — awaiting owner acceptance.
   hashes.
 - `1.2.4.6`: evidence, docs, no-consumer baselines, Windows Runtime.
 
+### 13.6 Phase 1.2.4.3 status — PLANTS + overlay
+
+Status: IMPLEMENTATION COMPLETE — awaiting owner acceptance.
+
+- PLANTS writer/parser implemented in `core/src/snapshot.cpp` with the frozen
+  2692-byte layout (`active_plants` + 32×84 slots).
+- Derived overlay is rebuilt from the validated Plant Registry only, using the
+  existing Core scratch-build logic; overlay is never serialized.
+- Joint staging pipeline extended with a `Simulation` staging unit:
+  WORLD → ITEMS → WORLD/ITEMS cross-check → PLANTS → placement validation →
+  overlay rebuild → atomic output assignment.
+- New tests: 21 P/O + 11 J (702/702 total under GCC, Clang, ASan/UBSan).
+- Evidence recorded under `evidence/stage-05-b/phase-1.2.4.3/`.
+- Desktop CTest 3/3, MinGW cross build and Windows package succeed.
+- Scope held: no SIMULATION/CONTROLLER/FUNGI, no public v3 restore API, no
+  WORLD/ITEMS/container/`state_hash_v3` changes. Phase 1.2.4.4 not started.
+
 ---
 
 ## 14. Owner decisions C1–C6 — APPROVED

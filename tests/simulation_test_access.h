@@ -66,6 +66,10 @@ struct SimulationTestAccess {
         return sim.active_plants_;
     }
 
+    static void set_plant_count(Simulation& sim, std::uint32_t count) {
+        sim.active_plants_ = count;
+    }
+
     static std::uint64_t state_hash_v3(const Simulation& sim) {
         return sim.state_hash_v3();
     }
