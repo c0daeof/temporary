@@ -304,3 +304,42 @@ TEST(snapshot_v3_hash_known_vectors) {
     CHECK_EQ(nw::snapshot_v3_internal::session_state_hash_v3(bound),
              4844478632590025774ULL);
 }
+
+// Production schema-3 default network serializes and hashes identically after
+// a full restore; the unchanged empty-session vectors remain covered by H6.
+TEST(snapshot_v3_hash_default_network_roundtrip) {
+    nw::SimulationSession session;
+    CHECK(cs::create_session(session, 16, 16, 7));
+    nw::Network network;
+    nw::NetworkBuildContext context{};
+    CHECK(nw::build_default_network(network, context).ok());
+    CHECK_EQ(network.active_synapse_count(), 50U);
+    cs::set_bound_network(
+        nw::SimulationSessionTestAccess::controller(session), 0,
+        nw::OrganismId{0, 1}, network);
+
+    const std::uint64_t sim_before =
+        nw::snapshot_v3_internal::simulation_state_hash_v3(
+            session.simulation());
+    const std::uint64_t ctrl_before =
+        nw::snapshot_v3_internal::controller_state_hash_v3(
+            nw::SimulationSessionTestAccess::controller(session));
+    const std::uint64_t session_before =
+        nw::snapshot_v3_internal::session_state_hash_v3(session);
+
+    std::vector<std::uint8_t> bytes;
+    CHECK(cs::write_full(session, bytes) == nw::SnapshotError::None);
+    nw::SimulationSession restored;
+    CHECK(cs::parse_full(bytes, restored) == nw::SnapshotError::None);
+    CHECK_EQ(nw::snapshot_v3_internal::simulation_state_hash_v3(
+                 restored.simulation()),
+             sim_before);
+    CHECK_EQ(nw::snapshot_v3_internal::controller_state_hash_v3(
+                 nw::SimulationSessionTestAccess::controller(restored)),
+             ctrl_before);
+    CHECK_EQ(nw::snapshot_v3_internal::session_state_hash_v3(restored),
+             session_before);
+    CHECK(cs::controller_equal(
+        nw::SimulationSessionTestAccess::controller(session),
+        nw::SimulationSessionTestAccess::controller(restored)));
+}

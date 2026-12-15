@@ -736,10 +736,17 @@ TEST(simulation_session_normal_tick_still_uses_neural_controller) {
             session.simulation().world().body(organism->body);
         CHECK(after_body != nullptr);
         if (after_body != nullptr) {
-            // The default network has no synapses, so it emits no movement.
+            // This cave-spawn fixture is unsupported, so the production
+            // network emits no exploration Move.
             CHECK_EQ(after_body->x, before_x);
             CHECK_EQ(after_body->y, before_y);
         }
+    }
+    const nw::Network* network = session.network(id);
+    CHECK(network != nullptr);
+    if (network != nullptr) {
+        CHECK_EQ(network->active_neuron_count(), 94u);
+        CHECK_EQ(network->active_synapse_count(), 50u);
     }
 }
 
@@ -788,7 +795,7 @@ TEST(simulation_session_network_exposes_real_structure) {
     CHECK_EQ(network->output_schema_version(), 3u);
     CHECK_EQ(network->active_neuron_count(), nw::kNeuralInputChannels +
                                                 nw::kNeuralOutputChannels);
-    CHECK_EQ(network->active_synapse_count(), 0u);
+    CHECK_EQ(network->active_synapse_count(), 50u);
     CHECK_EQ(network->input_channel_count(), nw::kNeuralInputChannels);
     CHECK_EQ(network->output_channel_count(), nw::kNeuralOutputChannels);
     CHECK_EQ(network->neuron_capacity(), nw::kMaxNeuronsPerNetwork);
@@ -823,7 +830,7 @@ TEST(simulation_session_network_exposes_real_structure) {
         }
     }
     CHECK_EQ(active_synapses, network->active_synapse_count());
-    CHECK_EQ(active_synapses, 0u);
+    CHECK_EQ(active_synapses, 50u);
 
     const std::uint64_t hash_before = session.state_hash();
     (void)session.network(id);
@@ -832,4 +839,266 @@ TEST(simulation_session_network_exposes_real_structure) {
     (void)network->neuron_at_slot(0);
     (void)network->synapse_at_slot(0);
     CHECK_EQ(session.state_hash(), hash_before);
+}
+
+namespace {
+
+constexpr std::uint32_t kProductionWorldWidth = 32;
+constexpr std::uint32_t kProductionWorldHeight = 16;
+constexpr int kProductionFloorY = 11;
+constexpr int kProductionOrganismX = 8;
+constexpr int kProductionOrganismY = 8;
+
+nw::SimulationSessionConfig make_production_config() {
+    nw::SimulationSessionConfig config{};
+    config.config = make_config(kProductionWorldWidth,
+                                kProductionWorldHeight, 7);
+    config.tuning = nw::kDefaultPhysiologyTuning;
+    config.factory = nw::NetworkFactory{};
+    return config;
+}
+
+bool prepare_production_session(nw::SimulationSession& session,
+                                bool food_at_north_probe) {
+    if (!nw::SimulationSession::create(make_production_config(), session)
+             .ok()) {
+        return false;
+    }
+    nw::Simulation& simulation =
+        nw::SimulationSessionTestAccess::simulation(session);
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    for (std::uint32_t y = 0; y < world.height(); ++y) {
+        for (std::uint32_t x = 0; x < world.width(); ++x) {
+            if (!nw::WorldTestAccess::set_cell(
+                    world, static_cast<int>(x), static_cast<int>(y),
+                    nw::CellType::Empty)) {
+                return false;
+            }
+        }
+    }
+    for (std::uint32_t y = static_cast<std::uint32_t>(kProductionFloorY);
+         y < world.height(); ++y) {
+        for (std::uint32_t x = 0; x < world.width(); ++x) {
+            if (!nw::WorldTestAccess::set_cell(
+                    world, static_cast<int>(x), static_cast<int>(y),
+                    nw::CellType::Soil)) {
+                return false;
+            }
+        }
+    }
+    if (!nw::SimulationTestAccess::install_organism(
+            simulation, 0, kProductionOrganismX, kProductionOrganismY,
+            make_physiology(), nw::MoveDir::None, 1)) {
+        return false;
+    }
+    if (food_at_north_probe) {
+        nw::ItemId item{};
+        if (!simulation
+                 .spawn_item(make_session_food(1),
+                             kProductionOrganismX + 1,
+                             kProductionOrganismY - 1, item)
+                 .ok()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool production_body_position(const nw::SimulationSession& session,
+                              nw::OrganismId id, int& x, int& y) {
+    const nw::Organism* organism = session.simulation().organism(id);
+    if (organism == nullptr) {
+        return false;
+    }
+    const nw::Body* body = session.simulation().world().body(organism->body);
+    if (body == nullptr) {
+        return false;
+    }
+    x = body->x;
+    y = body->y;
+    return true;
+}
+
+nw::NetworkResult build_variant_supported_e_weight_one(
+    nw::Network& out, const nw::NetworkBuildContext& context) noexcept {
+    const nw::NetworkResult built = nw::build_default_network(out, context);
+    if (!built.ok()) {
+        return built;
+    }
+    for (std::uint16_t slot = 0; slot < out.active_synapse_count(); ++slot) {
+        nw::Synapse& synapse = nw::NetworkTestAccess::synapse(out, slot);
+        if (synapse.id.slot == slot && synapse.from.slot == 24 &&
+            synapse.to.slot ==
+                static_cast<std::uint16_t>(nw::kNeuralInputChannels + 2)) {
+            synapse.weight_q8_8 = 1;
+            return nw::NetworkResult{};
+        }
+    }
+    out.clear();
+    nw::NetworkResult error{};
+    error.error = nw::NetworkError::InvalidEndpoint;
+    return error;
+}
+
+const nw::Synapse* find_synapse(const nw::Network& network,
+                                std::uint16_t from_slot,
+                                std::uint16_t to_slot) {
+    for (std::uint16_t slot = 0; slot < network.active_synapse_count();
+         ++slot) {
+        const nw::Synapse* synapse = network.synapse_at_slot(slot);
+        if (synapse != nullptr && synapse->from.slot == from_slot &&
+            synapse->to.slot == to_slot) {
+            return synapse;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST(simulation_session_production_network_moves_east) {
+    nw::SimulationSession session;
+    CHECK(prepare_production_session(session, false));
+    const nw::OrganismId id{0, 1};
+    int x = 0;
+    int y = 0;
+    CHECK(production_body_position(session, id, x, y));
+    CHECK_EQ(x, kProductionOrganismX);
+    CHECK_EQ(y, kProductionOrganismY);
+
+    CHECK(session.tick().ok());
+
+    CHECK(production_body_position(session, id, x, y));
+    CHECK_EQ(x, kProductionOrganismX + 1);
+    CHECK_EQ(y, kProductionOrganismY);
+    const nw::Organism* organism = session.simulation().organism(id);
+    CHECK(organism != nullptr);
+    if (organism != nullptr) {
+        CHECK(organism->intent == nw::MoveDir::E);
+    }
+    const nw::Network* network = session.network(id);
+    CHECK(network != nullptr);
+    if (network != nullptr) {
+        CHECK_EQ(network->active_neuron_count(), 94u);
+        CHECK_EQ(network->active_synapse_count(), 50u);
+        const nw::Synapse* supported_e = find_synapse(*network, 24, 82);
+        CHECK(supported_e != nullptr);
+        if (supported_e != nullptr) {
+            CHECK_EQ(supported_e->weight_q8_8, 3);
+        }
+    }
+}
+
+TEST(simulation_session_production_network_eats_north) {
+    nw::SimulationSession session;
+    CHECK(prepare_production_session(session, true));
+    const nw::OrganismId id{0, 1};
+    const nw::Organism* before_organism =
+        session.simulation().organism(id);
+    CHECK(before_organism != nullptr);
+    if (before_organism == nullptr) {
+        return;
+    }
+    const nw::Milli before_energy = before_organism->phys.energy;
+    const nw::Body* body_before =
+        session.simulation().world().body(before_organism->body);
+    CHECK(body_before != nullptr);
+    const int before_x = body_before != nullptr ? body_before->x : 0;
+    const int before_y = body_before != nullptr ? body_before->y : 0;
+    nw::ItemId food{};
+    CHECK(session.simulation().item_at(kProductionOrganismX + 1,
+                                       kProductionOrganismY - 1, &food));
+
+    CHECK(session.tick().ok());
+
+    CHECK(session.simulation().item(food) == nullptr);
+    const nw::Organism* after_organism = session.simulation().organism(id);
+    CHECK(after_organism != nullptr);
+    if (after_organism != nullptr) {
+        CHECK(after_organism->phys.energy > before_energy);
+        const nw::Body* after_body =
+            session.simulation().world().body(after_organism->body);
+        CHECK(after_body != nullptr);
+        if (after_body != nullptr) {
+            CHECK_EQ(after_body->x, before_x);
+            CHECK_EQ(after_body->y, before_y);
+        }
+    }
+    const nw::Network* network = session.network(id);
+    CHECK(network != nullptr);
+    if (network != nullptr) {
+        CHECK_EQ(network->active_synapse_count(), 50u);
+        const nw::Neuron* north_output = network->neuron_at_slot(80);
+        const nw::Neuron* eat_output = network->neuron_at_slot(90);
+        CHECK(north_output != nullptr);
+        CHECK(eat_output != nullptr);
+        if (north_output != nullptr && eat_output != nullptr) {
+            CHECK_EQ(north_output->channel, 0);
+            CHECK_EQ(north_output->output_q8_8, 152);
+            CHECK_EQ(eat_output->channel, 10);
+            CHECK_EQ(eat_output->output_q8_8, 128);
+        }
+    }
+}
+
+TEST(simulation_session_production_network_causal_ab_trajectories) {
+    nw::SimulationSession first;
+    nw::SimulationSession second;
+    CHECK(prepare_production_session(first, false));
+    CHECK(prepare_production_session(second, false));
+    const nw::OrganismId id{0, 1};
+    CHECK_EQ(first.simulation_hash(), second.simulation_hash());
+    int first_x = 0;
+    int second_x = 0;
+    int first_y = 0;
+    int second_y = 0;
+    CHECK(production_body_position(first, id, first_x, first_y));
+    CHECK(production_body_position(second, id, second_x, second_y));
+    CHECK_EQ(first_x, second_x);
+    CHECK_EQ(first_y, second_y);
+
+    nw::NeuralController& second_controller =
+        nw::SimulationSessionTestAccess::controller(second);
+    nw::NeuralControllerTestAccess::set_factory(
+        second_controller,
+        nw::NetworkFactory{&build_variant_supported_e_weight_one, 0});
+
+    for (int tick = 0; tick < 3; ++tick) {
+        CHECK(first.tick().ok());
+        CHECK(second.tick().ok());
+        CHECK(production_body_position(first, id, first_x, first_y));
+        CHECK(production_body_position(second, id, second_x, second_y));
+        CHECK_EQ(first_x, kProductionOrganismX + tick + 1);
+        CHECK_EQ(second_x, kProductionOrganismX - tick - 1);
+        CHECK_EQ(first_y, kProductionOrganismY);
+        CHECK_EQ(second_y, kProductionOrganismY);
+        const nw::Organism* first_organism =
+            first.simulation().organism(id);
+        const nw::Organism* second_organism =
+            second.simulation().organism(id);
+        CHECK(first_organism != nullptr);
+        CHECK(second_organism != nullptr);
+        if (first_organism != nullptr && second_organism != nullptr) {
+            CHECK(first_organism->intent == nw::MoveDir::E);
+            CHECK(second_organism->intent == nw::MoveDir::W);
+        }
+        CHECK_NE(first.simulation_hash(), second.simulation_hash());
+    }
+    const nw::Network* first_network = first.network(id);
+    const nw::Network* second_network = second.network(id);
+    CHECK(first_network != nullptr);
+    CHECK(second_network != nullptr);
+    if (first_network != nullptr && second_network != nullptr) {
+        CHECK_EQ(first_network->active_synapse_count(), 50u);
+        CHECK_EQ(second_network->active_synapse_count(), 50u);
+        const nw::Synapse* first_weight = find_synapse(*first_network, 24, 82);
+        const nw::Synapse* second_weight =
+            find_synapse(*second_network, 24, 82);
+        CHECK(first_weight != nullptr);
+        CHECK(second_weight != nullptr);
+        if (first_weight != nullptr && second_weight != nullptr) {
+            CHECK_EQ(first_weight->weight_q8_8, 3);
+            CHECK_EQ(second_weight->weight_q8_8, 1);
+        }
+    }
 }

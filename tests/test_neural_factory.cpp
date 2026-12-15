@@ -1,15 +1,20 @@
 #include "test_framework.h"
 
+#include <array>
 #include <cstdint>
 
-#include "neuralworld/neural_io.h"
+#include "neuralworld/controller.h"
 #include "neuralworld/neural_factory.h"
+#include "neuralworld/neural_io.h"
 #include "neuralworld/neural_network.h"
 #include "neuralworld/sensors.h"
 
 namespace {
 
+using nw::ActionCommand;
+using nw::ActionKind;
 using nw::Activation;
+using nw::MoveDir;
 using nw::Network;
 using nw::NetworkBuildContext;
 using nw::NetworkError;
@@ -50,6 +55,20 @@ bool neuron_equal(const nw::Neuron* a, const nw::Neuron* b) {
            a->flags == b->flags;
 }
 
+bool synapse_equal(const nw::Synapse* a, const nw::Synapse* b) {
+    if (a == nullptr || b == nullptr) {
+        return a == b;
+    }
+    return a->id.slot == b->id.slot &&
+           a->id.generation == b->id.generation &&
+           a->from.slot == b->from.slot &&
+           a->from.generation == b->from.generation &&
+           a->to.slot == b->to.slot &&
+           a->to.generation == b->to.generation &&
+           a->weight_q8_8 == b->weight_q8_8 && a->flags == b->flags &&
+           a->reserved == b->reserved;
+}
+
 void check_neuron(const Network& network, std::uint16_t slot,
                   std::uint16_t generation, NeuronKind kind,
                   std::uint8_t channel) {
@@ -66,6 +85,149 @@ void check_neuron(const Network& network, std::uint16_t slot,
     CHECK_EQ(neuron->flags, 0);
 }
 
+struct SynapseSpec {
+    std::uint16_t from;
+    std::uint16_t to;
+    std::int16_t weight;
+};
+
+const std::array<SynapseSpec, 50>& expected_synapses() {
+    static const std::array<SynapseSpec, 50> specs{{
+        {24, 6, 2},
+        {24, 2, 3},
+        {24, 0, 1},
+        {48, 0, 152},
+        {49, 1, 144},
+        {50, 2, 160},
+        {51, 3, 148},
+        {52, 4, 140},
+        {53, 5, 136},
+        {54, 6, 156},
+        {55, 7, 132},
+        {72, 0, 1024},
+        {73, 1, 1024},
+        {74, 2, 1024},
+        {75, 3, 1024},
+        {76, 4, 1024},
+        {77, 5, 1024},
+        {78, 6, 1024},
+        {79, 7, 1024},
+        {0, 0, -1},
+        {8, 0, -1},
+        {16, 0, -1},
+        {40, 0, -1},
+        {64, 0, -1},
+        {2, 2, -3},
+        {10, 2, -3},
+        {18, 2, -3},
+        {42, 2, -3},
+        {66, 2, -3},
+        {6, 6, -2},
+        {14, 6, -2},
+        {22, 6, -2},
+        {46, 6, -2},
+        {70, 6, -2},
+        {48, 10, 128},
+        {49, 10, 128},
+        {50, 10, 128},
+        {51, 10, 128},
+        {52, 10, 128},
+        {53, 10, 128},
+        {54, 10, 128},
+        {55, 10, 128},
+        {72, 10, 128},
+        {73, 10, 128},
+        {74, 10, 128},
+        {75, 10, 128},
+        {76, 10, 128},
+        {77, 10, 128},
+        {78, 10, 128},
+        {79, 10, 128},
+    }};
+    return specs;
+}
+
+void check_default_synapses(const Network& network) {
+    CHECK_EQ(network.active_synapse_count(), 50u);
+    const auto& specs = expected_synapses();
+    for (std::uint16_t slot = 0; slot < specs.size(); ++slot) {
+        const nw::Synapse* synapse = network.synapse_at_slot(slot);
+        CHECK(synapse != nullptr);
+        if (synapse == nullptr) {
+            continue;
+        }
+        const SynapseSpec& spec = specs[slot];
+        CHECK_EQ(synapse->id.slot, slot);
+        CHECK_EQ(synapse->from.slot, spec.from);
+        CHECK_EQ(synapse->to.slot,
+                 static_cast<std::uint16_t>(
+                     nw::kNeuralInputChannels + spec.to));
+        CHECK_EQ(synapse->weight_q8_8, spec.weight);
+        CHECK_EQ(synapse->flags, nw::kSynapseFlagEnabled);
+        CHECK_EQ(synapse->reserved, 0);
+        const nw::Neuron* from = network.neuron(synapse->from);
+        const nw::Neuron* to = network.neuron(synapse->to);
+        CHECK(from != nullptr);
+        CHECK(to != nullptr);
+        if (from != nullptr && to != nullptr) {
+            CHECK_EQ(from->channel, spec.from);
+            CHECK_EQ(to->channel, spec.to);
+        }
+    }
+    for (std::uint16_t slot = 50; slot < nw::kMaxSynapsesPerNetwork; ++slot) {
+        CHECK(network.synapse_at_slot(slot) == nullptr);
+    }
+}
+
+Sensors base_sensors() {
+    Sensors sensors{};
+    sensors.supported = 1;
+    return sensors;
+}
+
+void set_item_food(Sensors& sensors, std::size_t direction) {
+    sensors.item_present[direction] = 1;
+    sensors.item_is_food[direction] = 1;
+    sensors.item_freshness[direction] = 255;
+}
+
+void set_plant(Sensors& sensors, std::size_t direction,
+               std::uint8_t edible = 255) {
+    sensors.plant_present[direction] = 1;
+    sensors.plant_edible[direction] = edible;
+}
+
+struct Outcome {
+    NeuralOutputs outputs{};
+    ActionCommand command{};
+};
+
+Outcome evaluate(Network& network, const Sensors& sensors) {
+    NeuralInputs inputs{};
+    nw::encode_sensors(sensors, inputs);
+    Outcome out{};
+    const NetworkResult result = network.evaluate(inputs, out.outputs);
+    CHECK(result.ok());
+    out.command = nw::decode_action(out.outputs);
+    return out;
+}
+
+void check_outputs(const NeuralOutputs& outputs,
+                   const std::array<nw::NeuralValue, 14>& expected) {
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        CHECK_EQ(outputs.values[i], expected[i]);
+    }
+}
+
+void check_decision(Network& network, const Sensors& sensors,
+                    const std::array<nw::NeuralValue, 14>& expected_outputs,
+                    MoveDir expected_move, ActionKind expected_action) {
+    const Outcome outcome = evaluate(network, sensors);
+    check_outputs(outcome.outputs, expected_outputs);
+    CHECK(outcome.command.move == expected_move);
+    CHECK(outcome.command.action == expected_action);
+}
+
 } // namespace
 
 TEST(neural_factory_default_topology) {
@@ -75,7 +237,7 @@ TEST(neural_factory_default_topology) {
     CHECK(result.ok());
     CHECK(network.validate().ok());
     CHECK_EQ(network.active_neuron_count(), 94u);
-    CHECK_EQ(network.active_synapse_count(), 0u);
+    check_default_synapses(network);
 
     for (std::uint8_t channel = 0; channel < nw::kNeuralInputChannels;
          ++channel) {
@@ -108,29 +270,211 @@ TEST(neural_factory_schema_v3_capacity_and_hidden_slots) {
               .error == NetworkError::CapacityExhausted);
 }
 
-TEST(neural_factory_default_is_neutral) {
+TEST(neural_factory_default_explores_east_without_food) {
     Network network;
     CHECK(nw::build_default_network(network, context(99, 0, 1)).ok());
+    const std::array<nw::NeuralValue, 14> expected{{
+        1, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}};
+    check_decision(network, base_sensors(), expected, MoveDir::E,
+                   ActionKind::Move);
+}
 
-    Sensors sensors{};
-    sensors.terrain[0] = -1;
-    sensors.terrain[3] = 1;
-    sensors.neighbour_body[5] = 1;
-    sensors.supported = 1;
-    sensors.last_intent = nw::MoveDir::SE;
-    sensors.energy = 500;
-    sensors.max_energy = 1000;
-    sensors.health = 250;
-    sensors.max_health = 1000;
+TEST(neural_factory_default_food_scenarios) {
+    Network network;
+    CHECK(nw::build_default_network(network, context()).ok());
 
-    NeuralInputs inputs{};
-    NeuralOutputs outputs{};
-    nw::encode_sensors(sensors, inputs);
-    CHECK(network.evaluate(inputs, outputs).ok());
-    for (const nw::NeuralValue value : outputs.values) {
-        CHECK_EQ(value, 0);
+    {
+        Sensors sensors = base_sensors();
+        set_item_food(sensors, 0);
+        const std::array<nw::NeuralValue, 14> expected{{
+            152, 0, 3, 0, 0, 0, 2, 0, 0, 0, 128, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::N,
+                       ActionKind::Eat);
     }
-    CHECK(nw::decode_action(outputs).move == nw::MoveDir::None);
+    {
+        Sensors sensors = base_sensors();
+        set_item_food(sensors, 6);
+        const std::array<nw::NeuralValue, 14> expected{{
+            1, 0, 3, 0, 0, 0, 156, 0, 0, 0, 128, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::W,
+                       ActionKind::Eat);
+    }
+    {
+        Sensors sensors = base_sensors();
+        set_item_food(sensors, 2);
+        const std::array<nw::NeuralValue, 14> expected{{
+            1, 0, 160, 0, 0, 0, 2, 0, 0, 0, 128, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::E,
+                       ActionKind::Eat);
+    }
+    {
+        Sensors sensors = base_sensors();
+        set_plant(sensors, 0);
+        const std::array<nw::NeuralValue, 14> expected{{
+            256, 0, 3, 0, 0, 0, 2, 0, 0, 0, 128, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::N,
+                       ActionKind::Eat);
+    }
+    {
+        Sensors sensors = base_sensors();
+        set_plant(sensors, 6);
+        const std::array<nw::NeuralValue, 14> expected{{
+            1, 0, 3, 0, 0, 0, 256, 0, 0, 0, 128, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::W,
+                       ActionKind::Eat);
+    }
+    {
+        Sensors sensors = base_sensors();
+        set_plant(sensors, 0, 1);
+        const std::array<nw::NeuralValue, 14> expected{{
+            4, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::N,
+                       ActionKind::Eat);
+    }
+}
+
+TEST(neural_factory_default_obstacle_and_eat_scenarios) {
+    Network network;
+    CHECK(nw::build_default_network(network, context()).ok());
+
+    {
+        Sensors sensors = base_sensors();
+        sensors.terrain[2] = 1;
+        const std::array<nw::NeuralValue, 14> expected{{
+            1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::W,
+                       ActionKind::Move);
+    }
+    {
+        Sensors sensors = base_sensors();
+        sensors.terrain[2] = 1;
+        sensors.neighbour_body[6] = 1;
+        const std::array<nw::NeuralValue, 14> expected{{
+            1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::N,
+                       ActionKind::Move);
+    }
+    {
+        Sensors sensors = base_sensors();
+        sensors.terrain[2] = 1;
+        sensors.neighbour_body[6] = 1;
+        sensors.terrain[0] = -1;
+        const std::array<nw::NeuralValue, 14> expected{{
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::None,
+                       ActionKind::Move);
+    }
+    {
+        Sensors sensors = base_sensors();
+        set_item_food(sensors, 2);
+        sensors.terrain[0] = 1;
+        sensors.terrain[1] = 1;
+        sensors.neighbour_body[3] = 1;
+        sensors.terrain[4] = 1;
+        sensors.terrain[5] = 1;
+        sensors.terrain[6] = 1;
+        sensors.terrain[7] = -1;
+        const std::array<nw::NeuralValue, 14> expected{{
+            0, 0, 160, 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::E,
+                       ActionKind::Eat);
+    }
+}
+
+TEST(neural_factory_default_equal_signals_and_repeatability) {
+    Network network;
+    CHECK(nw::build_default_network(network, context()).ok());
+
+    {
+        Sensors sensors = base_sensors();
+        set_item_food(sensors, 0);
+        set_item_food(sensors, 6);
+        const std::array<nw::NeuralValue, 14> expected{{
+            152, 0, 3, 0, 0, 0, 156, 0, 0, 0, 256, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::W,
+                       ActionKind::Eat);
+    }
+    {
+        Sensors sensors = base_sensors();
+        set_plant(sensors, 0);
+        set_plant(sensors, 6);
+        const std::array<nw::NeuralValue, 14> expected{{
+            256, 0, 3, 0, 0, 0, 256, 0, 0, 0, 256, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::None,
+                       ActionKind::Eat);
+    }
+    {
+        Sensors sensors = base_sensors();
+        set_item_food(sensors, 0);
+        NeuralInputs inputs{};
+        nw::encode_sensors(sensors, inputs);
+        NeuralOutputs first{};
+        CHECK(network.evaluate(inputs, first).ok());
+        for (int i = 1; i < 3; ++i) {
+            NeuralOutputs outputs{};
+            CHECK(network.evaluate(inputs, outputs).ok());
+            for (std::size_t channel = 0; channel < outputs.values.size();
+                 ++channel) {
+                CHECK_EQ(outputs.values[channel],
+                         first.values[channel]);
+            }
+            const ActionCommand command = nw::decode_action(outputs);
+            CHECK(command.move == MoveDir::N);
+            CHECK(command.action == ActionKind::Eat);
+        }
+    }
+    {
+        Sensors sensors = base_sensors();
+        set_item_food(sensors, 0);
+        NeuralInputs inputs{};
+        nw::encode_sensors(sensors, inputs);
+        NeuralOutputs first{};
+        NeuralOutputs second{};
+        CHECK(network.evaluate(inputs, first).ok());
+        CHECK(network.evaluate(inputs, second).ok());
+        for (std::size_t channel = 0; channel < first.values.size();
+             ++channel) {
+            CHECK_EQ(first.values[channel], second.values[channel]);
+        }
+    }
+}
+
+TEST(neural_factory_default_sensor_change_is_immediate) {
+    Network network;
+    CHECK(nw::build_default_network(network, context()).ok());
+    const Outcome before = evaluate(network, base_sensors());
+    CHECK(before.command.move == MoveDir::E);
+    CHECK(before.command.action == ActionKind::Move);
+
+    Sensors sensors = base_sensors();
+    set_item_food(sensors, 0);
+    const Outcome after = evaluate(network, sensors);
+    CHECK(after.command.move == MoveDir::N);
+    CHECK(after.command.action == ActionKind::Eat);
+    CHECK_EQ(after.outputs.values[9], 0);
+    CHECK_EQ(after.outputs.values[10], 128);
+}
+
+TEST(neural_factory_schema2_factory_is_unchanged) {
+    Network network;
+    const NetworkResult result =
+        nw::build_default_network_schema2(network, context(5, 2, 3));
+    CHECK(result.ok());
+    CHECK(network.validate().ok());
+    CHECK_EQ(network.input_schema_version(), 2U);
+    CHECK_EQ(network.output_schema_version(), 2U);
+    CHECK_EQ(network.input_channel_count(), nw::kSchema2InputChannels);
+    CHECK_EQ(network.output_channel_count(), nw::kSchema2OutputChannels);
+    CHECK_EQ(network.active_neuron_count(), 78u);
+    CHECK_EQ(network.active_synapse_count(), 0u);
+    for (std::uint16_t slot = 0; slot < 78; ++slot) {
+        const nw::Neuron* neuron = network.neuron_at_slot(slot);
+        CHECK(neuron != nullptr);
+        if (neuron != nullptr) {
+            CHECK_EQ(neuron->bias_q8_8, 0);
+            CHECK(neuron->activation == Activation::Identity);
+        }
+    }
 }
 
 TEST(neural_factory_clears_existing_network_and_preserves_generations) {
@@ -144,7 +488,7 @@ TEST(neural_factory_clears_existing_network_and_preserves_generations) {
 
     CHECK(nw::build_default_network(network, context(0, 0, 1)).ok());
     CHECK_EQ(network.active_neuron_count(), 94u);
-    CHECK_EQ(network.active_synapse_count(), 0u);
+    check_default_synapses(network);
     CHECK(network.neuron(hidden_a) == nullptr);
     CHECK(network.neuron(hidden_b) == nullptr);
     CHECK(network.synapse(old_synapse) == nullptr);
@@ -171,9 +515,14 @@ TEST(neural_factory_is_deterministic_and_ignores_context) {
     CHECK_EQ(first.active_neuron_count(), second.active_neuron_count());
     CHECK_EQ(first.active_synapse_count(), second.active_synapse_count());
     for (std::uint16_t slot = 0; slot < 94; ++slot) {
-        const nw::Neuron* a = first.neuron(NeuronId{slot, 1});
-        const nw::Neuron* b = second.neuron(NeuronId{slot, 1});
+        const nw::Neuron* a = first.neuron_at_slot(slot);
+        const nw::Neuron* b = second.neuron_at_slot(slot);
         CHECK(neuron_equal(a, b));
+    }
+    for (std::uint16_t slot = 0; slot < 50; ++slot) {
+        const nw::Synapse* a = first.synapse_at_slot(slot);
+        const nw::Synapse* b = second.synapse_at_slot(slot);
+        CHECK(synapse_equal(a, b));
     }
 }
 

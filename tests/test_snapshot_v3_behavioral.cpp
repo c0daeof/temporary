@@ -42,6 +42,25 @@ nw::Network make_action_network() {
     return network;
 }
 
+nw::Network make_old_empty_schema3() {
+    nw::Network network;
+    network.clear();
+    network.set_schema_versions(3, 3);
+    for (std::uint8_t channel = 0; channel < nw::kNeuralInputChannels;
+         ++channel) {
+        nw::NeuronId id{};
+        (void)network.add_neuron(nw::NeuronKind::Input,
+                                 nw::Activation::Identity, channel, 0, id);
+    }
+    for (std::uint8_t channel = 0; channel < nw::kNeuralOutputChannels;
+         ++channel) {
+        nw::NeuronId id{};
+        (void)network.add_neuron(nw::NeuronKind::Output,
+                                 nw::Activation::Identity, channel, 0, id);
+    }
+    return network;
+}
+
 std::uint32_t cell_index(const nw::Simulation& sim, int x, int y) {
     return static_cast<std::uint32_t>(sim.world().index_of(x, y));
 }
@@ -207,4 +226,75 @@ TEST(snapshot_v3_behavioral_continuation) {
              nw::SimulationTestAccess::organism_payload(
                  restored.simulation(), 0)
                  .phys.energy);
+}
+
+// Old saved schema-3 networks with zero synapses restore without migration.
+TEST(snapshot_v3_old_empty_schema3_restores_without_migration) {
+    nw::SimulationSession reference;
+    CHECK(cs::create_session(reference, 16, 16, 7));
+    nw::Simulation& simulation =
+        nw::SimulationSessionTestAccess::simulation(reference);
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    for (int y = 0; y < 16; ++y) {
+        for (int x = 0; x < 16; ++x) {
+            CHECK(nw::WorldTestAccess::set_cell(world, x, y,
+                                                nw::CellType::Empty));
+        }
+    }
+    for (int x = 0; x < 16; ++x) {
+        CHECK(nw::WorldTestAccess::set_cell(world, x, 7, nw::CellType::Soil));
+    }
+    CHECK(sup::install_organism(simulation, 0, 4, 4,
+                                sup::make_physiology(), 1));
+    nw::ItemId food{};
+    CHECK(simulation.spawn_item(sup::make_food(), 7, 5, food).ok());
+
+    const nw::Network old_empty = make_old_empty_schema3();
+    CHECK(old_empty.validate().ok());
+    CHECK_EQ(old_empty.active_neuron_count(), 94U);
+    CHECK_EQ(old_empty.active_synapse_count(), 0U);
+    cs::set_bound_network(
+        nw::SimulationSessionTestAccess::controller(reference), 0,
+        nw::OrganismId{0, 1}, old_empty);
+
+    std::vector<std::uint8_t> bytes;
+    CHECK(cs::write_full(reference, bytes) == nw::SnapshotError::None);
+    nw::SimulationSession restored;
+    CHECK(cs::parse_full(bytes, restored) == nw::SnapshotError::None);
+    CHECK(cs::controller_equal(
+        nw::SimulationSessionTestAccess::controller(reference),
+        nw::SimulationSessionTestAccess::controller(restored)));
+    CHECK_EQ(simulation_hash(restored), simulation_hash(reference));
+    CHECK_EQ(session_hash(restored), session_hash(reference));
+
+    const nw::Network& restored_network =
+        nw::NeuralControllerTestAccess::network(
+            nw::SimulationSessionTestAccess::controller(restored), 0);
+    CHECK_EQ(restored_network.active_neuron_count(), 94U);
+    CHECK_EQ(restored_network.active_synapse_count(), 0U);
+    CHECK(restored_network.validate().ok());
+    CHECK(restored.simulation().item(food) != nullptr);
+
+    const int before_x = 4;
+    const int before_y = 4;
+    for (int tick = 0; tick < 3; ++tick) {
+        CHECK(reference.tick().ok());
+        CHECK(restored.tick().ok());
+        expect_equivalent(reference, restored);
+        CHECK_EQ(restored.simulation().world().body(
+                     restored.simulation().organism(nw::OrganismId{0, 1})
+                         ->body)
+                     ->x,
+                 before_x);
+        CHECK_EQ(restored.simulation().world().body(
+                     restored.simulation().organism(nw::OrganismId{0, 1})
+                         ->body)
+                     ->y,
+                 before_y);
+        CHECK(restored.simulation().item(food) != nullptr);
+    }
+    const nw::Network& after_network =
+        nw::NeuralControllerTestAccess::network(
+            nw::SimulationSessionTestAccess::controller(restored), 0);
+    CHECK_EQ(after_network.active_synapse_count(), 0U);
 }

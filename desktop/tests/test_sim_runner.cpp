@@ -601,8 +601,8 @@ void test_neural_network_data_is_read_only() {
     check(network->active_neuron_count() ==
               nw::kNeuralInputChannels + nw::kNeuralOutputChannels,
           "unexpected active neuron count");
-    check(network->active_synapse_count() == 0,
-          "default network unexpectedly has synapses");
+    check(network->active_synapse_count() == 50,
+          "default network synapse count changed");
     check(network->input_channel_count() == nw::kNeuralInputChannels,
           "unexpected input channel count");
     check(network->output_channel_count() == nw::kNeuralOutputChannels,
