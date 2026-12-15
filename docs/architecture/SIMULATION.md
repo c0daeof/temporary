@@ -179,20 +179,34 @@ World/Simulation и должен быть детерминированным и 
    world item slot, затем carried ascending organism slot и inventory order.
    `freshness = max(0, freshness - decay_per_tick)`; Material не меняется;
    полностью съеденные предметы уже удалены и пропускаются.
-8. **Physiology**: для Active living ascending slot:
+8. **Gravity** (Stage 06.2-F2): после Flora Update и её stabilization, до
+   Physiology. Для всех Active living организмов; фиксированный stack-массив
+   ≤ `kMaxOrganisms`, порядок — `body.y` по убыванию, при равенстве persistent
+   slot по возрастанию (insertion sort, без heap). Позиции для сортировки
+   фиксируются на старте фазы; для каждого организма по актуальной occupancy
+   проверяется `Body{x, y+1, 3, 3}` через `World::can_place_body(..., self)`.
+   Если размещение разрешено — `World::move_body` ровно на одну клетку вниз
+   (включая штатный `World::stabilize()`), иначе организм остаётся на месте.
+   Максимум 1 клетка за tick; Soil/другое тело/Item/Plant overlay/границы мира
+   блокируют; нет удаления/перемещения объектов гравитацией, скольжения,
+   частичного спуска, velocity/acceleration, FP, RNG или wall-clock. Гравитация
+   не меняет энергию, fatigue, physiology, intent, `ActionCommand` и
+   `ActionExecutionDiagnostics`. Мёртвые на старте tick пропускаются;
+   организм, умирающий в Physiology, может упасть на 1 клетку до Removal.
+9. **Physiology**: для Active living ascending slot:
    basal + (`move_energy_cost` при moved: move + carry + fatigue) +
    (`eat/pickup/drop_action_cost` или `rest_energy_cost_per_tick` при успешном
    действии); fatigue: moved → increase, successful Rest → decrease на
    `rest_recovery_per_tick`, иначе passive `fatigue_recovery_per_tick`;
    `advance_physiology(phys, tuning_, activity_cost, carried_mass, moved,
    resting)`.
-9. **Death marking**: для Active `!alive` → `intent = None`; удаления нет.
-10. **Removal**: для Active `!alive` ascending slot — `remove_organism(id)`.
+10. **Death marking**: для Active `!alive` → `intent = None`; удаления нет.
+11. **Removal**: для Active `!alive` ascending slot — `remove_organism(id)`.
    Carried items умершего возвращаются на землю детерминированно (см. §6) до
    освобождения слота; предметы без свободной клетки удаляются по явному правилу
    Stage 04. После Removal global ownership invariant снова выполняется, поэтому
    следующий tick проходит.
-11. **Tick counter**: increment с насыщением на `UINT64_MAX`.
+12. **Tick counter**: increment с насыщением на `UINT64_MAX`.
 
 - Basal cost списывается каждый living tick. Movement cost — только за
   фактический успешный шаг (`moved[slot]=1`); blocked и None не оплачиваются.
@@ -207,8 +221,14 @@ World/Simulation и должен быть детерминированным и 
 - Все живые завершают Physiology до первого Removal; несколько смертей
   удаляются ascending slot.
 - Staging (локальные fixed arrays): `Sensors[32]` 2048 B, `ActionCommand[32]`
-  32 B, `present[32]` 32 B, `moved[32]` 32 B, `ate/picked/dropped[32]` 96 B —
-  ~2240 B. Динамики/FP/RNG/unordered/pointer-order нет.
+  32 B, `present[32]` 32 B, `moved[32]` 32 B, `ate/picked/dropped[32]` 96 B,
+  Gravity entries ≤32 — ~2240 B (плюс fixed Gravity array). Динамики/FP/RNG/
+  unordered/pointer-order нет.
+- Gravity не сериализуется и не добавляет persistent state; позиции тел уже
+  входят в World/organism hash. Read-only результат последней Gravity phase
+  доступен через non-serialized `Simulation::last_gravity_diagnostics(OrganismId)`
+  и не является `ActionCommand`/`ActionExecutionDiagnostics`; в Snapshot v3 и
+  hash он не входит. Формула `supported` не изменена (только Soil/OOB).
 - Failure/atomicity: preflight/Sense — без мутаций, Controller не вызван;
   invalid MoveDir — Controller уже вызван, но Simulation не изменена; Move
   unexpected failure — возможны частичные moves/intents; Removal failure —
@@ -233,6 +253,8 @@ World/Simulation и должен быть детерминированным и 
    `pickup_action_cost`, `drop_action_cost`, `fatigue_cost_at_max`,
    `rest_energy_cost_per_tick`, `rest_recovery_per_tick`.
 4. Для каждого слота ascending: `state` (u8), `generation` (u32).
+   (Gravity не имеет отдельных полей состояния; новые координаты тела и
+   `World::state_hash()` уже хэшируются через World/организм.)
 5. Для Active: `organism.id.slot`, `id.generation`, `body.slot`,
    `body.generation`, `phys.energy/max_energy/health/max_health`, `age_ticks`
    (u64), `alive` (u8), `intent` (u8).
@@ -245,8 +267,9 @@ World/Simulation и должен быть детерминированным и 
 ## 8. Что не реализовано
 
 Eat, Pickup, Drop, Rest, fixed Inventory, грузоподъёмность, load costs, Food
-Decay и fatigue-dependent Move cost реализованы. Death handling возвращает
-carried items умершего на землю (transitional Stage 04).
+Decay, fatigue-dependent Move cost и Gravity организмов (Stage 06.2-F2)
+реализованы. Death handling возвращает carried items умершего на землю
+(transitional Stage 04).
 Не реализованы: RNG/шум сенсоров, обучение, генетика, размножение, среда,
 полноценное распределение inventory умершего (Stage 04.5) и Snapshot v2 (Stage
 04.6). Полный tick, Sense/Decide, физиология, death marking и removal

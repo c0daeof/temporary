@@ -442,9 +442,12 @@ void draw_action_diagnostics_section(
     }
     const nw::ActionExecutionDiagnostics execution =
         runner.action_diagnostics(selected);
+    const nw::GravityExecutionDiagnostics gravity =
+        runner.gravity_diagnostics(selected);
     if (!execution.valid) {
         ImGui::TextDisabled("Core Command: N/A (no tick result)");
         ImGui::TextDisabled("Core Result: N/A");
+        ImGui::TextDisabled("Gravity: N/A (no tick result)");
         ImGui::TextDisabled("Position changed: N/A");
         return;
     }
@@ -452,8 +455,15 @@ void draw_action_diagnostics_section(
                 action_kind_name(execution.command.action),
                 move_dir_name(execution.command.move));
     ImGui::Text("Core Result: %s", action_result_name(execution));
-    ImGui::Text("Position changed: %s",
-                execution.moved ? "yes" : "no");
+    ImGui::Text("Command moved: %s", execution.moved ? "yes" : "no");
+    if (gravity.valid) {
+        ImGui::Text("Gravity: %s", gravity.fell ? "fell 1 cell" : "no fall");
+    } else {
+        ImGui::TextDisabled("Gravity: N/A");
+    }
+    const bool position_changed =
+        execution.moved || (gravity.valid && gravity.fell);
+    ImGui::Text("Position changed: %s", position_changed ? "yes" : "no");
 }
 
 void draw_control_panel(nw::desktop::SimulationRunner& runner,
@@ -2012,28 +2022,85 @@ int main(int argc, char** argv) {
                 {nw::MoveDir::NE, 1, -1}, {nw::MoveDir::SE, 1, 1},
                 {nw::MoveDir::SW, -1, 1}, {nw::MoveDir::NW, -1, -1},
             };
+            runner.set_demo_movement_enabled(false);
+            std::string binding_error;
+            if (!runner.step(binding_error)) {
+                std::fprintf(stderr, "sensor binding step failed: %s\n",
+                             binding_error.c_str());
+                return 1;
+            }
+
+            auto cell_is_empty = [](const nw::World& world, int x,
+                                    int y) -> bool {
+                return world.in_bounds(x, y) &&
+                       world.cell(x, y) == nw::CellType::Empty &&
+                       !world.body_at(x, y, nullptr) &&
+                       !world.item_at(x, y, nullptr) &&
+                       world.flora_ref(x, y) == 0xFFFFU;
+            };
+            auto probe_works = [&](int px, int py) -> bool {
+                const nw::World& world = runner.simulation().world();
+                const std::uint32_t probe_cell =
+                    static_cast<std::uint32_t>(world.index_of(px, py));
+                for (int dy = -1; dy <= 1; ++dy) {
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        if (dx == 0 && dy == 0) {
+                            continue;
+                        }
+                        const int ax = px + dx;
+                        const int ay = py + dy;
+                        if (!cell_is_empty(world, ax, ay)) {
+                            continue;
+                        }
+                        const std::uint32_t anchor =
+                            static_cast<std::uint32_t>(world.index_of(ax, ay));
+                        nw::PlantId candidate{};
+                        if (!runner.spawn_plant(0, anchor, candidate).ok()) {
+                            continue;
+                        }
+                        const nw::Plant* plant =
+                            runner.simulation().plant(candidate);
+                        bool has_edible = false;
+                        if (plant != nullptr) {
+                            for (std::uint8_t i = 0;
+                                 i < plant->segment_count; ++i) {
+                                if (plant->segments[i].cell_index ==
+                                        probe_cell &&
+                                    plant->segments[i].kind !=
+                                        nw::PlantSegmentKind::Root) {
+                                    has_edible = true;
+                                    break;
+                                }
+                            }
+                        }
+                        (void)runner.remove_plant(candidate);
+                        if (has_edible) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+
             nw::OrganismId actor{};
             const nw::Body* actor_body = nullptr;
             int probe_x = 0;
             int probe_y = 0;
-            const nw::World& capture_world = runner.simulation().world();
             for (const nw::OrganismId id : runner.organism_ids()) {
                 const nw::Organism* organism = runner.simulation().organism(id);
                 if (organism == nullptr || !organism->phys.alive) {
                     continue;
                 }
-                const nw::Body* body = capture_world.body(organism->body);
+                const nw::World& world = runner.simulation().world();
+                const nw::Body* body = world.body(organism->body);
                 if (body == nullptr) {
                     continue;
                 }
                 for (const ProbeDirection& direction : kProbeDirections) {
                     const int x = body->x + 1 + 2 * direction.dx;
                     const int y = body->y + 1 + 2 * direction.dy;
-                    if (!capture_world.in_bounds(x, y) ||
-                        capture_world.cell(x, y) != nw::CellType::Empty ||
-                        capture_world.body_at(x, y, nullptr) ||
-                        capture_world.item_at(x, y, nullptr) ||
-                        capture_world.flora_ref(x, y) != 0xFFFFU) {
+                    if (!cell_is_empty(world, x, y) ||
+                        !probe_works(x, y)) {
                         continue;
                     }
                     actor = id;
@@ -2047,7 +2114,9 @@ int main(int argc, char** argv) {
                 }
             }
             if (actor_body == nullptr) {
-                std::fprintf(stderr, "sensor capture has no actor/probe\n");
+                std::fprintf(stderr,
+                             "sensor capture has no actor/probe/edible plant "
+                             "anchor\n");
                 return 1;
             }
 
@@ -2056,57 +2125,10 @@ int main(int argc, char** argv) {
             has_plant_selection = false;
             world_view.focus_on_cell(actor_body->x + 1, actor_body->y + 1,
                                      16.0);
-            runner.set_demo_movement_enabled(false);
-            std::string binding_error;
-            if (!runner.step(binding_error)) {
-                std::fprintf(stderr, "sensor binding step failed: %s\n",
-                             binding_error.c_str());
-                return 1;
-            }
             const nw::Network* network = runner.network(actor);
             if (network == nullptr || network->input_schema_version() != 3) {
                 std::fprintf(stderr, "sensor capture has no schema3 network\n");
                 return 1;
-            }
-
-            // The production NeuralController may move the actor on this
-            // binding tick; re-resolve its body and choose a probe cell that is
-            // still empty before spawning the capture plant.
-            {
-                const nw::Organism* moved_organism =
-                    runner.simulation().organism(actor);
-                if (moved_organism == nullptr) {
-                    std::fprintf(stderr, "sensor capture actor disappeared\n");
-                    return 1;
-                }
-                const nw::World& probe_world = runner.simulation().world();
-                actor_body = probe_world.body(moved_organism->body);
-                bool probe_found = false;
-                if (actor_body != nullptr) {
-                    for (const ProbeDirection& direction : kProbeDirections) {
-                        const int x = actor_body->x + 1 + 2 * direction.dx;
-                        const int y = actor_body->y + 1 + 2 * direction.dy;
-                        if (!probe_world.in_bounds(x, y) ||
-                            probe_world.cell(x, y) != nw::CellType::Empty ||
-                            probe_world.body_at(x, y, nullptr) ||
-                            probe_world.item_at(x, y, nullptr) ||
-                            probe_world.flora_ref(x, y) != 0xFFFFU) {
-                            continue;
-                        }
-                        probe_x = x;
-                        probe_y = y;
-                        probe_found = true;
-                        break;
-                    }
-                }
-                if (actor_body == nullptr || !probe_found) {
-                    std::fprintf(stderr,
-                                 "sensor capture has no empty probe after "
-                                 "NeuralController tick\n");
-                    return 1;
-                }
-                world_view.focus_on_cell(actor_body->x + 1,
-                                         actor_body->y + 1, 16.0);
             }
 
             auto log_sensors = [&](const char* label) {

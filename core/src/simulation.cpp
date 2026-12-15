@@ -1419,9 +1419,82 @@ Status Simulation::update_flora(const Environment& environment) {
     return Status::success();
 }
 
+Status Simulation::gravity_phase() {
+    struct FallEntry {
+        std::uint8_t slot;
+        int y;
+    };
+    std::array<FallEntry, nw::kMaxOrganisms> entries{};
+    std::uint32_t count = 0;
+
+    for (std::uint32_t slot = 0; slot < nw::kMaxOrganisms; ++slot) {
+        OrganismSlot& organism_slot = organism_slots_[slot];
+        if (organism_slot.state != SlotState::Active ||
+            !organism_slot.organism.phys.alive) {
+            continue;
+        }
+        const Body* body = world_.body(organism_slot.organism.body);
+        if (body == nullptr) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "invalid or stale organism body id");
+        }
+        if (body->width != 3 || body->height != 3) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "organism body must be 3x3");
+        }
+        entries[count++] = FallEntry{
+            static_cast<std::uint8_t>(slot), body->y};
+    }
+
+    auto before = [](const FallEntry& a, const FallEntry& b) {
+        return (a.y > b.y) || (a.y == b.y && a.slot < b.slot);
+    };
+    for (std::uint32_t i = 1; i < count; ++i) {
+        const FallEntry key = entries[i];
+        std::uint32_t j = i;
+        while (j > 0 && before(key, entries[j - 1])) {
+            entries[j] = entries[j - 1];
+            --j;
+        }
+        entries[j] = key;
+    }
+
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const std::uint8_t slot = entries[i].slot;
+        OrganismSlot& organism_slot = organism_slots_[slot];
+        if (organism_slot.state != SlotState::Active ||
+            !organism_slot.organism.phys.alive) {
+            continue;
+        }
+        const Body* body = world_.body(organism_slot.organism.body);
+        if (body == nullptr) {
+            return Status::error(ErrorCode::InvalidArgument,
+                                 "invalid or stale organism body id");
+        }
+        const Body candidate{body->x, body->y + 1, 3, 3};
+        bool fell = false;
+        if (world_.can_place_body(candidate, organism_slot.organism.body)) {
+            const Status move_status = world_.move_body(
+                organism_slot.organism.body, candidate.x, candidate.y);
+            if (!move_status.ok()) {
+                return move_status;
+            }
+            fell = true;
+        }
+        GravityDiagnosticSlot& diagnostic = gravity_diagnostics_[slot];
+        diagnostic.organism = organism_slot.organism.id;
+        diagnostic.result.valid = true;
+        diagnostic.result.fell = fell;
+    }
+    return Status::success();
+}
+
 Status Simulation::tick(Controller& controller) {
     for (ActionDiagnosticSlot& diagnostic : action_diagnostics_) {
         diagnostic = ActionDiagnosticSlot{};
+    }
+    for (GravityDiagnosticSlot& diagnostic : gravity_diagnostics_) {
+        diagnostic = GravityDiagnosticSlot{};
     }
     if (world_.width() == 0) {
         return Status::error(ErrorCode::InvalidArgument,
@@ -1819,6 +1892,13 @@ Status Simulation::tick(Controller& controller) {
         return flora_status;
     }
 
+    // Gravity: deterministic one-cell vertical fall for living organisms,
+    // after interactions/decay/flora and before physiology/death/removal.
+    const Status gravity_status = gravity_phase();
+    if (!gravity_status.ok()) {
+        return gravity_status;
+    }
+
     // Physiology: basal cost for every living organism; movement/action cost
     // only for an actual successful displacement or successful interaction.
     for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
@@ -1902,6 +1982,20 @@ ActionExecutionDiagnostics Simulation::last_action_diagnostics(
         diagnostic.organism.slot != id.slot ||
         diagnostic.organism.generation != id.generation) {
         return ActionExecutionDiagnostics{};
+    }
+    return diagnostic.result;
+}
+
+GravityExecutionDiagnostics Simulation::last_gravity_diagnostics(
+    OrganismId id) const noexcept {
+    if (id.slot >= nw::kMaxOrganisms || id.generation == 0) {
+        return GravityExecutionDiagnostics{};
+    }
+    const GravityDiagnosticSlot& diagnostic = gravity_diagnostics_[id.slot];
+    if (!diagnostic.result.valid ||
+        diagnostic.organism.slot != id.slot ||
+        diagnostic.organism.generation != id.generation) {
+        return GravityExecutionDiagnostics{};
     }
     return diagnostic.result;
 }

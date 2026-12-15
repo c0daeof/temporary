@@ -234,16 +234,24 @@ TEST(carry_pickup_full_inventory_is_noop) {
     const OrganismId id = install(simulation, 0, 5, 5);
 
     // Four materials fit in both capacity (1200 <= 2000) and inventory (4).
+    // Gravity moves the unsupported body down after each tick, so place each
+    // item at the current probe cell before its pickup tick.
     const std::array<MoveDir, 4> directions{
         MoveDir::E, MoveDir::S, MoveDir::W, MoveDir::N};
-    const std::array<std::pair<int, int>, 4> cells{
-        std::pair<int, int>{8, 6}, std::pair<int, int>{6, 8},
-        std::pair<int, int>{4, 6}, std::pair<int, int>{6, 4}};
+    const std::array<std::pair<int, int>, 4> vectors{
+        std::pair<int, int>{1, 0}, std::pair<int, int>{0, 1},
+        std::pair<int, int>{-1, 0}, std::pair<int, int>{0, -1}};
     for (std::size_t i = 0; i < directions.size(); ++i) {
+        const Organism* current = simulation.organism(id);
+        CHECK(current != nullptr);
+        if (current == nullptr) return;
+        const Body* body = simulation.world().body(current->body);
+        CHECK(body != nullptr);
+        if (body == nullptr) return;
+        const int px = body->x + 1 + 2 * vectors[i].first;
+        const int py = body->y + 1 + 2 * vectors[i].second;
         ItemId item{};
-        CHECK(simulation.spawn_item(make_material(), cells[i].first,
-                                    cells[i].second, item)
-                  .ok());
+        CHECK(simulation.spawn_item(make_material(), px, py, item).ok());
         CHECK(run_tick(simulation, make_command(directions[i], ActionKind::Pickup)).ok());
     }
     const Organism* organism = simulation.organism(id);
@@ -255,11 +263,16 @@ TEST(carry_pickup_full_inventory_is_noop) {
     CHECK(organism->inventory.full());
     CHECK_EQ(simulation.inventory_mass(id), 1200);
 
+    const Body* body_before_extra = simulation.world().body(organism->body);
+    CHECK(body_before_extra != nullptr);
+    if (body_before_extra == nullptr) return;
+    const int extra_x = body_before_extra->x + 1 + 2;
+    const int extra_y = body_before_extra->y + 1 - 2;
     ItemId extra{};
-    CHECK(simulation.spawn_item(make_material(), 8, 4, extra).ok()); // NE
+    CHECK(simulation.spawn_item(make_material(), extra_x, extra_y, extra).ok()); // NE
     CHECK(run_tick(simulation, make_command(MoveDir::NE, ActionKind::Pickup)).ok());
     CHECK_EQ(organism->inventory.size(), nw::Inventory::capacity());
-    CHECK(simulation.world().item_at(8, 4, nullptr));
+    CHECK(simulation.world().item_at(extra_x, extra_y, nullptr));
     CHECK(!simulation.world().item_is_carried(extra));
 }
 
@@ -281,14 +294,27 @@ TEST(carry_pickup_capacity_boundary_and_overload) {
             CHECK_EQ(simulation.inventory_mass(id), 2000);
             CHECK_EQ(organism->inventory.size(), std::size_t{1});
         }
-        ItemId extra{};
-        CHECK(simulation.spawn_item(make_material(1, 300), 6, 8, extra).ok());
-        CHECK(run_tick(simulation, make_command(MoveDir::S, ActionKind::Pickup)).ok());
-        if (organism != nullptr) {
-            CHECK_EQ(organism->inventory.size(), std::size_t{1});
+        const Body* body = organism == nullptr ? nullptr
+                                               : simulation.world().body(
+                                                     organism->body);
+        CHECK(body != nullptr);
+        if (body != nullptr) {
+            const int target_x = body->x + 1;
+            const int target_y = body->y + 1 + 2;
+            ItemId extra{};
+            CHECK(simulation
+                      .spawn_item(make_material(1, 300), target_x, target_y,
+                                  extra)
+                      .ok());
+            CHECK(run_tick(simulation,
+                           make_command(MoveDir::S, ActionKind::Pickup))
+                      .ok());
+            if (organism != nullptr) {
+                CHECK_EQ(organism->inventory.size(), std::size_t{1});
+            }
+            CHECK(simulation.world().item_at(target_x, target_y, nullptr));
+            CHECK(!simulation.world().item_is_carried(extra));
         }
-        CHECK(simulation.world().item_at(6, 8, nullptr));
-        CHECK(!simulation.world().item_is_carried(extra));
     }
 
     {
@@ -328,14 +354,14 @@ TEST(carry_drop_preserves_id_and_value) {
         CHECK(organism->inventory.empty());
     }
     CHECK(!simulation.world().item_is_carried(item));
-    CHECK(simulation.world().item_at(6, 8, nullptr));
+    CHECK(simulation.world().item_at(6, 9, nullptr));
     const nw::Item* dropped = simulation.item(item);
     CHECK(dropped != nullptr);
     if (dropped != nullptr) {
         CHECK_EQ(dropped->id.slot, item.slot);
         CHECK_EQ(dropped->id.generation, item.generation);
         CHECK_EQ(dropped->x, 6);
-        CHECK_EQ(dropped->y, 8);
+        CHECK_EQ(dropped->y, 9);
         CHECK_EQ(dropped->value.quantity, food.quantity);
         CHECK_EQ(dropped->value.unit_mass, food.unit_mass);
         CHECK_EQ(dropped->value.freshness, food.freshness);
@@ -372,7 +398,7 @@ TEST(carry_drop_blocked_targets_are_noop) {
         CHECK(simulation.spawn_item(make_food(), 8, 6, item).ok());
         CHECK(run_tick(simulation, make_command(MoveDir::E, ActionKind::Pickup)).ok());
         CHECK(nw::WorldTestAccess::set_cell(
-            nw::SimulationTestAccess::world_mut(simulation), 6, 8,
+            nw::SimulationTestAccess::world_mut(simulation), 6, 9,
             CellType::Soil));
         CHECK(run_tick(simulation, make_command(MoveDir::S, ActionKind::Drop)).ok());
         const Organism* organism = simulation.organism(id);
@@ -392,7 +418,7 @@ TEST(carry_drop_blocked_targets_are_noop) {
         ItemId item{};
         CHECK(simulation.spawn_item(make_food(), 8, 6, item).ok());
         CHECK(run_tick(simulation, make_command(MoveDir::E, ActionKind::Pickup)).ok());
-        const OrganismId second_id = install(simulation, 1, 5, 8);
+        const OrganismId second_id = install(simulation, 1, 5, 9);
         CHECK_EQ(second_id.slot, 1U);
         CHECK_EQ(second_id.generation, 1U);
         CHECK(run_tick(simulation, make_command(MoveDir::S, ActionKind::Drop)).ok());
@@ -414,7 +440,7 @@ TEST(carry_drop_blocked_targets_are_noop) {
         CHECK(simulation.spawn_item(make_food(), 8, 6, item).ok());
         CHECK(run_tick(simulation, make_command(MoveDir::E, ActionKind::Pickup)).ok());
         ItemId blocker{};
-        CHECK(simulation.spawn_item(make_material(), 6, 8, blocker).ok());
+        CHECK(simulation.spawn_item(make_material(), 6, 9, blocker).ok());
         CHECK(run_tick(simulation, make_command(MoveDir::S, ActionKind::Drop)).ok());
         const Organism* organism = simulation.organism(id);
         CHECK(organism != nullptr);
@@ -422,7 +448,7 @@ TEST(carry_drop_blocked_targets_are_noop) {
             CHECK_EQ(organism->inventory.size(), std::size_t{1});
         }
         CHECK(simulation.world().item_is_carried(item));
-        CHECK(simulation.world().item_at(6, 8, nullptr));
+        CHECK(simulation.world().item_at(6, 9, nullptr));
     }
 
     // Out-of-bounds target.
@@ -466,7 +492,7 @@ TEST(carry_drop_uses_first_inventory_slot) {
         CHECK(!organism->inventory.contains(food_id));
     }
     CHECK(!simulation.world().item_is_carried(food_id));
-    CHECK(simulation.world().item_at(4, 6, nullptr));
+    CHECK(simulation.world().item_at(4, 7, nullptr));
     CHECK(simulation.world().item_is_carried(material_id));
 }
 
@@ -879,8 +905,8 @@ TEST(death_with_inventory_drops_items_on_ground) {
     CHECK(simulation.item(material) != nullptr);
     CHECK(!simulation.world().item_is_carried(food));
     CHECK(!simulation.world().item_is_carried(material));
-    CHECK(simulation.world().item_at(5, 5, nullptr)); // footprint row-major
-    CHECK(simulation.world().item_at(6, 5, nullptr));
+    CHECK(simulation.world().item_at(5, 6, nullptr)); // footprint row-major (fell first)
+    CHECK(simulation.world().item_at(6, 6, nullptr));
     CHECK(simulation.inventory_ownership_is_consistent());
 
     // No stale ItemId and no orphan carried item remain after the next tick.

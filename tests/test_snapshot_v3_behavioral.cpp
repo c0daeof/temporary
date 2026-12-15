@@ -91,6 +91,14 @@ bool build_action_session(nw::SimulationSession& session, bool bind_custom) {
                                 sup::make_physiology(50000, 100000), 1)) {
         return false;
     }
+    for (int y = 12; y < 32; ++y) {
+        for (int x = 7; x <= 9; ++x) {
+            if (!nw::WorldTestAccess::set_cell(world, x, y,
+                                               nw::CellType::Soil)) {
+                return false;
+            }
+        }
+    }
     nw::Plant plant{};
     plant.state = nw::PlantState::Active;
     plant.generation = 1;

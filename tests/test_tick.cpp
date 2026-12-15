@@ -391,7 +391,7 @@ TEST(tick_all_eight_directions) {
         Position pos;
         CHECK(body_position(sim, 0, pos));
         CHECK_EQ(pos.x, 5 + c.dx);
-        CHECK_EQ(pos.y, 5 + c.dy);
+        CHECK_EQ(pos.y, 5 + c.dy + 1); // Gravity drops one cell after Move
         Organism* organism = organism_slot(sim, 0);
         CHECK(organism != nullptr);
         if (organism != nullptr) {
@@ -414,7 +414,7 @@ TEST(tick_blocked_move_charges_basal_only) {
     Position pos;
     CHECK(body_position(sim, 0, pos));
     CHECK_EQ(pos.x, 5);
-    CHECK_EQ(pos.y, 5);
+    CHECK_EQ(pos.y, 6); // Move blocked; Gravity drops one cell
     Organism* organism = organism_slot(sim, 0);
     CHECK(organism != nullptr);
     if (organism != nullptr) {
@@ -741,13 +741,13 @@ TEST(tick_slot_order_determines_conflict_outcome) {
     CHECK(body_position(b, 0, b0));
     CHECK(body_position(b, 1, b1));
     CHECK_EQ(a0.x, 5);
-    CHECK_EQ(a0.y, 6);
+    CHECK_EQ(a0.y, 7); // Move to 6, then Gravity to 7
     CHECK_EQ(a1.x, 5);
-    CHECK_EQ(a1.y, 9);
+    CHECK_EQ(a1.y, 10); // Move blocked at 9, then Gravity to 10
     CHECK_EQ(b0.x, 5);
-    CHECK_EQ(b0.y, 8);
+    CHECK_EQ(b0.y, 9); // Move to 8, then Gravity to 9
     CHECK_EQ(b1.x, 5);
-    CHECK_EQ(b1.y, 5);
+    CHECK_EQ(b1.y, 6); // Move blocked at 5, then Gravity to 6
     CHECK_NE(a.state_hash(), b.state_hash());
 }
 

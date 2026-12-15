@@ -512,23 +512,72 @@ void test_demo_movement_moves_organisms() {
     check(runner.demo_movement_enabled(),
           "Demo Wander must be explicitly enableable");
     const std::vector<BodyPosition> before = body_positions(runner);
+    const std::vector<nw::OrganismId> ids = runner.organism_ids();
+    std::vector<bool> ever_moved(ids.size(), false);
 
     std::string error;
     for (int i = 0; i < 200; ++i) {
         if (!runner.step(error)) {
             break;
         }
+        for (std::size_t index = 0; index < ids.size(); ++index) {
+            if (runner.action_diagnostics(ids[index]).valid &&
+                runner.action_diagnostics(ids[index]).moved) {
+                ever_moved[index] = true;
+            }
+        }
     }
     check(runner.simulation().tick_count() == 200,
           "demo movement run did not execute 200 ticks");
 
     const std::vector<BodyPosition> after = body_positions(runner);
-    const int moved = changed_positions(before, after);
-    check(moved > 0, "no organism moved while demo movement was enabled");
+    const int final_changed = changed_positions(before, after);
+    check(final_changed > 0,
+          "no organism changed final position while demo movement was enabled");
+    int moved = 0;
+    for (bool flag : ever_moved) {
+        if (flag) {
+            ++moved;
+        }
+    }
     // A stuck organism is legitimate: the temporary source never bypasses
-    // collision/space validation. Require a clear majority to move.
+    // collision/space validation. Require a clear majority to have executed a
+    // successful Move command. Under Gravity a floor Move may be returned to
+    // the same coordinate in the same tick, so final-position-only counting is
+    // not sufficient.
     check(moved >= static_cast<int>(before.size()) / 2,
           "too few demo organisms moved over 200 deterministic ticks");
+}
+
+void test_gravity_diagnostics_are_separate_from_action_diagnostics() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const std::vector<nw::OrganismId> ids = runner.organism_ids();
+    check(!ids.empty(), "D2 scene has no organisms for gravity diagnostics");
+    for (const nw::OrganismId id : ids) {
+        check(!runner.gravity_diagnostics(id).valid,
+              "gravity diagnostics must be invalid before the first tick");
+        check(!runner.action_diagnostics(id).valid,
+              "action diagnostics must be invalid before the first tick");
+    }
+    std::string error;
+    check(runner.step(error), "D2 first production tick failed");
+    for (const nw::OrganismId id : ids) {
+        const nw::GravityExecutionDiagnostics gravity =
+            runner.gravity_diagnostics(id);
+        const nw::GravityExecutionDiagnostics core =
+            runner.simulation().last_gravity_diagnostics(id);
+        const nw::ActionExecutionDiagnostics action =
+            runner.action_diagnostics(id);
+        check(gravity.valid, "missing Core gravity diagnostics after tick");
+        check(gravity.fell == core.fell,
+              "Desktop gravity diagnostics diverged from Core");
+        check(core.valid, "missing Core gravity validity after tick");
+        check(action.valid,
+              "missing Core action diagnostics after first D2 tick");
+        check(runner.simulation().organism(id) != nullptr,
+              "D2 organism missing after tick");
+    }
 }
 
 void test_demo_movement_is_deterministic() {
@@ -1911,6 +1960,7 @@ int main() {
     test_speed_changes_ticks_per_frame_not_timestep();
     test_max_ticks_per_frame_caps_execution();
     test_demo_movement_moves_organisms();
+    test_gravity_diagnostics_are_separate_from_action_diagnostics();
     test_demo_movement_is_deterministic();
     test_disabling_demo_returns_to_neural_controller();
     test_selection_and_stats_are_read_only();

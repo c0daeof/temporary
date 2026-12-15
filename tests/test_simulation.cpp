@@ -12,6 +12,7 @@
 #include "neuralworld/neural_controller.h"
 #include "neuralworld/neural_factory.h"
 #include "neuralworld/physiology_tuning.h"
+#include "neuralworld/sensors.h"
 #include "neuralworld/simulation.h"
 #include "neuralworld/world.h"
 #include "inventory_test_access.h"
@@ -1042,6 +1043,13 @@ TEST(simulation_action_diagnostics_record_command_and_outcome) {
     CHECK(nw::SimulationTestAccess::install_organism(
         simulation, 0, 4, 4, make_physiology(50000, 100000),
         nw::MoveDir::None));
+    for (int y = 7; y < static_cast<int>(simulation.world().height()); ++y) {
+        for (int x = 4; x <= 7; ++x) {
+            CHECK(nw::WorldTestAccess::set_cell(
+                nw::SimulationTestAccess::world_mut(simulation), x, y,
+                nw::CellType::Soil));
+        }
+    }
     nw::Organism* organism =
         nw::SimulationTestAccess::organism_slot(simulation, 0);
     CHECK(organism != nullptr);
@@ -1156,4 +1164,545 @@ TEST(simulation_action_diagnostics_record_command_and_outcome) {
     CHECK(!simulation.last_action_diagnostics(id).valid);
     CHECK(!simulation.last_action_diagnostics(nw::OrganismId{0, 99}).valid);
     CHECK(!simulation.last_action_diagnostics(nw::OrganismId{32, 1}).valid);
+}
+
+
+namespace {
+
+nw::Physiology gravity_physiology(nw::Milli energy = 50000,
+                                 nw::Milli fatigue = 0,
+                                 nw::Milli health = 100000) {
+    nw::Physiology physiology{};
+    physiology.max_energy = nw::kDefaultPhysiologyTuning.default_max_energy;
+    physiology.max_health = nw::kDefaultPhysiologyTuning.default_max_health;
+    physiology.max_fatigue = nw::kDefaultPhysiologyTuning.max_fatigue;
+    physiology.energy = energy;
+    physiology.health = health;
+    physiology.fatigue = fatigue;
+    physiology.alive = true;
+    return physiology;
+}
+
+void gravity_install(Simulation& simulation, std::uint32_t slot, int x, int y,
+                     nw::Milli energy = 50000, nw::Milli fatigue = 0,
+                     nw::Milli health = 100000) {
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, slot, x, y, gravity_physiology(energy, fatigue, health),
+        nw::MoveDir::None, 1));
+}
+
+void gravity_set_soil(Simulation& simulation, int x, int y) {
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    CHECK(nw::WorldTestAccess::set_cell(world, x, y, nw::CellType::Soil));
+}
+
+void gravity_support_columns(Simulation& simulation, int x, int top_y) {
+    for (int y = top_y; y < static_cast<int>(simulation.world().height());
+         ++y) {
+        for (int dx = 0; dx < 3; ++dx) {
+            gravity_set_soil(simulation, x + dx, y);
+        }
+    }
+}
+
+nw::Body gravity_body(Simulation& simulation, std::uint32_t slot) {
+    const nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, slot);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return nw::Body{};
+    }
+    const nw::Body* body = simulation.world().body(organism->body);
+    CHECK(body != nullptr);
+    return body == nullptr ? nw::Body{} : *body;
+}
+
+bool gravity_supported(Simulation& simulation, std::uint32_t slot) {
+    const nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, slot);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return false;
+    }
+    nw::Sensors sensors{};
+    CHECK(nw::gather_sensors(simulation, *organism, sensors,
+                             simulation.physiology_tuning()));
+    return sensors.supported != 0;
+}
+
+void gravity_clear(Simulation& simulation) {
+    clear_world(simulation);
+}
+
+} // namespace
+
+TEST(gravity_stands_on_soil_and_is_blocked) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_support_columns(simulation, 4, 31);
+    gravity_install(simulation, 0, 4, 28);
+    CHECK(gravity_supported(simulation, 0));
+    const std::uint64_t before = simulation.state_hash();
+    DecisionController idle(nw::ActionCommand{});
+    CHECK(simulation.tick(idle).ok());
+    const nw::Body body = gravity_body(simulation, 0);
+    CHECK_EQ(body.x, 4);
+    CHECK_EQ(body.y, 28);
+    CHECK(gravity_supported(simulation, 0));
+    const nw::GravityExecutionDiagnostics gravity =
+        simulation.last_gravity_diagnostics(nw::OrganismId{0, 1});
+    CHECK(gravity.valid);
+    CHECK(!gravity.fell);
+    CHECK_NE(simulation.state_hash(), before);
+}
+
+TEST(gravity_hangs_over_void_and_falls_one_cell_per_tick) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_install(simulation, 0, 4, 4);
+    CHECK(!gravity_supported(simulation, 0));
+    DecisionController idle(nw::ActionCommand{});
+    CHECK(simulation.tick(idle).ok());
+    nw::Body body = gravity_body(simulation, 0);
+    CHECK_EQ(body.x, 4);
+    CHECK_EQ(body.y, 5);
+    CHECK(!gravity_supported(simulation, 0));
+    nw::GravityExecutionDiagnostics gravity =
+        simulation.last_gravity_diagnostics(nw::OrganismId{0, 1});
+    CHECK(gravity.valid && gravity.fell);
+    CHECK(simulation.tick(idle).ok());
+    body = gravity_body(simulation, 0);
+    CHECK_EQ(body.y, 6);
+    CHECK(simulation.tick(idle).ok());
+    body = gravity_body(simulation, 0);
+    CHECK_EQ(body.y, 7);
+    CHECK(!gravity_supported(simulation, 0));
+}
+
+TEST(gravity_loses_support_after_horizontal_move) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_support_columns(simulation, 4, 31);
+    gravity_install(simulation, 0, 4, 28);
+    CHECK(gravity_supported(simulation, 0));
+    DecisionController east(nw::ActionCommand{nw::MoveDir::E,
+                                              nw::ActionKind::Move});
+    CHECK(simulation.tick(east).ok());
+    nw::Body body = gravity_body(simulation, 0);
+    CHECK_EQ(body.x, 5);
+    CHECK_EQ(body.y, 28); // partial Soil x5,6 blocks Gravity
+    CHECK(!gravity_supported(simulation, 0));
+    CHECK(simulation.tick(east).ok());
+    body = gravity_body(simulation, 0);
+    CHECK_EQ(body.x, 6);
+    CHECK_EQ(body.y, 28); // one Soil x6 blocks Gravity
+    CHECK(simulation.tick(east).ok());
+    body = gravity_body(simulation, 0);
+    CHECK_EQ(body.x, 7);
+    CHECK_EQ(body.y, 29); // no Soil in x7..9 -> Move E then Gravity fall
+    CHECK(!gravity_supported(simulation, 0));
+    const nw::ActionExecutionDiagnostics action =
+        simulation.last_action_diagnostics(nw::OrganismId{0, 1});
+    CHECK(action.moved);
+    const nw::GravityExecutionDiagnostics gravity =
+        simulation.last_gravity_diagnostics(nw::OrganismId{0, 1});
+    CHECK(gravity.valid && gravity.fell);
+}
+
+TEST(gravity_falls_onto_soil) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_support_columns(simulation, 4, 12);
+    gravity_install(simulation, 0, 4, 4);
+    DecisionController idle(nw::ActionCommand{});
+    for (int tick = 0; tick < 6; ++tick) {
+        CHECK(simulation.tick(idle).ok());
+    }
+    const nw::Body body = gravity_body(simulation, 0);
+    CHECK_EQ(body.x, 4);
+    CHECK_EQ(body.y, 9); // rows 9..11; Soil row 12 blocks
+    CHECK(gravity_supported(simulation, 0));
+    const nw::GravityExecutionDiagnostics gravity =
+        simulation.last_gravity_diagnostics(nw::OrganismId{0, 1});
+    CHECK(gravity.valid && !gravity.fell);
+}
+
+TEST(gravity_stops_at_bottom_world_boundary) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_install(simulation, 0, 4, 58);
+    DecisionController idle(nw::ActionCommand{});
+    for (int tick = 0; tick < 4; ++tick) {
+        CHECK(simulation.tick(idle).ok());
+    }
+    const nw::Body body = gravity_body(simulation, 0);
+    CHECK_EQ(body.x, 4);
+    CHECK_EQ(body.y, 61); // rows 61..63 at height 64; y+1 out of bounds
+    CHECK(gravity_supported(simulation, 0)); // OOB row y+3=64 is_solid
+    const nw::GravityExecutionDiagnostics gravity =
+        simulation.last_gravity_diagnostics(nw::OrganismId{0, 1});
+    CHECK(gravity.valid && !gravity.fell);
+}
+
+TEST(gravity_falls_next_to_vertical_wall) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    for (int y = 0; y < 64; ++y) {
+        gravity_set_soil(simulation, 0, y);
+    }
+    gravity_install(simulation, 0, 1, 4);
+    DecisionController idle(nw::ActionCommand{});
+    CHECK(simulation.tick(idle).ok());
+    const nw::Body body = gravity_body(simulation, 0);
+    CHECK_EQ(body.x, 1);
+    CHECK_EQ(body.y, 5);
+    CHECK(gravity_supported(simulation, 0) == false);
+    CHECK(simulation.world().cell(0, 4) == nw::CellType::Soil);
+    CHECK(simulation.world().cell(0, 5) == nw::CellType::Soil);
+}
+
+TEST(gravity_organism_above_another_organism) {
+    {
+        Simulation simulation;
+        CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+        gravity_clear(simulation);
+        gravity_install(simulation, 0, 4, 4); // top
+        gravity_install(simulation, 1, 4, 7); // lower
+        DecisionController idle(nw::ActionCommand{});
+        CHECK(simulation.tick(idle).ok());
+        const nw::Body top = gravity_body(simulation, 0);
+        const nw::Body lower = gravity_body(simulation, 1);
+        CHECK_EQ(top.x, 4);
+        CHECK_EQ(top.y, 5);
+        CHECK_EQ(lower.x, 4);
+        CHECK_EQ(lower.y, 8);
+        CHECK(!gravity_supported(simulation, 0));
+        CHECK(!gravity_supported(simulation, 1));
+        CHECK(simulation.last_gravity_diagnostics(nw::OrganismId{0, 1}).fell);
+        CHECK(simulation.last_gravity_diagnostics(nw::OrganismId{1, 1}).fell);
+    }
+    {
+        Simulation simulation;
+        CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+        gravity_clear(simulation);
+        gravity_support_columns(simulation, 4, 10);
+        gravity_install(simulation, 0, 4, 4);
+        gravity_install(simulation, 1, 4, 7);
+        DecisionController idle(nw::ActionCommand{});
+        CHECK(simulation.tick(idle).ok());
+        const nw::Body top = gravity_body(simulation, 0);
+        const nw::Body lower = gravity_body(simulation, 1);
+        CHECK_EQ(top.y, 4);
+        CHECK_EQ(lower.y, 7);
+        CHECK(!gravity_supported(simulation, 0)); // lower body is not Soil
+        CHECK(gravity_supported(simulation, 1));
+        CHECK(!simulation.last_gravity_diagnostics(nw::OrganismId{0, 1}).fell);
+        CHECK(!simulation.last_gravity_diagnostics(nw::OrganismId{1, 1}).fell);
+    }
+}
+
+TEST(gravity_two_organisms_fall_same_tick) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_install(simulation, 0, 4, 4);
+    gravity_install(simulation, 1, 10, 4);
+    DecisionController idle(nw::ActionCommand{});
+    CHECK(simulation.tick(idle).ok());
+    const nw::Body a = gravity_body(simulation, 0);
+    const nw::Body b = gravity_body(simulation, 1);
+    CHECK_EQ(a.x, 4);
+    CHECK_EQ(a.y, 5);
+    CHECK_EQ(b.x, 10);
+    CHECK_EQ(b.y, 5);
+    CHECK(simulation.last_gravity_diagnostics(nw::OrganismId{0, 1}).fell);
+    CHECK(simulation.last_gravity_diagnostics(nw::OrganismId{1, 1}).fell);
+}
+
+TEST(gravity_vertical_chain_falls_and_blocked_chain_stays) {
+    {
+        Simulation simulation;
+        CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+        gravity_clear(simulation);
+        gravity_install(simulation, 0, 4, 4);  // top
+        gravity_install(simulation, 1, 4, 7);  // mid
+        gravity_install(simulation, 2, 4, 10); // bottom
+        DecisionController idle(nw::ActionCommand{});
+        CHECK(simulation.tick(idle).ok());
+        CHECK_EQ(gravity_body(simulation, 0).y, 5);
+        CHECK_EQ(gravity_body(simulation, 1).y, 8);
+        CHECK_EQ(gravity_body(simulation, 2).y, 11);
+    }
+    {
+        Simulation simulation;
+        CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+        gravity_clear(simulation);
+        gravity_support_columns(simulation, 4, 13);
+        gravity_install(simulation, 0, 4, 4);
+        gravity_install(simulation, 1, 4, 7);
+        gravity_install(simulation, 2, 4, 10);
+        DecisionController idle(nw::ActionCommand{});
+        CHECK(simulation.tick(idle).ok());
+        CHECK_EQ(gravity_body(simulation, 0).y, 4);
+        CHECK_EQ(gravity_body(simulation, 1).y, 7);
+        CHECK_EQ(gravity_body(simulation, 2).y, 10);
+        CHECK(!gravity_supported(simulation, 0));
+        CHECK(!gravity_supported(simulation, 1));
+        CHECK(gravity_supported(simulation, 2));
+    }
+}
+
+TEST(gravity_falls_after_eat_removes_item_obstacle) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_install(simulation, 0, 4, 4);
+    nw::ItemId food{};
+    CHECK(simulation.spawn_item(make_test_item(), 5, 7, food).ok());
+    CHECK(!gravity_supported(simulation, 0));
+    DecisionController eat(nw::ActionCommand{nw::MoveDir::S,
+                                             nw::ActionKind::Eat});
+    CHECK(simulation.tick(eat).ok());
+    CHECK(simulation.item(food) == nullptr);
+    const nw::Body body = gravity_body(simulation, 0);
+    CHECK_EQ(body.x, 4);
+    CHECK_EQ(body.y, 5);
+    const nw::ActionExecutionDiagnostics action =
+        simulation.last_action_diagnostics(nw::OrganismId{0, 1});
+    CHECK(action.valid);
+    CHECK(action.command.action == nw::ActionKind::Eat);
+    CHECK(action.command.move == nw::MoveDir::S);
+    CHECK(!action.moved);
+    CHECK(action.ate);
+    const nw::GravityExecutionDiagnostics gravity =
+        simulation.last_gravity_diagnostics(nw::OrganismId{0, 1});
+    CHECK(gravity.valid && gravity.fell);
+
+    // If the item remains (quantity 2), it stays a physical obstacle.
+    Simulation still_blocked;
+    CHECK(Simulation::create(make_config(32, 64, 7), still_blocked).ok());
+    gravity_clear(still_blocked);
+    gravity_install(still_blocked, 0, 4, 4);
+    nw::ItemValue two_units = make_test_item();
+    two_units.quantity = 2;
+    nw::ItemId remaining{};
+    CHECK(still_blocked.spawn_item(two_units, 5, 7, remaining).ok());
+    CHECK(still_blocked.tick(eat).ok());
+    const nw::Body blocked_body = gravity_body(still_blocked, 0);
+    CHECK_EQ(blocked_body.y, 4);
+    CHECK(still_blocked.item(remaining) != nullptr);
+    CHECK(!still_blocked.last_gravity_diagnostics(nw::OrganismId{0, 1}).fell);
+}
+
+TEST(gravity_falls_after_plant_segment_disappears) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_install(simulation, 0, 4, 4);
+    nw::PlantId plant_id{};
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    const std::uint32_t anchor = static_cast<std::uint32_t>(
+        world.index_of(7, 7));
+    CHECK(simulation.spawn_plant(0, anchor, plant_id).ok());
+    // Reposition the valid 3-segment plant so the root is outside the body's
+    // 3x3 destination, the stem blocks its destination cell, and the leaf is
+    // elsewhere. A single Eat bite exhausts the stem, then update_flora
+    // removes the stemless plant and clears the overlay.
+    nw::Plant& plant = nw::SimulationTestAccess::plant_slot(
+        simulation, plant_id.slot);
+    CHECK_EQ(plant.segment_count, std::uint8_t{3});
+    for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+        nw::WorldTestAccess::set_overlay_ref(
+            world, plant.segments[i].cell_index, 0xFFFFU);
+    }
+    plant.segments[0] = nw::PlantSegment{
+        static_cast<std::uint32_t>(world.index_of(7, 7)),
+        nw::PlantSegmentKind::Root, 0, 0};
+    plant.segments[1] = nw::PlantSegment{
+        static_cast<std::uint32_t>(world.index_of(5, 7)),
+        nw::PlantSegmentKind::Stem, 0, 1};
+    plant.segments[2] = nw::PlantSegment{
+        static_cast<std::uint32_t>(world.index_of(8, 7)),
+        nw::PlantSegmentKind::Leaf, 0, 1};
+    plant.biomass_milli = 2;
+    for (std::uint8_t i = 0; i < plant.segment_count; ++i) {
+        nw::WorldTestAccess::set_overlay_ref(
+            world, plant.segments[i].cell_index,
+            static_cast<std::uint16_t>(
+                plant_id.slot * nw::kMaxPlantSegments + i));
+    }
+    CHECK(!gravity_supported(simulation, 0));
+    DecisionController eat(nw::ActionCommand{nw::MoveDir::S,
+                                             nw::ActionKind::Eat});
+    CHECK(simulation.tick(eat).ok());
+    CHECK(simulation.plant(plant_id) == nullptr);
+    const nw::Body body = gravity_body(simulation, 0);
+    CHECK_EQ(body.x, 4);
+    CHECK_EQ(body.y, 5);
+    CHECK(simulation.last_gravity_diagnostics(nw::OrganismId{0, 1}).fell);
+}
+
+TEST(gravity_dead_at_start_is_skipped) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_install(simulation, 0, 4, 4); // living
+    gravity_install(simulation, 1, 4, 7); // dead-at-start
+    nw::Organism* dead =
+        nw::SimulationTestAccess::organism_slot(simulation, 1);
+    CHECK(dead != nullptr);
+    if (dead != nullptr) {
+        dead->phys.alive = false;
+        dead->phys.health = 0;
+    }
+    DecisionController idle(nw::ActionCommand{});
+    CHECK(simulation.tick(idle).ok());
+    CHECK(simulation.organism(nw::OrganismId{1, 1}) == nullptr);
+    const nw::Body living = gravity_body(simulation, 0);
+    CHECK_EQ(living.x, 4);
+    CHECK_EQ(living.y, 4); // blocked by dead body during Gravity
+    CHECK(!gravity_supported(simulation, 0));
+    CHECK(!simulation.last_gravity_diagnostics(nw::OrganismId{0, 1}).fell);
+    CHECK(!simulation.last_gravity_diagnostics(nw::OrganismId{1, 1}).valid);
+    CHECK(simulation.tick(idle).ok());
+    const nw::Body after = gravity_body(simulation, 0);
+    CHECK_EQ(after.y, 5); // next tick after dead body removal
+}
+
+TEST(gravity_organism_dying_in_physiology_can_fall_before_removal) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_install(simulation, 0, 4, 4, 0, 0, 1);
+    DecisionController idle(nw::ActionCommand{});
+    CHECK(simulation.tick(idle).ok());
+    CHECK(simulation.organism(nw::OrganismId{0, 1}) == nullptr);
+    const nw::GravityExecutionDiagnostics gravity =
+        simulation.last_gravity_diagnostics(nw::OrganismId{0, 1});
+    CHECK(gravity.valid && gravity.fell);
+    CHECK(!simulation.world().body_at(4, 7, nullptr));
+    CHECK(!simulation.world().body_at(5, 7, nullptr));
+}
+
+TEST(gravity_deterministic_replay) {
+    Simulation first;
+    Simulation second;
+    CHECK(Simulation::create(make_config(32, 64, 7), first).ok());
+    CHECK(Simulation::create(make_config(32, 64, 7), second).ok());
+    gravity_clear(first);
+    gravity_clear(second);
+    gravity_install(first, 0, 4, 4);
+    gravity_install(second, 0, 4, 4);
+    DecisionController idle(nw::ActionCommand{});
+    for (int tick = 0; tick < 3; ++tick) {
+        CHECK(first.tick(idle).ok());
+        CHECK(second.tick(idle).ok());
+        CHECK_EQ(first.state_hash(), second.state_hash());
+        CHECK_EQ(gravity_body(first, 0).y, gravity_body(second, 0).y);
+    }
+    CHECK_EQ(gravity_body(first, 0).y, 7);
+}
+
+TEST(gravity_interaction_then_gravity_with_soil_stabilization) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_install(simulation, 0, 4, 4);
+    // Soil at (7,4) is initially held by Food at probe East (7,5). Eating the
+    // Food removes it, stabilize drops the Soil to the bottom, then Gravity
+    // lowers the body.
+    gravity_set_soil(simulation, 7, 4);
+    nw::ItemId food{};
+    CHECK(simulation.spawn_item(make_test_item(), 7, 5, food).ok());
+    DecisionController eat(nw::ActionCommand{nw::MoveDir::E,
+                                             nw::ActionKind::Eat});
+    CHECK(simulation.tick(eat).ok());
+    CHECK(simulation.item(food) == nullptr);
+    CHECK(simulation.world().cell(7, 4) == nw::CellType::Empty);
+    CHECK(simulation.world().cell(7, 63) == nw::CellType::Soil);
+    CHECK_EQ(gravity_body(simulation, 0).x, 4);
+    CHECK_EQ(gravity_body(simulation, 0).y, 5);
+}
+
+TEST(gravity_soil_stabilization_precedes_next_organism_check) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_install(simulation, 0, 4, 4); // lower
+    gravity_install(simulation, 1, 5, 1); // upper, horizontally overlapping
+    gravity_set_soil(simulation, 4, 3);   // rests on lower body top
+    DecisionController idle(nw::ActionCommand{});
+    CHECK(simulation.tick(idle).ok());
+    // Lower fell first; its top row vacated; Soil at (4,3) fell into (4,4)
+    // and is now supported by the fallen lower body.
+    CHECK_EQ(gravity_body(simulation, 0).x, 4);
+    CHECK_EQ(gravity_body(simulation, 0).y, 5);
+    CHECK(simulation.world().cell(4, 3) == nw::CellType::Empty);
+    CHECK(simulation.world().cell(4, 4) == nw::CellType::Soil);
+    // Upper was checked after lower's move+stabilization using live occupancy.
+    CHECK_EQ(gravity_body(simulation, 1).x, 5);
+    CHECK_EQ(gravity_body(simulation, 1).y, 2);
+    CHECK(simulation.last_gravity_diagnostics(nw::OrganismId{0, 1}).fell);
+    CHECK(simulation.last_gravity_diagnostics(nw::OrganismId{1, 1}).fell);
+}
+
+TEST(gravity_does_not_override_action_diagnostics) {
+    Simulation simulation;
+    CHECK(Simulation::create(make_config(32, 64, 7), simulation).ok());
+    gravity_clear(simulation);
+    gravity_install(simulation, 0, 4, 4);
+    gravity_set_soil(simulation, 6, 4); // blocks Move North
+    DecisionController north(nw::ActionCommand{nw::MoveDir::N,
+                                               nw::ActionKind::Move});
+    CHECK(simulation.tick(north).ok());
+    const nw::ActionExecutionDiagnostics action =
+        simulation.last_action_diagnostics(nw::OrganismId{0, 1});
+    CHECK(action.valid);
+    CHECK(action.command.action == nw::ActionKind::Move);
+    CHECK(action.command.move == nw::MoveDir::N);
+    CHECK(!action.moved); // Move was blocked; Gravity moved the body
+    CHECK(!action.ate && !action.picked && !action.dropped && !action.rested);
+    const nw::GravityExecutionDiagnostics gravity =
+        simulation.last_gravity_diagnostics(nw::OrganismId{0, 1});
+    CHECK(gravity.valid && gravity.fell);
+    CHECK_EQ(gravity_body(simulation, 0).y, 5);
+}
+
+TEST(gravity_does_not_change_energy_or_fatigue) {
+    Simulation supported;
+    Simulation falling;
+    CHECK(Simulation::create(make_config(32, 64, 7), supported).ok());
+    CHECK(Simulation::create(make_config(32, 64, 7), falling).ok());
+    gravity_clear(supported);
+    gravity_clear(falling);
+    gravity_support_columns(supported, 4, 31);
+    gravity_install(supported, 0, 4, 28, 50000, 500);
+    gravity_install(falling, 0, 4, 4, 50000, 500);
+    DecisionController idle(nw::ActionCommand{});
+    CHECK(supported.tick(idle).ok());
+    CHECK(falling.tick(idle).ok());
+    const nw::Organism* a =
+        nw::SimulationTestAccess::organism_slot(supported, 0);
+    const nw::Organism* b =
+        nw::SimulationTestAccess::organism_slot(falling, 0);
+    CHECK(a != nullptr);
+    CHECK(b != nullptr);
+    if (a != nullptr && b != nullptr) {
+        CHECK_EQ(a->phys.energy, b->phys.energy);
+        CHECK_EQ(a->phys.fatigue, b->phys.fatigue);
+        CHECK_EQ(a->phys.health, b->phys.health);
+        CHECK_EQ(a->phys.age_ticks, b->phys.age_ticks);
+    }
+    CHECK_EQ(gravity_body(supported, 0).y, 28);
+    CHECK_EQ(gravity_body(falling, 0).y, 5);
+    CHECK(supported.last_gravity_diagnostics(nw::OrganismId{0, 1}).valid);
+    CHECK(!supported.last_gravity_diagnostics(nw::OrganismId{0, 1}).fell);
+    CHECK(falling.last_gravity_diagnostics(nw::OrganismId{0, 1}).valid);
+    CHECK(falling.last_gravity_diagnostics(nw::OrganismId{0, 1}).fell);
 }

@@ -70,6 +70,11 @@ public:
     ActionExecutionDiagnostics action_diagnostics(OrganismId organism) const {
         return simulation().last_action_diagnostics(organism);
     }
+    // Read-only non-serialized Gravity result from the last completed tick.
+    // Separate from ActionCommand diagnostics; not part of Snapshot/hash.
+    GravityExecutionDiagnostics gravity_diagnostics(OrganismId organism) const {
+        return simulation().last_gravity_diagnostics(organism);
+    }
 
     bool initialized() const { return initialized_; }
     bool running() const { return running_; }

@@ -698,7 +698,7 @@ TEST(simulation_session_explicit_controller_respects_world_bounds) {
         CHECK(body != nullptr);
         if (body != nullptr) {
             CHECK_EQ(body->x, cave.x + cave.width - 3);
-            CHECK_EQ(body->y, cave.y);
+            CHECK_EQ(body->y, cave.y + cave.height - 3);
         }
     }
     CHECK(session.simulation().world().body_count() == std::size_t{1});
@@ -739,9 +739,10 @@ TEST(simulation_session_normal_tick_still_uses_neural_controller) {
         CHECK(after_body != nullptr);
         if (after_body != nullptr) {
             // This cave-spawn fixture is unsupported, so the production
-            // network emits no exploration Move.
+            // network emits no exploration Move; Gravity still lowers the
+            // body by one cell in the same tick.
             CHECK_EQ(after_body->x, before_x);
-            CHECK_EQ(after_body->y, before_y);
+            CHECK_EQ(after_body->y, before_y + 1);
         }
     }
     const nw::Network* network = session.network(id);
@@ -1635,4 +1636,71 @@ TEST(scene_setup_snapshot_restore_and_determinism) {
     CHECK_EQ(restored.simulation().tick_count(), 1u);
     CHECK(!restored.dig_cell(4, 31).ok());
     CHECK(!restored.move_soil(4, 31, 4, 30).ok());
+}
+
+
+TEST(gravity_snapshot_restore_mid_fall_continues_deterministically) {
+    namespace cs = nw::test::snapshot_v3_controller_support;
+    nw::SimulationSession source;
+    CHECK(nw::SimulationSession::create(make_setup_config(32, 64, 7), source)
+              .ok());
+    clear_setup_world(source);
+    const nw::Physiology initial = make_physiology();
+    nw::OrganismId id{};
+    CHECK(source.spawn_organism_at(initial, 4, 4, id).ok());
+    CHECK(source.tick().ok()); // Gravity: y 4 -> 5
+    CHECK(source.tick().ok()); // Gravity: y 5 -> 6
+    const nw::Organism* source_before = source.simulation().organism(id);
+    CHECK(source_before != nullptr);
+    if (source_before == nullptr) {
+        return;
+    }
+    const nw::Body* source_body_before =
+        source.simulation().world().body(source_before->body);
+    CHECK(source_body_before != nullptr);
+    if (source_body_before == nullptr) {
+        return;
+    }
+    CHECK_EQ(source_body_before->x, 4);
+    CHECK_EQ(source_body_before->y, 6);
+
+    std::vector<std::uint8_t> bytes;
+    CHECK(cs::write_full(source, bytes) == nw::SnapshotError::None);
+    nw::SimulationSession restored;
+    CHECK(cs::parse_full(bytes, restored) == nw::SnapshotError::None);
+    CHECK_EQ(restored.simulation_hash(), source.simulation_hash());
+    CHECK_EQ(restored.controller_hash(), source.controller_hash());
+    CHECK_EQ(restored.state_hash(), source.state_hash());
+    const nw::Body* restored_body_before =
+        restored.simulation().world().body(
+            restored.simulation().organism(id)->body);
+    CHECK(restored_body_before != nullptr);
+    if (restored_body_before == nullptr) {
+        return;
+    }
+    CHECK_EQ(restored_body_before->x, 4);
+    CHECK_EQ(restored_body_before->y, 6);
+
+    CHECK(source.tick().ok());    // Gravity: y 6 -> 7
+    CHECK(restored.tick().ok());  // same next Gravity phase
+    const nw::Body* source_body_after =
+        source.simulation().world().body(
+            source.simulation().organism(id)->body);
+    const nw::Body* restored_body_after =
+        restored.simulation().world().body(
+            restored.simulation().organism(id)->body);
+    CHECK(source_body_after != nullptr);
+    CHECK(restored_body_after != nullptr);
+    if (source_body_after == nullptr || restored_body_after == nullptr) {
+        return;
+    }
+    CHECK_EQ(source_body_after->x, 4);
+    CHECK_EQ(source_body_after->y, 7);
+    CHECK_EQ(restored_body_after->x, 4);
+    CHECK_EQ(restored_body_after->y, 7);
+    CHECK_EQ(source.state_hash(), restored.state_hash());
+    CHECK(source.simulation().last_gravity_diagnostics(id).valid);
+    CHECK(source.simulation().last_gravity_diagnostics(id).fell);
+    CHECK(restored.simulation().last_gravity_diagnostics(id).valid);
+    CHECK(restored.simulation().last_gravity_diagnostics(id).fell);
 }

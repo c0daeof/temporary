@@ -1,6 +1,6 @@
 # Stage 06 — Neural Behavior
 
-Status: **PLANNING ONLY — implementation has not started.**
+Status: **IN PROGRESS — Stage 06.2-F2 Organism Gravity implemented.**
 Roadmap revision: Stage 06 is now Neural Behavior; the previous Stage 06
 (Genetics and Reproduction) moved to Stage 07. Stages 08–11 keep their numbers.
 
@@ -211,9 +211,25 @@ the neural decision in the production result.
 10. **Scope boundary with Stage 07/08:** confirm Stage 06 stops before
     genetics/reproduction and before learning/memory.
 
-## 11. Implementation status
+## 11. Implementation status (planning baseline)
 
-**Stage 06 implementation has not started.** No production Core, public header,
-test, binary serialization format, snapshot v3, state hash, neural behavior,
-Viewer implementation or build architecture was modified by this planning
-revision.
+At the time of the initial roadmap-revision planning document, Stage 06
+implementation had not started. See §12 for current implementation progress.
+
+
+## 12. Implementation progress (Stage 06.2-F2)
+
+- Production schema-3 network factory ID 0 is implemented (94 neurons,
+  50 synapses); exploration Move and Eat channels and causal A/B evidence are
+  documented in production inference evidence and earlier phase reports under `evidence/stage-06/`.
+- Desktop production path uses the internal `NeuralController`; Demo Wander is
+  an explicit test-only source. D2 2D scene and D1 scene setup API are in place.
+- **Organism Gravity (Stage 06.2-F2)** is implemented in Core per the approved
+  Stage 06.2-F1 design: deterministic one-cell vertical fall, collision through
+  `World::can_place_body`/`World::move_body`, fixed-capacity insertion sort by
+  initial `body.y` descending then slot ascending, separate Gravity phase after
+  Flora Update and before Physiology, non-serialized Gravity diagnostics, and
+  unchanged Snapshot v3/hash/sensor schema. Details, test coverage and Viewer
+  captures are in `evidence/stage-06/phase-6.2-f2/REPORT.md`.
+- Stage 06.3/06.4/06.5/06.6 and final Windows runtime acceptance remain subject
+  to owner review and subsequent owner instructions.

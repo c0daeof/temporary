@@ -356,7 +356,7 @@ TEST(pickup_and_drop_keep_freshness_but_add_one_decay_each_tick) {
     CHECK(run_tick(simulation, make_command(MoveDir::S, ActionKind::Drop)).ok());
     CHECK(!simulation.world().item_is_carried(food));
     ItemId ground{};
-    CHECK(simulation.world().item_at(6, 8, &ground));
+    CHECK(simulation.world().item_at(6, 9, &ground));
     CHECK_EQ(ground.slot, food.slot);
     CHECK_EQ(ground.generation, food.generation);
     CHECK_EQ(simulation.item(food)->value.freshness, std::uint16_t{800});
@@ -457,6 +457,13 @@ TEST(rest_does_not_move_or_charge_move_costs) {
     CHECK(Simulation::create(make_config(), simulation).ok());
     clear_world(simulation);
     const OrganismId id = install(simulation, 0, 5, 5, 50000, 5000);
+    for (int y = 8; y < static_cast<int>(simulation.world().height()); ++y) {
+        for (int x = 5; x <= 7; ++x) {
+            CHECK(nw::WorldTestAccess::set_cell(
+                nw::SimulationTestAccess::world_mut(simulation), x, y,
+                CellType::Soil));
+        }
+    }
     const ItemId load =
         give_carried_item(simulation, id, make_material(1, 1000), 20, 20);
 
@@ -765,6 +772,13 @@ TEST(decay_updates_sensors_and_neural_freshness_channels) {
     CHECK(Simulation::create(make_config(), simulation).ok());
     clear_world(simulation);
     const OrganismId id = install(simulation, 0, 5, 5);
+    for (int y = 8; y < static_cast<int>(simulation.world().height()); ++y) {
+        for (int x = 5; x <= 7; ++x) {
+            CHECK(nw::WorldTestAccess::set_cell(
+                nw::SimulationTestAccess::world_mut(simulation), x, y,
+                CellType::Soil));
+        }
+    }
     ItemId food{};
     CHECK(simulation.spawn_item(make_food(1, 100, 50, 1000, 100), 8, 6, food)
               .ok());

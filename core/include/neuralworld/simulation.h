@@ -29,6 +29,13 @@ struct ActionExecutionDiagnostics {
     bool rested = false;
 };
 
+// Read-only diagnostics for the last completed Gravity phase of one organism.
+// Non-serialized, not part of any state hash, and not an ActionCommand result.
+struct GravityExecutionDiagnostics {
+    bool valid = false;
+    bool fell = false;
+};
+
 // Owns the physical world and a fixed-capacity biological registry. Simulation
 // is the only bridge between World and organisms; it never exposes a mutable
 // World reference. tick(Controller&) runs the full deterministic lifecycle;
@@ -65,6 +72,10 @@ public:
     // outcome for this exact organism id; invalid after create/reset, after a
     // failed tick, or for an organism that did not participate in the last tick.
     ActionExecutionDiagnostics last_action_diagnostics(
+        OrganismId id) const noexcept;
+    // Returns the last completed tick's Gravity result for this exact organism
+    // id (valid for living Active organisms that participated in Gravity).
+    GravityExecutionDiagnostics last_gravity_diagnostics(
         OrganismId id) const noexcept;
     const Plant* plant(PlantId id) const;
     bool plant_id_at_slot(std::uint32_t slot, PlantId& out) const;
@@ -127,10 +138,17 @@ private:
         ActionExecutionDiagnostics result{};
     };
 
+    struct GravityDiagnosticSlot {
+        OrganismId organism{};
+        GravityExecutionDiagnostics result{};
+    };
+
     World world_{};
     std::array<OrganismSlot, nw::kMaxOrganisms> organism_slots_{};
     std::array<ActionDiagnosticSlot, nw::kMaxOrganisms>
         action_diagnostics_{};
+    std::array<GravityDiagnosticSlot, nw::kMaxOrganisms>
+        gravity_diagnostics_{};
     std::array<Plant, nw::kMaxPlants> plant_slots_{};
     std::uint32_t active_organisms_ = 0;
     std::uint32_t active_plants_ = 0;
@@ -154,6 +172,7 @@ private:
     bool plant_overlay_is_pristine() const noexcept;
     std::uint64_t state_hash_v3() const noexcept;
     Status update_flora(const Environment& environment);
+    Status gravity_phase();
     Status validate_plants();
     Status install_plant_overlay(std::uint32_t slot, const Plant& plant);
     void clear_plant_overlay(std::uint32_t slot, const Plant& plant) noexcept;
