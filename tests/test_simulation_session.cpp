@@ -1704,3 +1704,929 @@ TEST(gravity_snapshot_restore_mid_fall_continues_deterministically) {
     CHECK(restored.simulation().last_gravity_diagnostics(id).valid);
     CHECK(restored.simulation().last_gravity_diagnostics(id).fell);
 }
+
+namespace {
+
+using B1Outputs = std::array<nw::NeuralValue, nw::kNeuralOutputChannels>;
+
+constexpr B1Outputs kExploreEastOutputs{{
+    1, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}};
+constexpr B1Outputs kExploreWestOutputs{{
+    1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}};
+constexpr B1Outputs kExploreNorthOutputs{{
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
+constexpr B1Outputs kAllZeroOutputs{{
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
+constexpr B1Outputs kFoodNorthOutputs{{
+    152, 0, 3, 0, 0, 0, 2, 0, 0, 0, 128, 0, 0, 0}};
+constexpr B1Outputs kFoodEastOutputs{{
+    1, 0, 160, 0, 0, 0, 2, 0, 0, 0, 128, 0, 0, 0}};
+constexpr B1Outputs kFoodSouthNoSupportOutputs{{
+    0, 0, 0, 0, 140, 0, 0, 0, 0, 0, 128, 0, 0, 0}};
+constexpr B1Outputs kPlantNeFullOutputs{{
+    1, 256, 3, 0, 0, 0, 2, 0, 0, 0, 128, 0, 0, 0}};
+constexpr B1Outputs kPlantNeSecondBiteOutputs{{
+    1, 256, 3, 0, 0, 0, 2, 0, 0, 0, 123, 0, 0, 0}};
+constexpr B1Outputs kRootOnlyNorthOutputs{{
+    0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}};
+
+bool b1_create_session(nw::SimulationSession& session, std::uint64_t seed) {
+    return nw::SimulationSession::create(make_setup_config(32, 16, seed),
+                                         session)
+        .ok();
+}
+
+void b1_prepare_floor_scene(nw::SimulationSession& session,
+                            std::uint64_t seed) {
+    CHECK(b1_create_session(session, seed));
+    clear_setup_world(session);
+    const nw::World& world = session.simulation().world();
+    for (int y = 11; y < static_cast<int>(world.height()); ++y) {
+        for (int x = 0; x < static_cast<int>(world.width()); ++x) {
+            set_setup_cell(session, x, y, nw::CellType::Soil);
+        }
+    }
+}
+
+void b1_prepare_platform_scene(nw::SimulationSession& session,
+                               std::uint64_t seed, int platform_x,
+                               int platform_width) {
+    CHECK(b1_create_session(session, seed));
+    clear_setup_world(session);
+    const nw::World& world = session.simulation().world();
+    for (int y = 11; y < static_cast<int>(world.height()); ++y) {
+        for (int x = platform_x; x < platform_x + platform_width; ++x) {
+            set_setup_cell(session, x, y, nw::CellType::Soil);
+        }
+    }
+}
+
+nw::OrganismId b1_spawn_organism(nw::SimulationSession& session, int x = 8,
+                                 int y = 8) {
+    nw::OrganismId id{};
+    CHECK(session.spawn_organism_at(make_physiology(), x, y, id).ok());
+    CHECK_EQ(id.slot, 0u);
+    CHECK_EQ(id.generation, 1u);
+    return id;
+}
+
+void b1_set_soil(nw::SimulationSession& session, int x, int y) {
+    set_setup_cell(session, x, y, nw::CellType::Soil);
+}
+
+nw::ItemValue b1_food(std::uint16_t quantity = 1,
+                      nw::Milli unit_nutrition = 1000,
+                      std::uint16_t freshness = 1000) {
+    nw::ItemValue value{};
+    value.category = nw::ItemCategory::Food;
+    value.kind = nw::ItemKind::TestFood;
+    value.quantity = quantity;
+    value.unit_mass = 1;
+    value.unit_nutrition = unit_nutrition;
+    value.freshness = freshness;
+    value.decay_per_tick = 0;
+    return value;
+}
+
+void b1_expect_outputs(const nw::SimulationSession& session,
+                       nw::OrganismId id, const B1Outputs& expected) {
+    const nw::Network* network = session.network(id);
+    CHECK(network != nullptr);
+    if (network == nullptr) {
+        return;
+    }
+    B1Outputs actual{};
+    for (std::uint16_t slot = 0; slot < nw::kMaxNeuronsPerNetwork; ++slot) {
+        const nw::Neuron* neuron = network->neuron_at_slot(slot);
+        if (neuron == nullptr || neuron->kind != nw::NeuronKind::Output ||
+            neuron->channel >= nw::kNeuralOutputChannels) {
+            continue;
+        }
+        actual[neuron->channel] = neuron->output_q8_8;
+    }
+    for (std::size_t channel = 0; channel < expected.size(); ++channel) {
+        CHECK_EQ(actual[channel], expected[channel]);
+    }
+}
+
+void b1_expect_action(const nw::SimulationSession& session,
+                      nw::OrganismId id, nw::ActionKind action,
+                      nw::MoveDir move, bool moved, bool ate) {
+    const nw::ActionExecutionDiagnostics diagnostics =
+        session.simulation().last_action_diagnostics(id);
+    CHECK(diagnostics.valid);
+    CHECK(diagnostics.command.action == action);
+    CHECK(diagnostics.command.move == move);
+    CHECK_EQ(diagnostics.moved, moved);
+    CHECK_EQ(diagnostics.ate, ate);
+    CHECK(!diagnostics.picked);
+    CHECK(!diagnostics.dropped);
+    CHECK(!diagnostics.rested);
+}
+
+void b1_expect_gravity(const nw::SimulationSession& session,
+                       nw::OrganismId id, bool fell) {
+    const nw::GravityExecutionDiagnostics diagnostics =
+        session.simulation().last_gravity_diagnostics(id);
+    CHECK(diagnostics.valid);
+    CHECK_EQ(diagnostics.fell, fell);
+}
+
+void b1_expect_body(const nw::SimulationSession& session,
+                    nw::OrganismId id, int x, int y) {
+    const nw::Organism* organism = session.simulation().organism(id);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return;
+    }
+    const nw::Body* body = session.simulation().world().body(organism->body);
+    CHECK(body != nullptr);
+    if (body == nullptr) {
+        return;
+    }
+    CHECK_EQ(body->x, x);
+    CHECK_EQ(body->y, y);
+    CHECK_EQ(body->width, 3);
+    CHECK_EQ(body->height, 3);
+}
+
+void b1_expect_phys(const nw::SimulationSession& session, nw::OrganismId id,
+                    nw::Milli energy, nw::Milli fatigue, nw::Milli health,
+                    std::uint64_t age, std::uint32_t counter,
+                    nw::MoveDir intent) {
+    const nw::Organism* organism = session.simulation().organism(id);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return;
+    }
+    CHECK(organism->phys.alive);
+    CHECK_EQ(organism->phys.energy, energy);
+    CHECK_EQ(organism->phys.fatigue, fatigue);
+    CHECK_EQ(organism->phys.health, health);
+    CHECK_EQ(organism->phys.age_ticks, age);
+    CHECK_EQ(organism->uniform_attempt_counter, counter);
+    CHECK(organism->intent == intent);
+}
+
+bool b1_supported(const nw::SimulationSession& session, nw::OrganismId id) {
+    const nw::Organism* organism = session.simulation().organism(id);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return false;
+    }
+    nw::Sensors sensors{};
+    CHECK(nw::gather_sensors(session.simulation(), *organism, sensors,
+                             session.simulation().physiology_tuning()));
+    return sensors.supported != 0;
+}
+
+void b1_check_same_observable_state(const nw::SimulationSession& a,
+                                    const nw::SimulationSession& b,
+                                    nw::OrganismId id,
+                                    bool compare_diagnostics = true) {
+    CHECK_EQ(a.simulation().tick_count(), b.simulation().tick_count());
+    CHECK_EQ(a.simulation_hash(), b.simulation_hash());
+    CHECK_EQ(a.controller_hash(), b.controller_hash());
+    CHECK_EQ(a.state_hash(), b.state_hash());
+    CHECK_EQ(nw::snapshot_v3_internal::session_state_hash_v3(a),
+             nw::snapshot_v3_internal::session_state_hash_v3(b));
+    CHECK_EQ(a.simulation().world().state_hash(),
+             b.simulation().world().state_hash());
+
+    const nw::Organism* oa = a.simulation().organism(id);
+    const nw::Organism* ob = b.simulation().organism(id);
+    CHECK(oa != nullptr);
+    CHECK(ob != nullptr);
+    if (oa == nullptr || ob == nullptr) {
+        return;
+    }
+    CHECK_EQ(oa->phys.energy, ob->phys.energy);
+    CHECK_EQ(oa->phys.max_energy, ob->phys.max_energy);
+    CHECK_EQ(oa->phys.health, ob->phys.health);
+    CHECK_EQ(oa->phys.max_health, ob->phys.max_health);
+    CHECK_EQ(oa->phys.fatigue, ob->phys.fatigue);
+    CHECK_EQ(oa->phys.max_fatigue, ob->phys.max_fatigue);
+    CHECK_EQ(oa->phys.age_ticks, ob->phys.age_ticks);
+    CHECK_EQ(oa->phys.alive, ob->phys.alive);
+    CHECK_EQ(oa->uniform_attempt_counter, ob->uniform_attempt_counter);
+    CHECK(oa->intent == ob->intent);
+
+    const nw::Body* ba = a.simulation().world().body(oa->body);
+    const nw::Body* bb = b.simulation().world().body(ob->body);
+    CHECK(ba != nullptr);
+    CHECK(bb != nullptr);
+    if (ba != nullptr && bb != nullptr) {
+        CHECK_EQ(ba->x, bb->x);
+        CHECK_EQ(ba->y, bb->y);
+        CHECK_EQ(ba->width, bb->width);
+        CHECK_EQ(ba->height, bb->height);
+    }
+
+    if (!compare_diagnostics) {
+        return;
+    }
+    const nw::ActionExecutionDiagnostics da =
+        a.simulation().last_action_diagnostics(id);
+    const nw::ActionExecutionDiagnostics db =
+        b.simulation().last_action_diagnostics(id);
+    CHECK_EQ(da.valid, db.valid);
+    CHECK_EQ(da.command.action, db.command.action);
+    CHECK_EQ(da.command.move, db.command.move);
+    CHECK_EQ(da.moved, db.moved);
+    CHECK_EQ(da.ate, db.ate);
+    CHECK_EQ(da.picked, db.picked);
+    CHECK_EQ(da.dropped, db.dropped);
+    CHECK_EQ(da.rested, db.rested);
+
+    const nw::GravityExecutionDiagnostics ga =
+        a.simulation().last_gravity_diagnostics(id);
+    const nw::GravityExecutionDiagnostics gb =
+        b.simulation().last_gravity_diagnostics(id);
+    CHECK_EQ(ga.valid, gb.valid);
+    CHECK_EQ(ga.fell, gb.fell);
+}
+
+} // namespace
+
+TEST(b1_exploration_open_fields_moves_east_and_mutates_world) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 101);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    CHECK(b1_supported(session, id));
+
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kExploreEastOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::E, true,
+                     false);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 9, 8);
+    b1_expect_phys(session, id, 79970, 100, 100000, 1, 0, nw::MoveDir::E);
+    CHECK(b1_supported(session, id));
+    CHECK(!session.simulation().world().body_at(8, 8, nullptr));
+    CHECK(session.simulation().world().body_at(10, 8, nullptr));
+    CHECK(session.simulation().world().body_at(11, 8, nullptr));
+    CHECK(session.simulation().world().cell(11, 8) == nw::CellType::Empty);
+}
+
+TEST(b1_exploration_e_blocked_falls_back_to_west) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 102);
+    b1_set_soil(session, 11, 9);
+    b1_set_soil(session, 11, 10);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    CHECK(b1_supported(session, id));
+
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kExploreWestOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::W, true,
+                     false);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 7, 8);
+    b1_expect_phys(session, id, 79970, 100, 100000, 1, 0, nw::MoveDir::W);
+    CHECK(session.simulation().world().body_at(7, 8, nullptr));
+    CHECK(!session.simulation().world().body_at(10, 8, nullptr));
+}
+
+TEST(b1_exploration_e_w_blocked_moves_north_and_gravity_cancels_position) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 103);
+    b1_set_soil(session, 11, 9);
+    b1_set_soil(session, 11, 10);
+    b1_set_soil(session, 7, 9);
+    b1_set_soil(session, 7, 10);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    CHECK(b1_supported(session, id));
+
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kExploreNorthOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::N, true,
+                     false);
+    b1_expect_gravity(session, id, true);
+    b1_expect_body(session, id, 8, 8);
+    b1_expect_phys(session, id, 79970, 100, 100000, 1, 0, nw::MoveDir::N);
+    CHECK(b1_supported(session, id));
+}
+
+TEST(b1_exploration_all_preferred_blocked_is_move_none) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 104);
+    b1_set_soil(session, 11, 9);
+    b1_set_soil(session, 11, 10);
+    b1_set_soil(session, 7, 9);
+    b1_set_soil(session, 7, 10);
+    b1_set_soil(session, 9, 7);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    CHECK(b1_supported(session, id));
+
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kAllZeroOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::None,
+                     false, false);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 8, 8);
+    b1_expect_phys(session, id, 79990, 0, 100000, 1, 0, nw::MoveDir::None);
+    CHECK(b1_supported(session, id));
+}
+
+TEST(b1_food_north_eat_removes_single_item) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 111);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    nw::ItemId food{};
+    CHECK(session.spawn_item(b1_food(1), 9, 7, food).ok());
+    CHECK(b1_supported(session, id));
+
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kFoodNorthOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::N, false,
+                     true);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 8, 8);
+    b1_expect_phys(session, id, 80990, 0, 100000, 1, 1, nw::MoveDir::None);
+    CHECK(session.simulation().item(food) == nullptr);
+    CHECK_EQ(session.simulation().world().item_count(), std::size_t{0});
+    CHECK(session.simulation().world().item_at(9, 7, nullptr) == false);
+    CHECK(b1_supported(session, id));
+}
+
+TEST(b1_food_east_eat_removes_single_item) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 112);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    nw::ItemId food{};
+    CHECK(session.spawn_item(b1_food(1), 11, 9, food).ok());
+
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kFoodEastOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::E, false,
+                     true);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 8, 8);
+    b1_expect_phys(session, id, 80990, 0, 100000, 1, 1, nw::MoveDir::None);
+    CHECK(session.simulation().item(food) == nullptr);
+    CHECK_EQ(session.simulation().world().item_count(), std::size_t{0});
+    CHECK(session.simulation().world().item_at(11, 9, nullptr) == false);
+    CHECK(b1_supported(session, id));
+}
+
+TEST(b1_food_quantity_three_repeats_eat_then_resumes_exploration) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 113);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    nw::ItemId food{};
+    CHECK(session.spawn_item(b1_food(3), 9, 7, food).ok());
+
+    const std::array<nw::Milli, 4> expected_energy{{80990, 81980, 82970, 82940}};
+    const std::array<std::uint32_t, 4> expected_counter{{1, 2, 3, 3}};
+    const std::array<std::uint16_t, 3> expected_quantity{{2, 1, 0}};
+
+    for (int tick = 0; tick < 3; ++tick) {
+        CHECK(session.tick().ok());
+        b1_expect_outputs(session, id, kFoodNorthOutputs);
+        b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::N,
+                         false, true);
+        b1_expect_gravity(session, id, false);
+        b1_expect_body(session, id, 8, 8);
+        b1_expect_phys(session, id, expected_energy[static_cast<std::size_t>(tick)],
+                       0, 100000, static_cast<std::uint64_t>(tick) + 1,
+                       expected_counter[static_cast<std::size_t>(tick)],
+                       nw::MoveDir::None);
+        if (expected_quantity[static_cast<std::size_t>(tick)] == 0) {
+            CHECK(session.simulation().item(food) == nullptr);
+            CHECK_EQ(session.simulation().world().item_count(), std::size_t{0});
+        } else {
+            const nw::Item* item = session.simulation().item(food);
+            CHECK(item != nullptr);
+            if (item != nullptr) {
+                CHECK_EQ(item->value.quantity,
+                         expected_quantity[static_cast<std::size_t>(tick)]);
+                CHECK_EQ(item->x, 9);
+                CHECK_EQ(item->y, 7);
+            }
+            CHECK(session.simulation().world().item_at(9, 7, nullptr));
+        }
+    }
+
+    // Next tick after the last Food is gone: sensors no longer select Eat;
+    // the network falls back to exploration Move E.
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kExploreEastOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::E, true,
+                     false);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 9, 8);
+    b1_expect_phys(session, id, expected_energy[3], 100, 100000, 4, 3,
+                   nw::MoveDir::E);
+    CHECK(session.simulation().item(food) == nullptr);
+    CHECK(b1_supported(session, id));
+}
+
+TEST(b1_food_absent_does_not_eat_or_increment_counter) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 114);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    CHECK_EQ(session.simulation().world().item_count(), std::size_t{0});
+
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kExploreEastOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::E, true,
+                     false);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 9, 8);
+    b1_expect_phys(session, id, 79970, 100, 100000, 1, 0, nw::MoveDir::E);
+}
+
+TEST(b1_food_eat_then_gravity_moves_body) {
+    nw::SimulationSession session;
+    CHECK(b1_create_session(session, 115));
+    clear_setup_world(session);
+    const nw::OrganismId id = b1_spawn_organism(session, 8, 4);
+    nw::ItemId food{};
+    CHECK(session.spawn_item(b1_food(1), 9, 7, food).ok());
+    CHECK(!b1_supported(session, id));
+
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kFoodSouthNoSupportOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::S, false,
+                     true);
+    b1_expect_gravity(session, id, true);
+    b1_expect_body(session, id, 8, 5);
+    b1_expect_phys(session, id, 80990, 0, 100000, 1, 1, nw::MoveDir::None);
+    CHECK(session.simulation().item(food) == nullptr);
+    CHECK_EQ(session.simulation().world().item_count(), std::size_t{0});
+    CHECK(session.simulation().world().body_at(8, 5, nullptr));
+}
+
+TEST(b1_plant_edible_probe_eat_changes_biomass_tissue_energy_and_repeats) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 121);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    nw::World& world = nw::SimulationTestAccess::world_mut(
+        nw::SimulationSessionTestAccess::simulation(session));
+    nw::PlantId plant_id{};
+    const std::uint32_t anchor = static_cast<std::uint32_t>(
+        world.index_of(12, 8));
+    CHECK(session.spawn_plant(0, anchor, plant_id).ok());
+
+    const nw::Plant* initial_plant = session.simulation().plant(plant_id);
+    CHECK(initial_plant != nullptr);
+    if (initial_plant == nullptr) {
+        return;
+    }
+    CHECK_EQ(initial_plant->segment_count, std::uint8_t{3});
+    auto segment_xy = [&world](const nw::PlantSegment& segment) {
+        int x = 0;
+        int y = 0;
+        world.coords_of(segment.cell_index, x, y);
+        return std::pair<int, int>{x, y};
+    };
+    const std::pair<int, int> root_xy =
+        segment_xy(initial_plant->segments[0]);
+    const std::pair<int, int> stem_xy =
+        segment_xy(initial_plant->segments[1]);
+    const std::pair<int, int> leaf_xy =
+        segment_xy(initial_plant->segments[2]);
+    CHECK_EQ(root_xy.first, 12);
+    CHECK_EQ(root_xy.second, 8);
+    CHECK_EQ(stem_xy.first, 11);
+    CHECK_EQ(stem_xy.second, 7);
+    CHECK_EQ(leaf_xy.first, 10);
+    CHECK_EQ(leaf_xy.second, 6);
+    CHECK_EQ(initial_plant->segments[0].remaining_tissue_milli,
+             std::uint16_t{0});
+    CHECK_EQ(initial_plant->segments[1].remaining_tissue_milli,
+             std::uint16_t{6000});
+    CHECK_EQ(initial_plant->segments[2].remaining_tissue_milli,
+             std::uint16_t{6000});
+    CHECK_EQ(initial_plant->biomass_milli, 12000);
+    CHECK(world.flora_ref(12, 8) != 0xFFFFU);
+    CHECK(world.flora_ref(11, 7) != 0xFFFFU);
+    CHECK(world.flora_ref(10, 6) != 0xFFFFU);
+
+    nw::Sensors sensors{};
+    const nw::Organism* organism = session.simulation().organism(id);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return;
+    }
+    CHECK(nw::gather_sensors(session.simulation(), *organism, sensors,
+                             session.simulation().physiology_tuning()));
+    CHECK_EQ(sensors.plant_present[1], std::uint8_t{1}); // NE
+    CHECK_EQ(sensors.plant_edible[1], std::uint8_t{255});
+
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kPlantNeFullOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::NE, false,
+                     true);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 8, 8);
+    b1_expect_phys(session, id, 80615, 0, 100000, 1, 1, nw::MoveDir::None);
+    CHECK_EQ(session.simulation().world().item_count(), std::size_t{0});
+    const nw::Plant* plant_after_one = session.simulation().plant(plant_id);
+    CHECK(plant_after_one != nullptr);
+    if (plant_after_one != nullptr) {
+        CHECK_EQ(plant_after_one->biomass_milli, 11750);
+        CHECK_EQ(plant_after_one->segments[0].remaining_tissue_milli,
+                 std::uint16_t{0});
+        CHECK_EQ(plant_after_one->segments[1].remaining_tissue_milli,
+                 std::uint16_t{5750});
+        CHECK_EQ(plant_after_one->segments[2].remaining_tissue_milli,
+                 std::uint16_t{6000});
+    }
+    CHECK(world.flora_ref(12, 8) != 0xFFFFU);
+    CHECK(world.flora_ref(11, 7) != 0xFFFFU);
+    CHECK(world.flora_ref(10, 6) != 0xFFFFU);
+
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kPlantNeSecondBiteOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::NE, false,
+                     true);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 8, 8);
+    b1_expect_phys(session, id, 81230, 0, 100000, 2, 2, nw::MoveDir::None);
+    const nw::Plant* plant_after_two = session.simulation().plant(plant_id);
+    CHECK(plant_after_two != nullptr);
+    if (plant_after_two != nullptr) {
+        CHECK_EQ(plant_after_two->biomass_milli, 11500);
+        CHECK_EQ(plant_after_two->segments[1].remaining_tissue_milli,
+                 std::uint16_t{5750});
+        CHECK_EQ(plant_after_two->segments[2].remaining_tissue_milli,
+                 std::uint16_t{5750});
+    }
+    CHECK(world.flora_ref(12, 8) != 0xFFFFU);
+    CHECK(world.flora_ref(11, 7) != 0xFFFFU);
+    CHECK(world.flora_ref(10, 6) != 0xFFFFU);
+}
+
+TEST(b1_plant_full_depletion_removes_overlay_and_resumes_exploration) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 122);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    nw::World& world = nw::SimulationTestAccess::world_mut(
+        nw::SimulationSessionTestAccess::simulation(session));
+    nw::PlantId plant_id{};
+    const std::uint32_t anchor = static_cast<std::uint32_t>(
+        world.index_of(12, 8));
+    CHECK(session.spawn_plant(0, anchor, plant_id).ok());
+
+    int eat_ticks = 0;
+    while (session.simulation().plant(plant_id) != nullptr && eat_ticks < 100) {
+        CHECK(session.tick().ok());
+        ++eat_ticks;
+        const nw::Organism* organism = session.simulation().organism(id);
+        CHECK(organism != nullptr);
+        if (organism == nullptr) {
+            return;
+        }
+        CHECK_EQ(organism->uniform_attempt_counter,
+                 static_cast<std::uint32_t>(eat_ticks));
+        const nw::ActionExecutionDiagnostics action =
+            session.simulation().last_action_diagnostics(id);
+        CHECK(action.valid);
+        CHECK(action.command.action == nw::ActionKind::Eat);
+        CHECK(action.command.move == nw::MoveDir::NE);
+        CHECK(!action.moved);
+        CHECK(action.ate);
+        b1_expect_gravity(session, id, false);
+        b1_expect_body(session, id, 8, 8);
+    }
+    CHECK_EQ(eat_ticks, 47);
+    CHECK(session.simulation().plant(plant_id) == nullptr);
+    CHECK_EQ(world.flora_ref(12, 8), std::uint16_t{0xFFFFU});
+    CHECK_EQ(world.flora_ref(11, 7), std::uint16_t{0xFFFFU});
+    CHECK_EQ(world.flora_ref(10, 6), std::uint16_t{0xFFFFU});
+    b1_expect_phys(session, id, 99990, 0, 100000, 47, 47,
+                   nw::MoveDir::None);
+
+    // Once the Plant is gone, the next Sense selects exploration Move E.
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kExploreEastOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::E, true,
+                     false);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 9, 8);
+    b1_expect_phys(session, id, 99960, 100, 100000, 48, 47,
+                   nw::MoveDir::E);
+}
+
+TEST(b1_plant_root_only_probe_is_not_edible) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 123);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    nw::World& world = nw::SimulationTestAccess::world_mut(
+        nw::SimulationSessionTestAccess::simulation(session));
+    nw::PlantId plant_id{};
+    const std::uint32_t anchor = static_cast<std::uint32_t>(
+        world.index_of(9, 7));
+    CHECK(session.spawn_plant(0, anchor, plant_id).ok());
+
+    const nw::Plant* plant = session.simulation().plant(plant_id);
+    CHECK(plant != nullptr);
+    if (plant == nullptr) {
+        return;
+    }
+    CHECK_EQ(plant->segment_count, std::uint8_t{3});
+    int root_x = 0;
+    int root_y = 0;
+    world.coords_of(plant->segments[0].cell_index, root_x, root_y);
+    CHECK_EQ(root_x, 9);
+    CHECK_EQ(root_y, 7);
+    CHECK(plant->segments[0].kind == nw::PlantSegmentKind::Root);
+    CHECK_EQ(plant->biomass_milli, 12000);
+
+    const nw::Organism* organism = session.simulation().organism(id);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return;
+    }
+    nw::Sensors sensors{};
+    CHECK(nw::gather_sensors(session.simulation(), *organism, sensors,
+                             session.simulation().physiology_tuning()));
+    CHECK_EQ(sensors.plant_present[0], std::uint8_t{1}); // N probe is Root
+    CHECK_EQ(sensors.plant_edible[0], std::uint8_t{0});
+
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kRootOnlyNorthOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::E, true,
+                     false);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 9, 8);
+    b1_expect_phys(session, id, 79970, 100, 100000, 1, 0, nw::MoveDir::E);
+    const nw::Plant* after = session.simulation().plant(plant_id);
+    CHECK(after != nullptr);
+    if (after != nullptr) {
+        CHECK_EQ(after->biomass_milli, 12000);
+        CHECK_EQ(after->segments[1].remaining_tissue_milli,
+                 std::uint16_t{6000});
+        CHECK_EQ(after->segments[2].remaining_tissue_milli,
+                 std::uint16_t{6000});
+    }
+    CHECK(world.flora_ref(9, 7) != 0xFFFFU);
+}
+
+TEST(b1_gravity_supported_floor_explores_east_over_three_ticks) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 131);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    const std::array<nw::Milli, 3> expected_energy{{79970, 79940, 79910}};
+    const std::array<nw::Milli, 3> expected_fatigue{{100, 200, 300}};
+    for (int tick = 0; tick < 3; ++tick) {
+        CHECK(b1_supported(session, id));
+        CHECK(session.tick().ok());
+        b1_expect_outputs(session, id, kExploreEastOutputs);
+        b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::E,
+                         true, false);
+        b1_expect_gravity(session, id, false);
+        b1_expect_body(session, id, 9 + tick, 8);
+        b1_expect_phys(
+            session, id, expected_energy[static_cast<std::size_t>(tick)],
+            expected_fatigue[static_cast<std::size_t>(tick)], 100000,
+            static_cast<std::uint64_t>(tick) + 1, 0, nw::MoveDir::E);
+        CHECK(b1_supported(session, id));
+    }
+}
+
+TEST(b1_gravity_horizontal_move_loses_support_and_partial_soil_blocks_fall) {
+    nw::SimulationSession session;
+    b1_prepare_platform_scene(session, 132, 8, 3);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    CHECK(b1_supported(session, id));
+
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kExploreEastOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::E, true,
+                     false);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 9, 8);
+    b1_expect_phys(session, id, 79970, 100, 100000, 1, 0, nw::MoveDir::E);
+    CHECK(!b1_supported(session, id));
+
+    // Supported became 0 after the horizontal Move, but the remaining Soil
+    // under the shared columns blocks the Gravity candidate; the network now
+    // emits no exploration action and stays at the overhang.
+    for (int tick = 2; tick <= 3; ++tick) {
+        CHECK(session.tick().ok());
+        b1_expect_outputs(session, id, kAllZeroOutputs);
+        b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::None,
+                         false, false);
+        b1_expect_gravity(session, id, false);
+        b1_expect_body(session, id, 9, 8);
+        b1_expect_phys(session, id, tick == 2 ? 79960 : 79950,
+                       tick == 2 ? 90 : 80, 100000,
+                       static_cast<std::uint64_t>(tick), 0, nw::MoveDir::None);
+        CHECK(!b1_supported(session, id));
+    }
+}
+
+TEST(b1_gravity_north_move_is_cancelled_by_fall_for_three_ticks) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 133);
+    b1_set_soil(session, 11, 9);
+    b1_set_soil(session, 11, 10);
+    b1_set_soil(session, 7, 9);
+    b1_set_soil(session, 7, 10);
+    const nw::OrganismId id = b1_spawn_organism(session);
+    const std::array<nw::Milli, 3> expected_energy{{79970, 79940, 79910}};
+    const std::array<nw::Milli, 3> expected_fatigue{{100, 200, 300}};
+    for (int tick = 0; tick < 3; ++tick) {
+        b1_expect_body(session, id, 8, 8);
+        CHECK(session.tick().ok());
+        b1_expect_outputs(session, id, kExploreNorthOutputs);
+        b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::N,
+                         true, false);
+        b1_expect_gravity(session, id, true);
+        b1_expect_body(session, id, 8, 8);
+        b1_expect_phys(
+            session, id, expected_energy[static_cast<std::size_t>(tick)],
+            expected_fatigue[static_cast<std::size_t>(tick)], 100000,
+            static_cast<std::uint64_t>(tick) + 1, 0, nw::MoveDir::N);
+    }
+}
+
+TEST(b1_gravity_free_fall_then_landing_restores_supported_and_exploration) {
+    nw::SimulationSession session;
+    b1_prepare_floor_scene(session, 134);
+    const nw::OrganismId id = b1_spawn_organism(session, 8, 4);
+    CHECK(!b1_supported(session, id));
+
+    for (int tick = 0; tick < 4; ++tick) {
+        CHECK(session.tick().ok());
+        b1_expect_outputs(session, id, kAllZeroOutputs);
+        b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::None,
+                         false, false);
+        b1_expect_gravity(session, id, true);
+        b1_expect_body(session, id, 8, 5 + tick);
+        b1_expect_phys(session, id,
+                       static_cast<nw::Milli>(79990 - 10 * tick), 0, 100000,
+                       static_cast<std::uint64_t>(tick) + 1, 0,
+                       nw::MoveDir::None);
+        if (tick < 3) {
+            CHECK(!b1_supported(session, id));
+        }
+    }
+    CHECK(b1_supported(session, id));
+
+    // Landing on Soil is visible to the next Sense: exploration resumes Move E.
+    CHECK(session.tick().ok());
+    b1_expect_outputs(session, id, kExploreEastOutputs);
+    b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::E, true,
+                     false);
+    b1_expect_gravity(session, id, false);
+    b1_expect_body(session, id, 9, 8);
+    b1_expect_phys(session, id, 79930, 100, 100000, 5, 0, nw::MoveDir::E);
+    CHECK(b1_supported(session, id));
+}
+
+TEST(b1_deterministic_continuation_north_gravity_loop) {
+    nw::SimulationSession first;
+    nw::SimulationSession second;
+    b1_prepare_floor_scene(first, 141);
+    b1_prepare_floor_scene(second, 141);
+    for (nw::SimulationSession* session : {&first, &second}) {
+        b1_set_soil(*session, 11, 9);
+        b1_set_soil(*session, 11, 10);
+        b1_set_soil(*session, 7, 9);
+        b1_set_soil(*session, 7, 10);
+    }
+    const nw::OrganismId first_id = b1_spawn_organism(first);
+    const nw::OrganismId second_id = b1_spawn_organism(second);
+    CHECK_EQ(first_id.slot, second_id.slot);
+    CHECK_EQ(first_id.generation, second_id.generation);
+    const std::array<nw::Milli, 3> expected_energy{{79970, 79940, 79910}};
+    const std::array<nw::Milli, 3> expected_fatigue{{100, 200, 300}};
+    for (int tick = 0; tick < 3; ++tick) {
+        CHECK(first.tick().ok());
+        CHECK(second.tick().ok());
+        b1_check_same_observable_state(first, second, first_id);
+        for (nw::SimulationSession* session : {&first, &second}) {
+            b1_expect_outputs(*session, first_id, kExploreNorthOutputs);
+            b1_expect_body(*session, first_id, 8, 8);
+            b1_expect_phys(
+                *session, first_id,
+                expected_energy[static_cast<std::size_t>(tick)],
+                expected_fatigue[static_cast<std::size_t>(tick)], 100000,
+                static_cast<std::uint64_t>(tick) + 1, 0, nw::MoveDir::N);
+        }
+    }
+}
+
+TEST(b1_deterministic_continuation_food_eat_and_exploration) {
+    nw::SimulationSession first;
+    nw::SimulationSession second;
+    b1_prepare_floor_scene(first, 142);
+    b1_prepare_floor_scene(second, 142);
+    const nw::OrganismId first_id = b1_spawn_organism(first);
+    const nw::OrganismId second_id = b1_spawn_organism(second);
+    CHECK_EQ(first_id.slot, second_id.slot);
+    CHECK_EQ(first_id.generation, second_id.generation);
+    nw::ItemId first_food{};
+    nw::ItemId second_food{};
+    CHECK(first.spawn_item(b1_food(3), 9, 7, first_food).ok());
+    CHECK(second.spawn_item(b1_food(3), 9, 7, second_food).ok());
+    CHECK_EQ(first.simulation_hash(), second.simulation_hash());
+    CHECK_EQ(first.simulation().world().item_count(),
+             second.simulation().world().item_count());
+
+    const std::array<nw::Milli, 4> expected_energy{{80990, 81980, 82970, 82940}};
+    const std::array<nw::Milli, 4> expected_fatigue{{0, 0, 0, 100}};
+    const std::array<std::uint32_t, 4> expected_counter{{1, 2, 3, 3}};
+    for (int tick = 0; tick < 4; ++tick) {
+        CHECK(first.tick().ok());
+        CHECK(second.tick().ok());
+        b1_check_same_observable_state(first, second, first_id);
+        for (nw::SimulationSession* session : {&first, &second}) {
+            b1_expect_body(*session, first_id,
+                           tick < 3 ? 8 : 9, 8);
+            b1_expect_phys(
+                *session, first_id,
+                expected_energy[static_cast<std::size_t>(tick)],
+                expected_fatigue[static_cast<std::size_t>(tick)], 100000,
+                static_cast<std::uint64_t>(tick) + 1,
+                expected_counter[static_cast<std::size_t>(tick)],
+                tick < 3 ? nw::MoveDir::None : nw::MoveDir::E);
+            if (tick < 3) {
+                b1_expect_outputs(*session, first_id, kFoodNorthOutputs);
+                b1_expect_action(*session, first_id, nw::ActionKind::Eat,
+                                 nw::MoveDir::N, false, true);
+                b1_expect_gravity(*session, first_id, false);
+            } else {
+                b1_expect_outputs(*session, first_id, kExploreEastOutputs);
+                b1_expect_action(*session, first_id, nw::ActionKind::Move,
+                                 nw::MoveDir::E, true, false);
+                b1_expect_gravity(*session, first_id, false);
+            }
+        }
+        CHECK_EQ(first.simulation().item(first_food) == nullptr,
+                 second.simulation().item(second_food) == nullptr);
+        if (tick < 2) {
+            const nw::Item* fa = first.simulation().item(first_food);
+            const nw::Item* fb = second.simulation().item(second_food);
+            CHECK(fa != nullptr);
+            CHECK(fb != nullptr);
+            if (fa != nullptr && fb != nullptr) {
+                CHECK_EQ(fa->value.quantity, fb->value.quantity);
+            }
+        } else {
+            CHECK(first.simulation().item(first_food) == nullptr);
+            CHECK(second.simulation().item(second_food) == nullptr);
+        }
+    }
+}
+
+TEST(b1_snapshot_v3_restore_continues_production_food_exploration_behavior) {
+    namespace cs = nw::test::snapshot_v3_controller_support;
+    nw::SimulationSession source;
+    b1_prepare_floor_scene(source, 151);
+    const nw::OrganismId id = b1_spawn_organism(source);
+    nw::ItemId food{};
+    CHECK(source.spawn_item(b1_food(1), 9, 7, food).ok());
+
+    // Tick 1 eats the single Food; tick 2 resumes exploration Move E.
+    CHECK(source.tick().ok());
+    b1_expect_action(source, id, nw::ActionKind::Eat, nw::MoveDir::N, false,
+                     true);
+    CHECK(source.simulation().item(food) == nullptr);
+    CHECK(source.tick().ok());
+    b1_expect_outputs(source, id, kExploreEastOutputs);
+    b1_expect_action(source, id, nw::ActionKind::Move, nw::MoveDir::E, true,
+                     false);
+    b1_expect_body(source, id, 9, 8);
+    b1_expect_phys(source, id, 80960, 100, 100000, 2, 1, nw::MoveDir::E);
+
+    std::vector<std::uint8_t> bytes;
+    CHECK(cs::write_full(source, bytes) == nw::SnapshotError::None);
+    nw::SimulationSession restored;
+    CHECK(cs::parse_full(bytes, restored) == nw::SnapshotError::None);
+    CHECK_EQ(restored.simulation_hash(), source.simulation_hash());
+    CHECK_EQ(restored.controller_hash(), source.controller_hash());
+    CHECK_EQ(restored.state_hash(), source.state_hash());
+    CHECK_EQ(nw::snapshot_v3_internal::session_state_hash_v3(restored),
+             nw::snapshot_v3_internal::session_state_hash_v3(source));
+    const nw::Network* restored_network = restored.network(id);
+    CHECK(restored_network != nullptr);
+    if (restored_network != nullptr) {
+        CHECK_EQ(restored_network->active_neuron_count(), 94u);
+        CHECK_EQ(restored_network->active_synapse_count(), 50u);
+    }
+    b1_check_same_observable_state(source, restored, id, false);
+
+    // Continue both Factory ID0 sessions for two more exploration ticks.
+    const std::array<nw::Milli, 2> expected_energy{{80930, 80900}};
+    const std::array<nw::Milli, 2> expected_fatigue{{200, 300}};
+    for (int tick = 0; tick < 2; ++tick) {
+        CHECK(source.tick().ok());
+        CHECK(restored.tick().ok());
+        b1_check_same_observable_state(source, restored, id);
+        for (nw::SimulationSession* session : {&source, &restored}) {
+            b1_expect_outputs(*session, id, kExploreEastOutputs);
+            b1_expect_action(*session, id, nw::ActionKind::Move,
+                             nw::MoveDir::E, true, false);
+            b1_expect_gravity(*session, id, false);
+            b1_expect_body(*session, id, 10 + tick, 8);
+            b1_expect_phys(
+                *session, id, expected_energy[static_cast<std::size_t>(tick)],
+                expected_fatigue[static_cast<std::size_t>(tick)], 100000,
+                static_cast<std::uint64_t>(tick) + 3, 1, nw::MoveDir::E);
+        }
+    }
+}
