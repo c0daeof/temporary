@@ -45,6 +45,9 @@ Non-goals (must not be silently included in Stage 06):
   observation.
 - Stage 07 (Genetics and Reproduction) will depend on Stage 06; Stage 06 must
   not depend on genetics/reproduction.
+- Stage 08 (Full Behavior) depends on new Stage 06 and Stage 07. Individual
+  Learning and Memory remains a deferred goal, not a mandatory dependency of
+  Stage 08; its roadmap placement requires a separate owner decision.
 
 ## 4. Current execution path — source audit
 
@@ -177,7 +180,8 @@ the neural decision in the production result.
 
 1. **Old Stage 07 learning/memory placement:** the previously listed Stage 07
    goal (Individual learning and memory) is preserved as a deferred goal with
-   unresolved stage placement; owner decision required.
+   unresolved stage placement; it is not a mandatory dependency of Stage 08,
+   and its roadmap placement requires a separate owner decision.
 2. **Production default network:** should Stage 06 evolve the existing schema-3
    default factory to contain synapses/weights, or introduce a new approved
    factory identity? Snapshot v3 factory IDs (0 = schema-3 default, 1 =

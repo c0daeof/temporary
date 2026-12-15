@@ -60,7 +60,7 @@ hash, neural behavior, Viewer code or build architecture was modified.
 | Stage 06 — Генетика и размножение | **Stage 07 — Genetics and Reproduction** (content preserved; dependency extended with Stage 06) |
 | Stage 07 — Индивидуальное обучение и память | **Deferred goal (previously Stage 07)** — goal preserved, stage placement unresolved (owner decision); not part of new Stage 06 or 07 |
 | (no equivalent) | **Stage 06 — Neural Behavior** (new; first real neural-network-controlled movement/Eat in production Core, visible in Windows World Viewer) |
-| Stage 08 — Полноценное поведение | Stage 08 unchanged number/content; dependency updated to new 06/07 with note about deferred learning/memory |
+| Stage 08 — Полноценное поведение | Stage 08 unchanged number/content; dependency updated to new 06/07; learning/memory is not a mandatory dependency |
 | Stage 09 — Эволюция и длительные эксперименты | Stage 09 unchanged; dependency range 05–08 still valid and includes new 06/07 |
 | Stage 10 — Desktop-интерфейс и сохранения | Unchanged (01–09 incl. 02.7) |
 | Stage 11 — Переносимость и ESP | Unchanged (00–10) |
@@ -75,8 +75,9 @@ hash, neural behavior, Viewer code or build architecture was modified.
   neural controller representation established by Stage 06.
 - Stage 08 (Full behavior) previously depended on old 06 (genetics) and old 07
   (learning/memory). It now depends on new 06 (Neural Behavior) and new 07
-  (Genetics and Reproduction); its dependency on the learning/memory goal is
-  unresolved because that goal has no assigned stage number.
+  (Genetics and Reproduction). Individual Learning and Memory is a deferred
+  goal and is **not** a mandatory dependency of Stage 08; its roadmap placement
+  requires a separate owner decision.
 - Stage 09 (Evolution) dependency `05–08` remains valid: the range now includes
   new Stage 06, Stage 07 and Stage 08.
 - No later stage depends on old Stage 06 beyond Stages 08 and 09 (both covered
@@ -93,8 +94,9 @@ references were clarified in the stage map.
 
 1. **Displaced old Stage 07 (Individual learning and memory):** the goal is
    preserved verbatim, but its new stage placement is unresolved. No later
-   stage was renumbered and no new stage was invented. This requires an owner
-   decision before Stage 08 planning.
+   stage was renumbered and no new stage was invented. It is not a mandatory
+   dependency of Stage 08; its roadmap placement requires a separate owner
+   decision.
 2. **Stage 06 production default network:** the current default schema-3
    factory builds 94 neurons with **no synapses**, so current production default
    neural actions are no-ops; Desktop uses a temporary `WanderController`/manual

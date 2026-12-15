@@ -30,7 +30,8 @@
 > Stage 07 = Genetics and Reproduction (moved from previous Stage 06); Stages
 > 08–11 keep their numbers. The previously listed Stage 07 goal (Individual
 > learning and memory) is preserved as a deferred goal with unresolved stage
-> placement; it is not renumbered automatically.
+> placement; it is not a mandatory dependency of Stage 08 and is not renumbered
+> automatically.
 
 Дизайн Stage 02.7: [`STAGE_02_7_DESIGN.md`](STAGE_02_7_DESIGN.md) — архитектурный
 аудит и план Desktop Foundation.

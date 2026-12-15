@@ -27,7 +27,7 @@
 | 05 | Растения и грибы | Автономный рост и распространение ресурсов | 01, 04 |
 | 06 | Neural Behavior | Реальное нейросетевое управление движением и Eat в production Core, видимое в Windows World Viewer; воспроизводимые различия при изменении весов/топологии | 03, 04, 05 (включая 05-B; Viewer — 02.7/04.3-W) |
 | 07 | Генетика и размножение | Геномы, скрещивание, мутации, яйца, жизненный цикл; наследует рабочее neural controller представление Stage 06 | 03, 04, 05, 06 |
-| 08 | Полноценное поведение | Цели, планирование, исследование, отдых, коммуникация | 06, 07; отложенная цель Individual learning and memory (ранее Stage 07) — размещение не определено |
+| 08 | Полноценное поведение | Цели, планирование, исследование, отдых, коммуникация | 06, 07 |
 | 09 | Эволюция и эксперименты | Динамика поколений, разнообразие, видообразование | 05–08 (включая 07 Genetics and Reproduction) |
 | 10 | Desktop-интерфейс | Полноценная Desktop Laboratory: инспекторы, нейросети, графики, статистика, эксперименты, сохранения | 01–09 (включая 02.7) |
 | 11 | Переносимость и ESP | Измеренная работа ядра на целевом MCU | 00–10 |
@@ -36,8 +36,9 @@
 > Stage 07 is **Genetics and Reproduction** (moved from the previous Stage 06);
 > Stages 08–11 keep their numbers. The previously listed Stage 07 goal
 > (Individual learning and memory) is preserved as a deferred goal whose stage
-> placement requires an owner decision; it is not part of Stage 06 or Stage 07
-> and is not renumbered automatically. Stage 06 planning:
+> placement requires a separate owner decision; it is not part of Stage 06 or
+> Stage 07, is not a mandatory dependency of Stage 08, and is not renumbered
+> automatically. Stage 06 planning:
 > [`stages/STAGE_06_NEURAL_BEHAVIOR.md`](stages/STAGE_06_NEURAL_BEHAVIOR.md).
 
 ## Общие правила Desktop и Windows
@@ -200,9 +201,10 @@ controlled comparison сетей с разными весами/топологи
 **Выход:** обучение меняет индивидуальную сеть, не наследуется, память ограничена и влияет на поведение; искусственный reward-бонус отсутствует.
 
 **Статус roadmap:** существующая утверждённая цель сохранена, но после переноса
-Stage 06/07 её номер этапа не определён и требует решения владельца; она не
-входит в Stage 06 Neural Behavior или Stage 07 Genetics and Reproduction и не
-перенумеровывается автоматически.
+Stage 06/07 её номер этапа не определён и требует отдельного решения владельца;
+она не входит в Stage 06 Neural Behavior или Stage 07 Genetics and Reproduction,
+не является обязательной зависимостью Stage 08 и не перенумеровывается
+автоматически.
 
 ### Stage 08. Полноценное поведение
 Промежуточные цели, краткосрочное планирование, прогнозирование, исследование, любопытство, неожиданность, отдых, восприятие других, коммуникация, репродуктивное поведение и необязательная забота.
