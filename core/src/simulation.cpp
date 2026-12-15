@@ -397,6 +397,78 @@ Status Simulation::spawn_initial_group(const Physiology& initial,
     return Status::success();
 }
 
+Status Simulation::spawn_organism_at(const Physiology& initial, int x,
+                                       int y, OrganismId& out) {
+    out = OrganismId{};
+    if (world_.width() == 0) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "simulation is not initialized");
+    }
+    if (!physiology_is_valid(initial) || !initial.alive) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "invalid or dead initial physiology");
+    }
+    if (usable_organism_slots() == 0) {
+        return Status::error(ErrorCode::CapacityExhausted,
+                             "organism capacity exhausted");
+    }
+    std::uint32_t usable_body_slots = 0;
+    const std::uint32_t max_generation =
+        std::numeric_limits<std::uint32_t>::max();
+    for (const World::BodySlot& slot : world_.body_slots_) {
+        if (slot.state == World::SlotState::Free &&
+            slot.generation != max_generation) {
+            ++usable_body_slots;
+        }
+    }
+    if (usable_body_slots == 0 ||
+        world_.body_count() >= world_.body_capacity()) {
+        return Status::error(ErrorCode::CapacityExhausted,
+                             "body capacity exhausted");
+    }
+
+    const std::int64_t bx = x;
+    const std::int64_t by = y;
+    if (bx < 0 || by < 0 ||
+        bx + 3 > static_cast<std::int64_t>(world_.width()) ||
+        by + 3 > static_cast<std::int64_t>(world_.height())) {
+        return Status::error(ErrorCode::InvalidArgument,
+                             "organism position out of bounds");
+    }
+    const Body candidate{x, y, 3, 3};
+    if (!world_.can_place_body(candidate)) {
+        return Status::error(ErrorCode::PlacementFailed,
+                             "cannot place organism body at requested position");
+    }
+
+    BodyId body_id{};
+    const Status add_status = world_.add_body(candidate, body_id);
+    if (!add_status.ok()) {
+        return add_status; // invariant violation; unreachable by preflight
+    }
+    OrganismId organism_id{};
+    if (!allocate_slot(organism_id)) {
+        (void)world_.remove_body_deferred(body_id);
+        return Status::error(ErrorCode::CapacityExhausted,
+                             "organism capacity exhausted"); // unreachable
+    }
+    OrganismSlot& slot = organism_slots_[organism_id.slot];
+    slot.organism.id = organism_id;
+    slot.organism.body = body_id;
+    slot.organism.phys = initial;
+    slot.organism.intent = MoveDir::None;
+    out = organism_id;
+    return Status::success();
+}
+
+Status Simulation::dig_cell(int x, int y) {
+    return world_.dig(x, y);
+}
+
+Status Simulation::move_soil(int from_x, int from_y, int to_x, int to_y) {
+    return world_.move_soil(from_x, from_y, to_x, to_y);
+}
+
 bool Simulation::plant_registry_is_valid() const noexcept {
     if (!flora_tuning_is_valid(flora_tuning_)) {
         return false;

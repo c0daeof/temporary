@@ -45,6 +45,50 @@ Status remove_organism(OrganismId id);
 размещения, атомарность группового спавна, generation и проверки физиологии
 полностью определены в `Simulation`.
 
+## Scene setup API (Stage 06.2-D1)
+
+```cpp
+Status spawn_organism_at(const Physiology& initial, int x, int y,
+                         OrganismId& out);
+Status dig_cell(int x, int y);
+Status move_soil(int from_x, int from_y, int to_x, int to_y);
+```
+
+API предназначен только для подготовки начального состояния сцены и не является
+универсальным редактором мира.
+
+- **Lifecycle:** методы разрешены только до первого simulation tick. Флаг
+  `scene_setup_allowed_` (non-serialized, не входит в hash/snapshot) открывается
+  при успешных `create()`/`reset()`; любой вызов `tick()`/`tick(Controller&)`
+  закрывает его (включая неуспешный tick; для повторного открытия нужен
+  `reset()`). Snapshot restore (v2/v3) заменяет сессию staging-сессией с
+  закрытым флагом, поэтому после restore scene setup запрещён даже при
+  `tick_count == 0`; обычный tick после restore работает. Закрытый вызов
+  возвращает `InvalidArgument` и ничего не меняет.
+- **`spawn_organism_at`:** создаёт организм с телом 3×3 точно в `(x,y)`,
+  используя существующие правила `World::can_place_body`/`add_body` и organism
+  registry. Проверяет инициализацию, `physiology_is_valid` + `alive`, границы
+  мира, все 9 клеток (Empty, без body/item/flora), capacity организмов и тел.
+  Не ищет альтернативную позицию и не перемещает организм. При любой ошибке
+  состояние World/Simulation/registry не меняется и `out` устанавливается в
+  `OrganismId{}`; на успехе возвращается точный `OrganismId`.
+- **`dig_cell`:** тонкий вызов `World::dig(x,y)`: проверяет границы и что клетка
+  Soil; устанавливает Empty и вызывает существующий `World::stabilize()`.
+  Не удаляет/не перемещает организмы, предметы или растения; клетки с ними не
+  являются Soil и отклоняются.
+- **`move_soil`:** тонкий вызов `World::move_soil(...)`: проверяет границы,
+  соседство, source Soil, target Empty и отсутствие body/item/flora в target;
+  меняет клетки и вызывает существующий `World::stabilize()`. Все проверки
+  выполняются до мутации; при ошибке состояние не меняется.
+  Дополнительный `stabilize()` в `SimulationSession` не вызывается — за
+  стабилизацию отвечают существующие методы `World`; derived overlay/состояние
+  остаются валидными для последующего tick и Snapshot v3.
+- **Атомарность и hash:** ошибки не меняют наблюдаемое состояние и hashes;
+  успешные вызовы меняют только начальное состояние через существующие
+  World/Registry, поэтому отражаются в `simulation_hash()`/`state_hash_v3()`, но
+  не меняют Snapshot v3 формат, section sizes, restore semantics или
+  композицию `state_hash_v3`. Флаги/диагностика не сериализуются.
+
 ## Предметы (Stage 04.3-W)
 
 ```cpp

@@ -392,6 +392,7 @@ struct SnapshotAccess {
         swap(a.simulation_, b.simulation_);
         swap(a.controller_, b.controller_);
         swap(a.initialized_, b.initialized_);
+        swap(a.scene_setup_allowed_, b.scene_setup_allowed_);
     }
 
     // ---- v3 hash composition (owner-approved contract) ----

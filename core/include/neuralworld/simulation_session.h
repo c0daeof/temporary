@@ -52,6 +52,21 @@ public:
                                std::size_t out_capacity);
     Status remove_organism(OrganismId id);
 
+    // Scene-setup API. Allowed only before the first simulation tick (setup
+    // opens on successful create()/reset(), closes on any tick() call, and is
+    // closed after Snapshot restore). Calling these methods after setup is
+    // closed returns an explicit error and changes nothing. `out` is cleared
+    // to OrganismId{} on any spawn_organism_at error.
+    // spawn_organism_at places a 3x3 body at exact (x,y) using the existing
+    // World placement/organism registry rules; it is atomic and does not
+    // search or relocate on failure.
+    Status spawn_organism_at(const Physiology& initial, int x, int y,
+                             OrganismId& out);
+    // Thin wrappers over World::dig / World::move_soil (which own validation
+    // and stabilization semantics); no automatic organism/item/plant removal.
+    Status dig_cell(int x, int y);
+    Status move_soil(int from_x, int from_y, int to_x, int to_y);
+
     // Thin ground-item passthroughs to Simulation. No extra validation or
     // item rules are added here; see Simulation for the authoritative
     // contract. Available so hosts (for example the Desktop viewer) can build
@@ -83,6 +98,9 @@ private:
     Simulation simulation_{};
     NeuralController controller_{};
     bool initialized_ = false;
+    // Explicit non-serialized lifecycle state for the scene-setup API. It is
+    // intentionally excluded from session/state hashes and Snapshot v3.
+    bool scene_setup_allowed_ = false;
 
     friend struct SimulationSessionTestAccess;
     friend struct SnapshotAccess;

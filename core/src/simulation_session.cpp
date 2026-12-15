@@ -24,6 +24,12 @@ Status invalid_session() {
                          "simulation session is not initialized");
 }
 
+Status scene_setup_closed() {
+    return Status::error(
+        ErrorCode::InvalidArgument,
+        "scene setup is only allowed before the first simulation tick");
+}
+
 } // namespace
 
 void SimulationSession::clear_state() noexcept {
@@ -32,6 +38,7 @@ void SimulationSession::clear_state() noexcept {
     config_ = Config{};
     tuning_ = kDefaultPhysiologyTuning;
     initialized_ = false;
+    scene_setup_allowed_ = false;
 }
 
 Status SimulationSession::create(const SimulationSessionConfig& config,
@@ -51,6 +58,7 @@ Status SimulationSession::create(const SimulationSessionConfig& config,
     out.config_ = config.config;
     out.tuning_ = config.tuning;
     out.controller_.reset();
+    out.scene_setup_allowed_ = false;
     try {
         const Status status =
             Simulation::create(out.config_, out.tuning_, out.simulation_);
@@ -64,6 +72,7 @@ Status SimulationSession::create(const SimulationSessionConfig& config,
                                  "neural controller could not be configured");
         }
         out.initialized_ = true;
+        out.scene_setup_allowed_ = true;
         return Status::success();
     } catch (...) {
         out.clear_state();
@@ -85,6 +94,7 @@ Status SimulationSession::reset() {
         }
         controller_.reset();
         initialized_ = true;
+        scene_setup_allowed_ = true;
         return Status::success();
     } catch (...) {
         clear_state();
@@ -93,6 +103,7 @@ Status SimulationSession::reset() {
 }
 
 Status SimulationSession::tick() {
+    scene_setup_allowed_ = false;
     if (!initialized_) {
         return invalid_session();
     }
@@ -100,6 +111,7 @@ Status SimulationSession::tick() {
 }
 
 Status SimulationSession::tick(Controller& controller) {
+    scene_setup_allowed_ = false;
     if (!initialized_) {
         return invalid_session();
     }
@@ -158,6 +170,38 @@ Status SimulationSession::remove_organism(OrganismId id) {
         return invalid_session();
     }
     return simulation_.remove_organism(id);
+}
+
+Status SimulationSession::spawn_organism_at(const Physiology& initial, int x,
+                                            int y, OrganismId& out) {
+    out = OrganismId{};
+    if (!initialized_) {
+        return invalid_session();
+    }
+    if (!scene_setup_allowed_) {
+        return scene_setup_closed();
+    }
+    return simulation_.spawn_organism_at(initial, x, y, out);
+}
+
+Status SimulationSession::dig_cell(int x, int y) {
+    if (!initialized_) {
+        return invalid_session();
+    }
+    if (!scene_setup_allowed_) {
+        return scene_setup_closed();
+    }
+    return simulation_.dig_cell(x, y);
+}
+
+Status SimulationSession::move_soil(int from_x, int from_y, int to_x, int to_y) {
+    if (!initialized_) {
+        return invalid_session();
+    }
+    if (!scene_setup_allowed_) {
+        return scene_setup_closed();
+    }
+    return simulation_.move_soil(from_x, from_y, to_x, to_y);
 }
 
 Status SimulationSession::spawn_item(const ItemValue& value, int x, int y,

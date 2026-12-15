@@ -11,9 +11,11 @@
 #include "world_test_access.h"
 #include "simulation_session_test_access.h"
 #include "neural_network_test_access.h"
+#include "snapshot_v3_controller_support.h"
 #include "neuralworld/hash.h"
 #include "neuralworld/neural_factory.h"
 #include "neuralworld/physiology_tuning.h"
+#include "neuralworld/sensors.h"
 #include "neuralworld/simulation_session.h"
 
 namespace {
@@ -1101,4 +1103,536 @@ TEST(simulation_session_production_network_causal_ab_trajectories) {
             CHECK_EQ(second_weight->weight_q8_8, 1);
         }
     }
+}
+
+
+namespace {
+
+nw::SimulationSessionConfig make_setup_config(std::uint32_t width,
+                                               std::uint32_t height,
+                                               std::uint64_t seed = 7) {
+    nw::SimulationSessionConfig config{};
+    config.config = make_config(width, height, seed);
+    config.tuning = nw::kDefaultPhysiologyTuning;
+    config.factory = nw::NetworkFactory{};
+    return config;
+}
+
+void clear_setup_world(nw::SimulationSession& session) {
+    nw::Simulation& simulation =
+        nw::SimulationSessionTestAccess::simulation(session);
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    for (std::uint32_t y = 0; y < world.height(); ++y) {
+        for (std::uint32_t x = 0; x < world.width(); ++x) {
+            (void)nw::WorldTestAccess::set_cell(
+                world, static_cast<int>(x), static_cast<int>(y),
+                nw::CellType::Empty);
+        }
+    }
+}
+
+void set_setup_cell(nw::SimulationSession& session, int x, int y,
+                    nw::CellType type) {
+    nw::Simulation& simulation =
+        nw::SimulationSessionTestAccess::simulation(session);
+    nw::World& world = nw::SimulationTestAccess::world_mut(simulation);
+    CHECK(nw::WorldTestAccess::set_cell(world, x, y, type));
+}
+
+nw::ItemValue make_setup_item() {
+    nw::ItemValue value{};
+    value.category = nw::ItemCategory::Food;
+    value.kind = nw::ItemKind::TestFood;
+    value.quantity = 1;
+    value.unit_mass = 1;
+    value.unit_nutrition = 1;
+    value.freshness = 1000;
+    value.decay_per_tick = 0;
+    return value;
+}
+
+class InvalidKindController final : public nw::Controller {
+public:
+    nw::ActionCommand decide(const nw::Sensors&,
+                             const nw::Organism&) const noexcept override {
+        nw::ActionCommand command{};
+        command.action = static_cast<nw::ActionKind>(99);
+        return command;
+    }
+};
+
+} // namespace
+
+TEST(scene_setup_spawn_organism_at_success_and_atomicity) {
+    nw::SimulationSession session;
+    CHECK(nw::SimulationSession::create(make_setup_config(32, 32), session)
+              .ok());
+    clear_setup_world(session);
+    const nw::Physiology initial = make_physiology();
+    const std::uint64_t before_hash = session.simulation_hash();
+
+    nw::OrganismId first{99, 99};
+    CHECK(session.spawn_organism_at(initial, 5, 4, first).ok());
+    CHECK_EQ(first.slot, 0U);
+    CHECK_EQ(first.generation, 1U);
+    CHECK_NE(session.simulation_hash(), before_hash);
+    const nw::Organism* organism = session.simulation().organism(first);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return;
+    }
+    CHECK_EQ(organism->id.slot, first.slot);
+    CHECK_EQ(organism->id.generation, first.generation);
+    const nw::Body* body = session.simulation().world().body(organism->body);
+    CHECK(body != nullptr);
+    if (body != nullptr) {
+        CHECK_EQ(body->x, 5);
+        CHECK_EQ(body->y, 4);
+        CHECK_EQ(body->width, 3);
+        CHECK_EQ(body->height, 3);
+    }
+    CHECK_EQ(session.simulation().organism_count(), std::size_t{1});
+    CHECK_EQ(session.simulation().world().body_count(), std::size_t{1});
+    for (int dy = 0; dy < 3; ++dy) {
+        for (int dx = 0; dx < 3; ++dx) {
+            nw::BodyId at_body{};
+            CHECK(session.simulation().world().body_at(5 + dx, 4 + dy,
+                                                       &at_body));
+            CHECK_EQ(at_body.slot, organism->body.slot);
+            CHECK_EQ(at_body.generation, organism->body.generation);
+            CHECK(session.simulation().world().cell(5 + dx, 4 + dy) ==
+                  nw::CellType::Empty);
+        }
+    }
+
+    // Every one of the 9 cells of the existing body must block placement.
+    const std::uint64_t occupied_hash = session.simulation_hash();
+    for (int dy = 0; dy < 3; ++dy) {
+        for (int dx = 0; dx < 3; ++dx) {
+            nw::OrganismId rejected{77, 88};
+            const nw::Status status = session.spawn_organism_at(
+                initial, 5 + dx - 2, 4 + dy - 2, rejected);
+            CHECK(!status.ok());
+            CHECK_EQ(rejected.slot, 0U);
+            CHECK_EQ(rejected.generation, 0U);
+            CHECK_EQ(session.simulation_hash(), occupied_hash);
+            CHECK_EQ(session.simulation().organism_count(), std::size_t{1});
+            CHECK_EQ(session.simulation().world().body_count(), std::size_t{1});
+        }
+    }
+
+    // A second organism at a different exact (x, y) succeeds with a new id.
+    nw::OrganismId second{};
+    CHECK(session.spawn_organism_at(initial, 12, 15, second).ok());
+    CHECK_EQ(second.slot, 1U);
+    CHECK_EQ(second.generation, 1U);
+    CHECK(second.slot != first.slot || second.generation != first.generation);
+    const nw::Organism* second_organism =
+        session.simulation().organism(second);
+    CHECK(second_organism != nullptr);
+    if (second_organism != nullptr) {
+        const nw::Body* second_body =
+            session.simulation().world().body(second_organism->body);
+        CHECK(second_body != nullptr);
+        if (second_body != nullptr) {
+            CHECK_EQ(second_body->x, 12);
+            CHECK_EQ(second_body->y, 15);
+        }
+    }
+
+    // Ground item occupancy also blocks all candidate cells.
+    nw::ItemId item{};
+    CHECK(session.spawn_item(make_setup_item(), 20, 5, item).ok());
+    const std::uint64_t item_hash = session.simulation_hash();
+    nw::OrganismId item_reject{33, 44};
+    CHECK(!session.spawn_organism_at(initial, 18, 4, item_reject).ok());
+    CHECK_EQ(item_reject.slot, 0U);
+    CHECK_EQ(item_reject.generation, 0U);
+    CHECK_EQ(session.simulation_hash(), item_hash);
+}
+
+TEST(scene_setup_spawn_organism_at_bounds_capacity_physiology) {
+    {
+        nw::SimulationSession session;
+        CHECK(nw::SimulationSession::create(make_setup_config(16, 16),
+                                            session)
+                  .ok());
+        clear_setup_world(session);
+        const nw::Physiology initial = make_physiology();
+        nw::OrganismId id{};
+        CHECK(session.spawn_organism_at(initial, 0, 0, id).ok());
+        CHECK_EQ(id.slot, 0U);
+        CHECK_EQ(id.generation, 1U);
+        nw::OrganismId corner{};
+        CHECK(session.spawn_organism_at(initial, 13, 13, corner).ok());
+        CHECK_EQ(corner.slot, 1U);
+        CHECK_EQ(corner.generation, 1U);
+
+        const std::uint64_t before = session.simulation_hash();
+        const int invalid_xy[][2] = {
+            {-1, 0}, {0, -1}, {14, 0}, {0, 14}, {14, 14},
+        };
+        for (const auto& xy : invalid_xy) {
+            nw::OrganismId out{55, 66};
+            const nw::Status status =
+                session.spawn_organism_at(initial, xy[0], xy[1], out);
+            CHECK(!status.ok());
+            CHECK_EQ(status.code, nw::ErrorCode::InvalidArgument);
+            CHECK_EQ(out.slot, 0U);
+            CHECK_EQ(out.generation, 0U);
+            CHECK_EQ(session.simulation_hash(), before);
+        }
+
+        nw::OrganismId dead_out{55, 66};
+        nw::Physiology dead = initial;
+        dead.alive = false;
+        CHECK(!session.spawn_organism_at(dead, 5, 5, dead_out).ok());
+        CHECK_EQ(dead_out.slot, 0U);
+        CHECK_EQ(dead_out.generation, 0U);
+        CHECK_EQ(session.simulation_hash(), before);
+
+        nw::Physiology invalid = initial;
+        invalid.max_energy = 0;
+        nw::OrganismId invalid_out{55, 66};
+        CHECK(!session.spawn_organism_at(invalid, 5, 5, invalid_out).ok());
+        CHECK_EQ(invalid_out.slot, 0U);
+        CHECK_EQ(invalid_out.generation, 0U);
+        CHECK_EQ(session.simulation_hash(), before);
+    }
+    {
+        // Organism slot capacity (32).
+        nw::SimulationSession session;
+        CHECK(nw::SimulationSession::create(make_setup_config(64, 64),
+                                            session)
+                  .ok());
+        clear_setup_world(session);
+        const nw::Physiology initial = make_physiology();
+        for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
+            const int x = static_cast<int>(i % 8U) * 8;
+            const int y = static_cast<int>(i / 8U) * 8;
+            nw::OrganismId id{};
+            CHECK(session.spawn_organism_at(initial, x, y, id).ok());
+            CHECK_EQ(id.slot, i);
+            CHECK_EQ(id.generation, 1U);
+        }
+        const std::uint64_t before = session.simulation_hash();
+        nw::OrganismId extra{77, 88};
+        const nw::Status status =
+            session.spawn_organism_at(initial, 60, 60, extra);
+        CHECK(!status.ok());
+        CHECK_EQ(status.code, nw::ErrorCode::CapacityExhausted);
+        CHECK_EQ(extra.slot, 0U);
+        CHECK_EQ(extra.generation, 0U);
+        CHECK_EQ(session.simulation_hash(), before);
+        CHECK_EQ(session.simulation().organism_count(),
+                 std::size_t{nw::kMaxOrganisms});
+    }
+    {
+        // Body slot capacity (64) is checked independently of organism slots.
+        nw::SimulationSession session;
+        CHECK(nw::SimulationSession::create(make_setup_config(32, 32),
+                                            session)
+                  .ok());
+        clear_setup_world(session);
+        nw::World& world = nw::SimulationTestAccess::world_mut(
+            nw::SimulationSessionTestAccess::simulation(session));
+        for (std::uint32_t i = 0; i < nw::kMaxBodies; ++i) {
+            const int x = static_cast<int>(i % 8U) * 3;
+            const int y = static_cast<int>(i / 8U) * 3;
+            nw::BodyId body_id{};
+            CHECK(world.add_body(nw::Body{x, y, 3, 3}, body_id).ok());
+        }
+        CHECK_EQ(world.body_count(), std::size_t{nw::kMaxBodies});
+        const std::uint64_t before = session.simulation_hash();
+        nw::OrganismId out{77, 88};
+        const nw::Status status =
+            session.spawn_organism_at(make_physiology(), 24, 0, out);
+        CHECK(!status.ok());
+        CHECK_EQ(status.code, nw::ErrorCode::CapacityExhausted);
+        CHECK_EQ(out.slot, 0U);
+        CHECK_EQ(out.generation, 0U);
+        CHECK_EQ(session.simulation_hash(), before);
+        CHECK_EQ(session.simulation().organism_count(), std::size_t{0});
+        CHECK_EQ(session.simulation().world().body_count(),
+                 std::size_t{nw::kMaxBodies});
+    }
+}
+
+TEST(scene_setup_dig_and_move_soil_semantics) {
+    nw::SimulationSession session;
+    CHECK(nw::SimulationSession::create(make_setup_config(32, 32), session)
+              .ok());
+    clear_setup_world(session);
+    const nw::Physiology initial = make_physiology();
+
+    // dig success and repeat/not-soil errors.
+    set_setup_cell(session, 2, 2, nw::CellType::Soil);
+    const std::uint64_t before_dig = session.simulation_hash();
+    CHECK(session.dig_cell(2, 2).ok());
+    CHECK(session.simulation().world().cell(2, 2) == nw::CellType::Empty);
+    CHECK_NE(session.simulation_hash(), before_dig);
+    {
+        const std::uint64_t before = session.simulation_hash();
+        CHECK(!session.dig_cell(2, 2).ok());
+        CHECK_EQ(session.simulation_hash(), before);
+        CHECK(!session.dig_cell(-1, 0).ok());
+        CHECK(!session.dig_cell(0, 32).ok());
+        CHECK_EQ(session.simulation_hash(), before);
+    }
+    // Occupied non-Soil cells are rejected and nothing is removed.
+    nw::OrganismId organism{};
+    CHECK(session.spawn_organism_at(initial, 10, 10, organism).ok());
+    nw::ItemId item{};
+    CHECK(session.spawn_item(make_setup_item(), 6, 6, item).ok());
+    {
+        const std::uint64_t before = session.simulation_hash();
+        CHECK(!session.dig_cell(10, 10).ok());
+        CHECK(!session.dig_cell(6, 6).ok());
+        CHECK_EQ(session.simulation_hash(), before);
+        CHECK(session.simulation().organism(organism) != nullptr);
+        CHECK(session.simulation().item(item) != nullptr);
+        CHECK(session.simulation().world().body(
+                  session.simulation().organism(organism)->body) != nullptr);
+    }
+
+    // move_soil success on bottom-row cells (stable result).
+    set_setup_cell(session, 3, 31, nw::CellType::Soil);
+    const std::uint64_t before_move = session.simulation_hash();
+    CHECK(session.move_soil(3, 31, 4, 31).ok());
+    CHECK(session.simulation().world().cell(3, 31) == nw::CellType::Empty);
+    CHECK(session.simulation().world().cell(4, 31) == nw::CellType::Soil);
+    CHECK_NE(session.simulation_hash(), before_move);
+
+    // move_soil error paths must preserve state and occupancy.
+    set_setup_cell(session, 5, 31, nw::CellType::Soil);
+    set_setup_cell(session, 6, 31, nw::CellType::Empty);
+    set_setup_cell(session, 8, 20, nw::CellType::Soil);
+    set_setup_cell(session, 9, 20, nw::CellType::Empty);
+    nw::ItemId target_item{};
+    CHECK(session.spawn_item(make_setup_item(), 9, 20, target_item).ok());
+    set_setup_cell(session, 13, 11, nw::CellType::Soil);
+    {
+        const std::uint64_t before = session.simulation_hash();
+        CHECK(!session.move_soil(5, 5, 6, 5).ok());     // source not Soil
+        CHECK(!session.move_soil(5, 31, 4, 31).ok());   // target not Empty
+        CHECK(!session.move_soil(8, 20, 9, 20).ok());   // target item
+        CHECK(!session.move_soil(13, 11, 12, 11).ok()); // target body cell
+        CHECK(!session.move_soil(5, 31, 5, 31).ok());   // source == target
+        CHECK(!session.move_soil(5, 31, 7, 31).ok());   // not adjacent
+        CHECK(!session.move_soil(-1, 0, 0, 0).ok());    // source OOB
+        CHECK(!session.move_soil(5, 31, 32, 31).ok());  // target OOB
+        CHECK_EQ(session.simulation_hash(), before);
+        CHECK(session.simulation().item(target_item) != nullptr);
+        CHECK(session.simulation().organism(organism) != nullptr);
+        CHECK(session.simulation().world().cell(5, 31) == nw::CellType::Soil);
+        CHECK(session.simulation().world().cell(6, 31) == nw::CellType::Empty);
+    }
+}
+
+TEST(scene_setup_lifecycle_rules) {
+    nw::SimulationSession session;
+    CHECK(nw::SimulationSession::create(make_setup_config(32, 32), session)
+              .ok());
+    clear_setup_world(session);
+    set_setup_cell(session, 2, 31, nw::CellType::Soil);
+    set_setup_cell(session, 26, 31, nw::CellType::Soil);
+    set_setup_cell(session, 27, 31, nw::CellType::Empty);
+    const nw::Physiology initial = make_physiology();
+
+    nw::OrganismId id{};
+    CHECK(session.spawn_organism_at(initial, 4, 4, id).ok());
+    nw::OrganismId second{};
+    CHECK(session.spawn_organism_at(initial, 10, 8, second).ok());
+    CHECK(session.dig_cell(2, 31).ok());
+    CHECK(session.move_soil(26, 31, 27, 31).ok());
+
+    // Successful tick closes setup (world is cleared Empty, so no movement).
+    CHECK(session.tick().ok());
+    set_setup_cell(session, 28, 28, nw::CellType::Soil); // fixture only
+    const std::uint64_t sim_before = session.simulation_hash();
+    const std::uint64_t state_before = session.state_hash();
+    const std::uint64_t ctrl_before = session.controller_hash();
+    nw::OrganismId rejected{33, 44};
+    const nw::Status spawn_status =
+        session.spawn_organism_at(initial, 3, 30, rejected);
+    CHECK(!spawn_status.ok());
+    CHECK_EQ(spawn_status.code, nw::ErrorCode::InvalidArgument);
+    CHECK_EQ(rejected.slot, 0U);
+    CHECK_EQ(rejected.generation, 0U);
+    CHECK(!session.dig_cell(28, 28).ok());
+    CHECK(!session.move_soil(28, 28, 29, 28).ok());
+    CHECK_EQ(session.simulation_hash(), sim_before);
+    CHECK_EQ(session.state_hash(), state_before);
+    CHECK_EQ(session.controller_hash(), ctrl_before);
+    CHECK(session.simulation().world().cell(28, 28) == nw::CellType::Soil);
+
+    // reset returns to the initial lifecycle: setup is open again.
+    CHECK(session.reset().ok());
+    clear_setup_world(session);
+    nw::OrganismId after_reset{};
+    CHECK(session.spawn_organism_at(initial, 4, 4, after_reset).ok());
+    CHECK_EQ(after_reset.slot, 0U);
+    CHECK_EQ(after_reset.generation, 1U);
+    set_setup_cell(session, 5, 31, nw::CellType::Soil);
+    set_setup_cell(session, 6, 31, nw::CellType::Soil);
+    set_setup_cell(session, 7, 31, nw::CellType::Empty);
+    CHECK(session.dig_cell(5, 31).ok());
+    CHECK(session.move_soil(6, 31, 7, 31).ok());
+
+    // A failed tick also closes setup and leaves simulation state unchanged.
+    nw::SimulationSession failed_tick;
+    CHECK(nw::SimulationSession::create(make_setup_config(32, 32),
+                                        failed_tick)
+              .ok());
+    clear_setup_world(failed_tick);
+    nw::OrganismId failed_id{};
+    CHECK(failed_tick.spawn_organism_at(initial, 4, 4, failed_id).ok());
+    const std::uint64_t failed_sim = failed_tick.simulation_hash();
+    const std::uint64_t failed_state = failed_tick.state_hash();
+    InvalidKindController invalid_controller;
+    CHECK(!failed_tick.tick(invalid_controller).ok());
+    CHECK_EQ(failed_tick.simulation_hash(), failed_sim);
+    CHECK_EQ(failed_tick.state_hash(), failed_state);
+    nw::OrganismId rejected_after_fail{55, 66};
+    CHECK(!failed_tick
+               .spawn_organism_at(initial, 10, 10, rejected_after_fail)
+               .ok());
+    CHECK_EQ(rejected_after_fail.slot, 0U);
+    CHECK_EQ(rejected_after_fail.generation, 0U);
+    CHECK(!failed_tick.dig_cell(0, 0).ok());
+    CHECK(!failed_tick.move_soil(0, 0, 1, 0).ok());
+    CHECK_EQ(failed_tick.simulation_hash(), failed_sim);
+    CHECK_EQ(failed_tick.state_hash(), failed_state);
+
+    // Explicit-controller tick() also closes setup.
+    nw::SimulationSession explicit_tick;
+    CHECK(nw::SimulationSession::create(make_setup_config(32, 32),
+                                        explicit_tick)
+              .ok());
+    clear_setup_world(explicit_tick);
+    nw::OrganismId explicit_id{};
+    CHECK(explicit_tick.spawn_organism_at(initial, 4, 4, explicit_id).ok());
+    const std::array<nw::MoveDir, 1> sequence{nw::MoveDir::None};
+    nw::test::ScriptedController<1> scripted(sequence);
+    CHECK(explicit_tick.tick(scripted).ok());
+    nw::OrganismId explicit_reject{};
+    CHECK(!explicit_tick
+               .spawn_organism_at(initial, 10, 10, explicit_reject)
+               .ok());
+    CHECK_EQ(explicit_reject.slot, 0U);
+    CHECK_EQ(explicit_reject.generation, 0U);
+}
+
+TEST(scene_setup_snapshot_restore_and_determinism) {
+    namespace cs = nw::test::snapshot_v3_controller_support;
+    const nw::Physiology initial = make_physiology();
+
+    nw::SimulationSession reference;
+    CHECK(nw::SimulationSession::create(make_setup_config(32, 32), reference)
+              .ok());
+    clear_setup_world(reference);
+    set_setup_cell(reference, 2, 31, nw::CellType::Soil);
+    set_setup_cell(reference, 3, 31, nw::CellType::Soil);
+    set_setup_cell(reference, 4, 31, nw::CellType::Empty);
+    nw::OrganismId first{};
+    nw::OrganismId second{};
+    CHECK(reference.spawn_organism_at(initial, 5, 4, first).ok());
+    CHECK(reference.spawn_organism_at(initial, 12, 18, second).ok());
+    CHECK(reference.dig_cell(2, 31).ok());
+    CHECK(reference.move_soil(3, 31, 4, 31).ok());
+    nw::ItemId item{};
+    CHECK(reference.spawn_item(make_setup_item(), 20, 20, item).ok());
+
+    // Same config + same setup sequence => identical hashes.
+    nw::SimulationSession equivalent;
+    CHECK(nw::SimulationSession::create(make_setup_config(32, 32),
+                                        equivalent)
+              .ok());
+    clear_setup_world(equivalent);
+    set_setup_cell(equivalent, 2, 31, nw::CellType::Soil);
+    set_setup_cell(equivalent, 3, 31, nw::CellType::Soil);
+    set_setup_cell(equivalent, 4, 31, nw::CellType::Empty);
+    nw::OrganismId eq_first{};
+    nw::OrganismId eq_second{};
+    CHECK(equivalent.spawn_organism_at(initial, 5, 4, eq_first).ok());
+    CHECK(equivalent.spawn_organism_at(initial, 12, 18, eq_second).ok());
+    CHECK(equivalent.dig_cell(2, 31).ok());
+    CHECK(equivalent.move_soil(3, 31, 4, 31).ok());
+    nw::ItemId eq_item{};
+    CHECK(equivalent.spawn_item(make_setup_item(), 20, 20, eq_item).ok());
+    CHECK_EQ(reference.simulation_hash(), equivalent.simulation_hash());
+    CHECK_EQ(reference.controller_hash(), equivalent.controller_hash());
+    CHECK_EQ(reference.state_hash(), equivalent.state_hash());
+    CHECK_EQ(nw::snapshot_v3_internal::session_state_hash_v3(reference),
+             nw::snapshot_v3_internal::session_state_hash_v3(equivalent));
+    CHECK_EQ(first.slot, eq_first.slot);
+    CHECK_EQ(first.generation, eq_first.generation);
+    CHECK_EQ(second.slot, eq_second.slot);
+    CHECK_EQ(second.generation, eq_second.generation);
+
+    // Different spawn coordinates produce different state.
+    nw::SimulationSession different;
+    CHECK(nw::SimulationSession::create(make_setup_config(32, 32), different)
+              .ok());
+    clear_setup_world(different);
+    set_setup_cell(different, 2, 31, nw::CellType::Soil);
+    set_setup_cell(different, 3, 31, nw::CellType::Soil);
+    set_setup_cell(different, 4, 31, nw::CellType::Empty);
+    nw::OrganismId diff_first{};
+    nw::OrganismId diff_second{};
+    CHECK(different.spawn_organism_at(initial, 6, 4, diff_first).ok());
+    CHECK(different.spawn_organism_at(initial, 12, 18, diff_second).ok());
+    CHECK(different.dig_cell(2, 31).ok());
+    CHECK(different.move_soil(3, 31, 4, 31).ok());
+    nw::ItemId diff_item{};
+    CHECK(different.spawn_item(make_setup_item(), 20, 20, diff_item).ok());
+    CHECK_NE(reference.simulation_hash(), different.simulation_hash());
+
+    // Full Snapshot v3 restore preserves scene state; setup stays closed even
+    // at tick_count 0, and a normal tick works after restore.
+    std::vector<std::uint8_t> bytes;
+    CHECK(cs::write_full(reference, bytes) == nw::SnapshotError::None);
+    nw::SimulationSession restored;
+    CHECK(cs::parse_full(bytes, restored) == nw::SnapshotError::None);
+    CHECK_EQ(restored.simulation_hash(), reference.simulation_hash());
+    CHECK_EQ(restored.controller_hash(), reference.controller_hash());
+    CHECK_EQ(restored.state_hash(), reference.state_hash());
+    CHECK_EQ(nw::snapshot_v3_internal::session_state_hash_v3(restored),
+             nw::snapshot_v3_internal::session_state_hash_v3(reference));
+    CHECK(restored.simulation().organism(first) != nullptr);
+    CHECK(restored.simulation().organism(second) != nullptr);
+    CHECK(restored.simulation().item(item) != nullptr);
+    CHECK(restored.simulation().world().cell(2, 31) == nw::CellType::Empty);
+    CHECK(restored.simulation().world().cell(3, 31) == nw::CellType::Empty);
+    CHECK(restored.simulation().world().cell(4, 31) == nw::CellType::Soil);
+
+    const std::uint64_t restored_before = restored.simulation_hash();
+    nw::OrganismId restored_reject{55, 66};
+    CHECK(!restored
+               .spawn_organism_at(initial, 1, 1, restored_reject)
+               .ok());
+    CHECK_EQ(restored_reject.slot, 0U);
+    CHECK_EQ(restored_reject.generation, 0U);
+    CHECK(!restored.dig_cell(4, 31).ok());
+    CHECK(!restored.move_soil(4, 31, 4, 30).ok());
+    CHECK_EQ(restored.simulation_hash(), restored_before);
+
+    // Restore into a session that still had setup open must also close it.
+    nw::SimulationSession open_target;
+    CHECK(nw::SimulationSession::create(make_setup_config(32, 32),
+                                        open_target)
+              .ok());
+    clear_setup_world(open_target);
+    nw::OrganismId open_id{};
+    CHECK(open_target.spawn_organism_at(initial, 1, 1, open_id).ok());
+    CHECK(cs::parse_full(bytes, open_target) == nw::SnapshotError::None);
+    nw::OrganismId target_reject{};
+    CHECK(!open_target.spawn_organism_at(initial, 2, 2, target_reject).ok());
+    CHECK_EQ(target_reject.slot, 0U);
+    CHECK_EQ(target_reject.generation, 0U);
+
+    CHECK(restored.tick().ok());
+    CHECK_EQ(restored.simulation().tick_count(), 1u);
+    CHECK(!restored.dig_cell(4, 31).ok());
+    CHECK(!restored.move_soil(4, 31, 4, 30).ok());
 }

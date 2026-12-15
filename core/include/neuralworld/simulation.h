@@ -184,7 +184,15 @@ private:
         const std::array<std::uint8_t, nw::kMaxOrganisms>& present,
         std::array<std::uint8_t, nw::kMaxOrganisms>& moved);
 
+    // Scene-setup helpers used only by SimulationSession before the first
+    // tick. Not public Simulation API.
+    Status spawn_organism_at(const Physiology& initial, int x, int y,
+                             OrganismId& out);
+    Status dig_cell(int x, int y);
+    Status move_soil(int from_x, int from_y, int to_x, int to_y);
+
     // Test-only access seam for generation-wrap retirement. Not public API.
+    friend class SimulationSession;
     friend struct SimulationTestAccess;
     friend struct SnapshotAccess;
 };
