@@ -17,6 +17,39 @@ namespace {
 constexpr std::uint32_t kDemoOrganismCount = 8;
 constexpr std::size_t kDemoFoodCount = 12;
 constexpr std::size_t kDemoMaterialCount = 6;
+constexpr std::uint32_t kDemoCaveWidth = 24;
+constexpr std::uint32_t kDemoCaveHeight = 14;
+
+struct DemoColumnSpec {
+    int x_offset;
+    int height;
+};
+
+// Scene layout is expressed relative to the generated cave origin. With
+// 384x224 / seed 123456789 the cave is at x=180..203, y=105..118.
+constexpr std::array<DemoColumnSpec, 12> kDemoColumns{{
+    {3, 5},  {4, 5},  {5, 5},
+    {9, 5},  {10, 5}, {11, 5},
+    {15, 8}, {16, 8}, {17, 8},
+    {21, 8}, {22, 8}, {23, 8},
+}};
+
+constexpr std::array<std::pair<int, int>, 8> kDemoOrganismOffsets{{
+    {0, 11},  {6, 11},  {12, 11}, {18, 11},
+    {3, 6},   {9, 6},   {15, 3},  {21, 3},
+}};
+
+constexpr std::array<std::pair<int, int>, 12> kDemoFoodOffsets{{
+    {4, 3},  {6, 2},  {8, 4},
+    {0, 6},  {2, 8},  {6, 7},
+    {12, 2}, {18, 4}, {20, 4},
+    {12, 7}, {18, 6}, {20, 7},
+}};
+
+constexpr std::array<std::pair<int, int>, 6> kDemoMaterialOffsets{{
+    {7, 9},  {8, 9},  {8, 10},
+    {13, 9}, {14, 9}, {13, 10},
+}};
 
 Physiology demo_physiology(const PhysiologyTuning& tuning) {
     Physiology physiology{};
@@ -53,11 +86,6 @@ ItemValue demo_material() {
     return value;
 }
 
-bool is_free_for_item(const World& world, int x, int y) {
-    return world.cell(x, y) == CellType::Empty &&
-           !world.body_at(x, y, nullptr) && !world.item_at(x, y, nullptr);
-}
-
 class ManualOverrideController final : public Controller {
 public:
     ManualOverrideController(const Controller& fallback, OrganismId target,
@@ -83,12 +111,10 @@ private:
 
 SimulationRunner::SimulationRunner() {
     config_.seed = 123456789ULL;
-    // Cave is max(4, width/16) x max(3, height/16). A 32x3 cave in a
-    // 512x48 world lets the 8 production organisms spawn on the supported
-    // cave floor with open room and demo food nearby, so real NeuralController
-    // movement/Eat is visible immediately in the Viewer.
-    config_.world_width = 512;
-    config_.world_height = 48;
+    // Cave is max(4, width/16) x max(3, height/16). 384x224 yields a 24x14
+    // two-dimensional cave at x=180..203, y=105..118.
+    config_.world_width = 384;
+    config_.world_height = 224;
     tuning_ = kDefaultPhysiologyTuning;
 }
 
@@ -181,6 +207,19 @@ bool SimulationRunner::create_world(std::string& error) {
     }
     initialized_ = true;
     try {
+        if (!prepare_demo_terrain(error)) {
+            initialized_ = false;
+            return false;
+        }
+    } catch (...) {
+        initialized_ = false;
+        running_ = false;
+        accumulator_ticks_ = 0.0;
+        set_error("failed to prepare demo terrain: exception");
+        error = error_;
+        return false;
+    }
+    try {
         if (!spawn_demo_organisms(error)) {
             initialized_ = false;
             return false;
@@ -210,129 +249,82 @@ bool SimulationRunner::create_world(std::string& error) {
     return true;
 }
 
+bool SimulationRunner::prepare_demo_terrain(std::string& error) {
+    const nw::World& world = session_.simulation().world();
+    if (world.width() == 0 || world.height() == 0) {
+        error_ = "failed to prepare demo terrain: world is not initialized";
+        error = error_;
+        return false;
+    }
+    const nw::World::CellRect cave = world.start_cave();
+    if (cave.width != kDemoCaveWidth || cave.height != kDemoCaveHeight) {
+        error_ =
+            "failed to prepare demo terrain: unexpected demo cave geometry";
+        error = error_;
+        return false;
+    }
+    for (const DemoColumnSpec& column : kDemoColumns) {
+        const int x = cave.x + column.x_offset;
+        for (int level = 0; level < column.height; ++level) {
+            const int source_y = cave.y - 1 - level;
+            const Status status = session_.move_soil(
+                x, source_y, x, source_y + 1);
+            if (!status.ok()) {
+                error_ = "failed to prepare demo terrain: " + status.message;
+                error = error_;
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 bool SimulationRunner::spawn_demo_organisms(std::string& error) {
     if (test_throw_on_spawn_) {
         test_throw_on_spawn_ = false;
         throw std::runtime_error("injected spawn exception");
     }
+    const nw::World& world = session_.simulation().world();
+    const nw::World::CellRect cave = world.start_cave();
     std::array<OrganismId, kDemoOrganismCount> ids{};
     const Physiology initial = demo_physiology(tuning_);
-    const Status status = session_.spawn_initial_group(
-        initial, kDemoOrganismCount, ids.data(), ids.size());
-    if (!status.ok()) {
-        error_ = "failed to spawn demo organisms: " + status.message;
-        error = error_;
-        return false;
+    for (std::size_t i = 0; i < kDemoOrganismOffsets.size(); ++i) {
+        const auto& offset = kDemoOrganismOffsets[i];
+        const Status status = session_.spawn_organism_at(
+            initial, cave.x + offset.first, cave.y + offset.second, ids[i]);
+        if (!status.ok()) {
+            error_ = "failed to spawn demo organism: " + status.message;
+            error = error_;
+            return false;
+        }
     }
     organism_ids_.assign(ids.begin(), ids.end());
     return true;
 }
 
 bool SimulationRunner::spawn_demo_items(std::string& error) {
-    const World& world = session_.simulation().world();
+    const nw::World& world = session_.simulation().world();
     if (world.width() == 0 || world.height() == 0) {
         error_ = "failed to spawn demo items: world is not initialized";
         error = error_;
         return false;
     }
-
-    const int world_width = static_cast<int>(world.width());
-    const int world_height = static_cast<int>(world.height());
-    const World::CellRect cave = world.start_cave();
-
-    std::vector<std::pair<int, int>> cave_middle_cells;
-    std::vector<std::pair<int, int>> other_free_cells;
-    other_free_cells.reserve(static_cast<std::size_t>(world_width) *
-                             static_cast<std::size_t>(world_height) / 4U);
-
-    auto collect_cave = [&](int x, int y) {
-        if (x >= 0 && y >= 0 && x < world_width && y < world_height &&
-            is_free_for_item(world, x, y) &&
-            cave.height > 0 && y == cave.y + cave.height / 2) {
-            cave_middle_cells.emplace_back(x, y);
-        }
-    };
-    auto collect_other = [&](int x, int y) {
-        if (x >= 0 && y >= 0 && x < world_width && y < world_height &&
-            is_free_for_item(world, x, y)) {
-            other_free_cells.emplace_back(x, y);
-        }
-    };
-
-    for (int y = cave.y; y < cave.y + cave.height; ++y) {
-        for (int x = cave.x; x < cave.x + cave.width; ++x) {
-            collect_cave(x, y);
-        }
-    }
-    for (int y = 0; y < world_height; ++y) {
-        for (int x = 0; x < world_width; ++x) {
-            if (x >= cave.x && x < cave.x + cave.width && y >= cave.y &&
-                y < cave.y + cave.height) {
-                continue;
-            }
-            collect_other(x, y);
-        }
-    }
-
-    const std::size_t total_free =
-        cave_middle_cells.size() + other_free_cells.size();
-    const std::size_t food_count = std::min(kDemoFoodCount, total_free);
-    const std::size_t material_count = std::min(
-        kDemoMaterialCount, total_free - food_count);
-    const std::size_t total = food_count + material_count;
-    if (total == 0) {
-        error_ = "failed to spawn demo items: no free cells";
-        error = error_;
-        return false;
-    }
-
-    // Place a small number of Food items on the cave middle row (the only row
-    // probed horizontally by 3x3 bodies in a height-3 cave). This gives the
-    // production NeuralController visible Eat targets and open movement room
-    // instead of filling every destination cell with blocking items.
-    // Leave the first cave-middle cell empty so the rightmost organism has a
-    // free Move on tick 1 and can reach the contiguous Food cells on the next
-    // step (visible neural Move + Eat instead of an immediately blocked probe).
-    std::vector<std::pair<int, int>> cave_food_cells;
-    const std::size_t cave_food_target =
-        cave_middle_cells.size() > 1
-            ? std::min(food_count, cave_middle_cells.size() - 1)
-            : 0;
-    for (std::size_t i = 0; i < cave_food_target; ++i) {
-        cave_food_cells.push_back(cave_middle_cells[i + 1]);
-    }
-
-    const std::vector<std::pair<int, int>>& rest_cells = other_free_cells;
-
-    for (const auto& cell : cave_food_cells) {
+    const nw::World::CellRect cave = world.start_cave();
+    for (const auto& offset : kDemoFoodOffsets) {
         ItemId id{};
-        const Status status =
-            session_.spawn_item(demo_food(), cell.first, cell.second, id);
+        const Status status = session_.spawn_item(
+            demo_food(), cave.x + offset.first, cave.y + offset.second, id);
         if (!status.ok()) {
             error_ = "failed to spawn demo item: " + status.message;
             error = error_;
             return false;
         }
     }
-
-    const std::size_t remaining_food = food_count - cave_food_cells.size();
-    const std::size_t remaining_total = remaining_food + material_count;
-    if (remaining_total > rest_cells.size()) {
-        error_ = "failed to spawn demo items: insufficient free cells";
-        error = error_;
-        return false;
-    }
-    for (std::size_t index = 0; index < remaining_total; ++index) {
-        const std::size_t free_index =
-            remaining_total > 1
-                ? (index * (rest_cells.size() - 1)) / (remaining_total - 1)
-                : 0;
-        const auto& cell = rest_cells[free_index];
-        const ItemValue value =
-            index < remaining_food ? demo_food() : demo_material();
+    for (const auto& offset : kDemoMaterialOffsets) {
         ItemId id{};
-        const Status status =
-            session_.spawn_item(value, cell.first, cell.second, id);
+        const Status status = session_.spawn_item(
+            demo_material(), cave.x + offset.first, cave.y + offset.second,
+            id);
         if (!status.ok()) {
             error_ = "failed to spawn demo item: " + status.message;
             error = error_;

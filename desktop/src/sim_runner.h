@@ -137,6 +137,7 @@ private:
     friend struct SimulationRunnerTestAccess;
 
     bool create_world(std::string& error);
+    bool prepare_demo_terrain(std::string& error);
     bool spawn_demo_organisms(std::string& error);
     bool spawn_demo_items(std::string& error);
     Status next_tick();

@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "neuralworld/neural_factory.h"
+#include "neuralworld/physiology_tuning.h"
+#include "neuralworld/sensors.h"
 #include "../../tests/neural_controller_test_access.h"
 #include "../../tests/simulation_session_test_access.h"
 
@@ -43,6 +45,10 @@ struct SimulationRunnerTestAccess {
     static nw::SimulationSession& session(SimulationRunner& runner) {
         return runner.session_;
     }
+
+    static nw::Config& config(SimulationRunner& runner) {
+        return runner.config_;
+    }
 };
 
 } // namespace nw::desktop
@@ -56,6 +62,18 @@ void check(bool condition, const char* message) {
         std::fprintf(stderr, "[FAIL] %s\n", message);
         ++failures;
     }
+}
+
+nw::Physiology make_desktop_physiology() {
+    nw::Physiology physiology{};
+    physiology.energy = nw::kDefaultPhysiologyTuning.initial_energy;
+    physiology.max_energy = nw::kDefaultPhysiologyTuning.default_max_energy;
+    physiology.health = nw::kDefaultPhysiologyTuning.initial_health;
+    physiology.max_health = nw::kDefaultPhysiologyTuning.default_max_health;
+    physiology.max_fatigue = nw::kDefaultPhysiologyTuning.max_fatigue;
+    physiology.age_ticks = 0;
+    physiology.alive = true;
+    return physiology;
 }
 
 nw::NetworkResult failing_neural_factory(
@@ -1198,7 +1216,7 @@ void test_snapshot_diagnostics_are_read_only() {
           "schema 3 session must be measurable in snapshot v3");
     check(diagnostics.error == nw::SnapshotError::None,
           "snapshot v3 measure must succeed");
-    check(diagnostics.size == 165552ULL + 512ULL * 48ULL,
+    check(diagnostics.size == 165552ULL + 384ULL * 224ULL,
           "snapshot v3 measure must report the frozen size");
     check(runner.simulation().state_hash() == before,
           "snapshot diagnostics changed the state hash");
@@ -1212,7 +1230,7 @@ void test_snapshot_diagnostics_are_read_only() {
         runner.snapshot_diagnostics();
     check(populated.measure_ok &&
               populated.error == nw::SnapshotError::None &&
-              populated.size == 165552ULL + 512ULL * 48ULL,
+              populated.size == 165552ULL + 384ULL * 224ULL,
           "schema 3 session must remain measurable in snapshot v3");
     check(runner.simulation().state_hash() == after_steps,
           "populated snapshot diagnostics changed the state hash");
@@ -1576,6 +1594,304 @@ void test_diagnostics_noop_and_success_not_mixed() {
     }
 }
 
+void test_demo_scene_2d_geometry_and_spawns() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::Simulation& simulation = runner.simulation();
+    const nw::World& world = simulation.world();
+    check(world.width() == 384U && world.height() == 224U,
+          "D2 world dimensions must be 384x224");
+    const nw::World::CellRect cave = world.start_cave();
+    check(cave.x == 180 && cave.y == 105 &&
+              cave.width == 24 && cave.height == 14,
+          "D2 cave must be 24x14 at (180,105)");
+    check(runner.organism_ids().size() == 8U,
+          "D2 scene must contain exactly 8 organisms");
+    check(simulation.organism_count() == 8U,
+          "D2 Core organism count must be 8");
+
+    struct BodyPos {
+        int x;
+        int y;
+    };
+    constexpr std::array<BodyPos, 8> expected{{
+        {180, 116}, {186, 116}, {192, 116}, {198, 116},
+        {183, 111}, {189, 111}, {195, 108}, {201, 108},
+    }};
+    std::array<BodyPos, 8> actual{};
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        const nw::Organism* organism =
+            simulation.organism(runner.organism_ids()[i]);
+        check(organism != nullptr, "D2 organism missing");
+        if (organism == nullptr) {
+            return;
+        }
+        const nw::Body* body = world.body(organism->body);
+        check(body != nullptr, "D2 body missing");
+        if (body == nullptr) {
+            return;
+        }
+        check(body->width == 3 && body->height == 3,
+              "D2 body must be 3x3");
+        check(body->x == expected[i].x && body->y == expected[i].y,
+              "D2 organism spawn position mismatch");
+        actual[i] = BodyPos{body->x, body->y};
+
+        // All 9 body cells are Empty terrain and owned by this body.
+        for (int dy = 0; dy < 3; ++dy) {
+            for (int dx = 0; dx < 3; ++dx) {
+                check(world.cell(body->x + dx, body->y + dy) ==
+                          nw::CellType::Empty,
+                      "D2 body cell must be Empty terrain");
+                check(!world.item_at(body->x + dx, body->y + dy, nullptr),
+                      "D2 body cell must not contain an item");
+                nw::BodyId at{};
+                check(world.body_at(body->x + dx, body->y + dy, &at),
+                      "D2 body cell must be occupied by its body");
+            }
+        }
+
+        // The production network's supported sensor must be 1 before the first
+        // neural tick.
+        nw::Sensors sensors{};
+        check(nw::gather_sensors(simulation, *organism, sensors,
+                                 simulation.physiology_tuning()),
+              "D2 sensors unavailable before first tick");
+        check(sensors.supported == 1U,
+              "D2 organism is not supported before first tick");
+        for (int dx = 0; dx < 3; ++dx) {
+            check(world.cell(body->x + dx, body->y + 3) ==
+                      nw::CellType::Soil,
+                  "D2 support row must be Soil under every body column");
+        }
+    }
+
+    std::array<int, 8> xs{};
+    std::array<int, 8> ys{};
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+        xs[i] = actual[i].x;
+        ys[i] = actual[i].y;
+    }
+    std::sort(xs.begin(), xs.end());
+    std::sort(ys.begin(), ys.end());
+    const std::size_t distinct_x =
+        static_cast<std::size_t>(std::unique(xs.begin(), xs.end()) - xs.begin());
+    const std::size_t distinct_y =
+        static_cast<std::size_t>(std::unique(ys.begin(), ys.end()) - ys.begin());
+    check(distinct_x >= 3U, "D2 spawn X distribution needs at least 3 values");
+    check(distinct_y >= 3U, "D2 spawn Y distribution needs at least 3 values");
+
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+        for (std::size_t j = i + 1; j < actual.size(); ++j) {
+            const bool overlap =
+                actual[i].x < actual[j].x + 3 &&
+                actual[j].x < actual[i].x + 3 &&
+                actual[i].y < actual[j].y + 3 &&
+                actual[j].y < actual[i].y + 3;
+            check(!overlap, "D2 initial organism bodies overlap");
+        }
+    }
+
+    // Expected internal Soil geometry: 4 support column groups.
+    constexpr std::array<std::pair<int, int>, 4> column_groups{{
+        {183, 5}, {189, 5}, {195, 8}, {201, 8},
+    }};
+    std::size_t soil_in_cave = 0;
+    for (int y = cave.y; y < cave.y + cave.height; ++y) {
+        for (int x = cave.x; x < cave.x + cave.width; ++x) {
+            const bool soil = world.cell(x, y) == nw::CellType::Soil;
+            if (soil) {
+                ++soil_in_cave;
+            }
+            bool expected_soil = false;
+            for (const auto& group : column_groups) {
+                if (x >= group.first && x < group.first + 3 &&
+                    y >= cave.y + cave.height - group.second &&
+                    y < cave.y + cave.height) {
+                    expected_soil = true;
+                }
+            }
+            check(soil == expected_soil,
+                  "D2 cave Soil geometry mismatch");
+        }
+    }
+    check(soil_in_cave == 78U,
+          "D2 cave must contain exactly 78 Soil cells for platforms/columns");
+
+    // A clear 3-cell-high horizontal corridor remains across the cave.
+    for (int y = cave.y; y < cave.y + 3; ++y) {
+        for (int x = cave.x; x < cave.x + cave.width; ++x) {
+            check(world.cell(x, y) == nw::CellType::Empty,
+                  "D2 cave must keep a clear upper passage");
+        }
+    }
+}
+
+void test_demo_scene_2d_items_and_quadrants() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::Simulation& simulation = runner.simulation();
+    const nw::World& world = simulation.world();
+    const nw::World::CellRect cave = world.start_cave();
+
+    constexpr std::array<std::pair<int, int>, 12> expected_food{{
+        {4, 3},  {6, 2},  {8, 4},
+        {0, 6},  {2, 8},  {6, 7},
+        {12, 2}, {18, 4}, {20, 4},
+        {12, 7}, {18, 6}, {20, 7},
+    }};
+    constexpr std::array<std::pair<int, int>, 6> expected_material{{
+        {7, 9},  {8, 9},  {8, 10},
+        {13, 9}, {14, 9}, {13, 10},
+    }};
+
+    std::size_t food_count = 0;
+    std::size_t material_count = 0;
+    std::array<std::size_t, 4> quadrant_food{{0, 0, 0, 0}};
+    for (std::uint32_t slot = 0; slot < world.item_capacity(); ++slot) {
+        nw::ItemId id{};
+        if (!world.item_id_at_slot(slot, id)) {
+            continue;
+        }
+        const nw::Item* item = simulation.item(id);
+        check(item != nullptr, "D2 item must resolve in Core");
+        if (item == nullptr) {
+            continue;
+        }
+        check(world.in_bounds(item->x, item->y),
+              "D2 item must be inside the world");
+        check(world.cell(item->x, item->y) == nw::CellType::Empty,
+              "D2 item must be on Empty terrain");
+        check(!world.body_at(item->x, item->y, nullptr),
+              "D2 item must not occupy a body cell");
+        if (item->value.category == nw::ItemCategory::Food) {
+            ++food_count;
+            const int qx = item->x < cave.x + 12 ? 0 : 1;
+            const int qy = item->y < cave.y + 5 ? 0 : 1;
+            ++quadrant_food[static_cast<std::size_t>(qy * 2 + qx)];
+        } else if (item->value.category == nw::ItemCategory::Material) {
+            ++material_count;
+        }
+    }
+    check(food_count == 12U, "D2 scene must contain exactly 12 Food");
+    check(material_count == 6U,
+          "D2 scene must contain exactly 6 Material");
+    for (const std::size_t count : quadrant_food) {
+        check(count == 3U,
+              "D2 Food must be distributed as 3 per spatial quadrant");
+    }
+
+    for (const auto& offset : expected_food) {
+        nw::ItemId id{};
+        check(world.item_at(cave.x + offset.first, cave.y + offset.second,
+                            &id),
+              "D2 expected Food cell is missing");
+        const nw::Item* item = simulation.item(id);
+        check(item != nullptr &&
+                  item->value.category == nw::ItemCategory::Food,
+              "D2 expected Food category mismatch");
+    }
+    for (const auto& offset : expected_material) {
+        nw::ItemId id{};
+        check(world.item_at(cave.x + offset.first, cave.y + offset.second,
+                            &id),
+              "D2 expected Material cell is missing");
+        const nw::Item* item = simulation.item(id);
+        check(item != nullptr &&
+                  item->value.category == nw::ItemCategory::Material,
+              "D2 expected Material category mismatch");
+        check(item != nullptr && item->y >= cave.y + 9,
+              "D2 Material must be separated from Food clusters");
+    }
+}
+
+void test_demo_scene_2d_deterministic() {
+    nw::desktop::SimulationRunner first;
+    nw::desktop::SimulationRunner second;
+    init_runner(first);
+    init_runner(second);
+    check(first.simulation().state_hash() == second.simulation().state_hash(),
+          "D2 same seed/config produced different state hashes");
+    check(nw::desktop::SimulationRunnerTestAccess::session(first).state_hash() ==
+              nw::desktop::SimulationRunnerTestAccess::session(second)
+                  .state_hash(),
+          "D2 same seed/config produced different session hashes");
+    check(body_positions(first) == body_positions(second),
+          "D2 same seed/config produced different organism positions");
+    const nw::World& a = first.simulation().world();
+    const nw::World& b = second.simulation().world();
+    for (int y = 0; y < 120; ++y) {
+        for (int x = 170; x < 215; ++x) {
+            check(a.cell(x, y) == b.cell(x, y),
+                  "D2 deterministic terrain mismatch");
+        }
+    }
+    const nw::World::CellRect cave = a.start_cave();
+    for (int y = cave.y; y < cave.y + cave.height; ++y) {
+        for (int x = cave.x; x < cave.x + cave.width; ++x) {
+            nw::ItemId ia{};
+            nw::ItemId ib{};
+            const bool has_a = a.item_at(x, y, &ia);
+            const bool has_b = b.item_at(x, y, &ib);
+            check(has_a == has_b, "D2 deterministic item occupancy mismatch");
+        }
+    }
+}
+
+void test_demo_scene_setup_closed_after_first_tick() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::SimulationSession& const_session =
+        nw::desktop::SimulationRunnerTestAccess::session(runner);
+    const nw::World::CellRect cave =
+        const_session.simulation().world().start_cave();
+    const std::uint64_t before = runner.simulation().state_hash();
+    std::string error;
+    check(runner.step(error), "D2 first neural tick failed");
+    const std::uint64_t after_tick = runner.simulation().state_hash();
+    check(after_tick != before, "D2 first tick did not change Core state");
+    check(!runner.demo_movement_enabled(),
+          "D2 production default must use NeuralController");
+
+    nw::SimulationSession& session =
+        nw::desktop::SimulationRunnerTestAccess::session(runner);
+    nw::OrganismId rejected{55, 66};
+    check(!session
+               .spawn_organism_at(make_desktop_physiology(), cave.x + 1, cave.y + 1,
+                                  rejected)
+               .ok(),
+          "D2 scene setup allowed after first tick");
+    check(rejected.slot == 0U && rejected.generation == 0U,
+          "D2 rejected spawn did not clear out id");
+    check(!session.dig_cell(cave.x + 3, cave.y + 9).ok(),
+          "D2 dig_cell allowed after first tick");
+    check(!session.move_soil(cave.x + 3, cave.y + 9, cave.x + 4,
+                             cave.y + 9)
+               .ok(),
+          "D2 move_soil allowed after first tick");
+    check(runner.simulation().state_hash() == after_tick,
+          "D2 closed setup call changed simulation hash");
+}
+
+void test_demo_scene_setup_failure_is_explicit() {
+    nw::desktop::SimulationRunner runner;
+    nw::Config& config = nw::desktop::SimulationRunnerTestAccess::config(runner);
+    config.world_width = 256;
+    config.world_height = 128;
+    std::string error;
+    check(!runner.initialize(error),
+          "D2 scene setup failure must fail initialization");
+    check(runner.has_error(), "D2 setup failure did not set runner error");
+    check(error.find("unexpected demo cave geometry") != std::string::npos,
+          "D2 setup failure diagnostic is missing");
+    check(!runner.initialized(),
+          "D2 setup failure left runner initialized");
+    check(!runner.demo_movement_enabled(),
+          "D2 setup failure enabled Demo Wander fallback");
+    check(!runner.running(),
+          "D2 failed setup left runner running");
+}
+
 } // namespace
 
 int main() {
@@ -1612,6 +1928,11 @@ int main() {
     test_environment_refresh_tracks_active_simulation();
     test_snapshot_diagnostics_are_read_only();
     test_default_runner_uses_neural_controller();
+    test_demo_scene_2d_geometry_and_spawns();
+    test_demo_scene_2d_items_and_quadrants();
+    test_demo_scene_2d_deterministic();
+    test_demo_scene_setup_closed_after_first_tick();
+    test_demo_scene_setup_failure_is_explicit();
     test_neural_binding_failure_is_diagnosed_without_wander_fallback();
     test_diagnostics_reset_and_organism_switch_are_not_stale();
     test_diagnostics_noop_and_success_not_mixed();
