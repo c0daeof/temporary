@@ -1348,6 +1348,9 @@ Status Simulation::update_flora(const Environment& environment) {
 }
 
 Status Simulation::tick(Controller& controller) {
+    for (ActionDiagnosticSlot& diagnostic : action_diagnostics_) {
+        diagnostic = ActionDiagnosticSlot{};
+    }
     if (world_.width() == 0) {
         return Status::error(ErrorCode::InvalidArgument,
                              "simulation is not initialized");
@@ -1792,10 +1795,43 @@ Status Simulation::tick(Controller& controller) {
         }
     }
 
+    // Read-only action/execution diagnostics for hosts. Fixed capacity, not
+    // serialized, and deliberately excluded from every state hash.
+    for (std::uint32_t i = 0; i < nw::kMaxOrganisms; ++i) {
+        const OrganismSlot& slot = organism_slots_[i];
+        if (slot.state != SlotState::Active || !slot.organism.phys.alive ||
+            present[i] != 1) {
+            continue;
+        }
+        ActionDiagnosticSlot& diagnostic = action_diagnostics_[i];
+        diagnostic.organism = slot.organism.id;
+        diagnostic.result.valid = true;
+        diagnostic.result.command = commands[i];
+        diagnostic.result.moved = moved[i] != 0;
+        diagnostic.result.ate = ate[i] != 0;
+        diagnostic.result.picked = picked[i] != 0;
+        diagnostic.result.dropped = dropped[i] != 0;
+        diagnostic.result.rested = rested[i] != 0;
+    }
+
     if (tick_count_ != std::numeric_limits<std::uint64_t>::max()) {
         ++tick_count_;
     }
     return Status::success();
+}
+
+ActionExecutionDiagnostics Simulation::last_action_diagnostics(
+    OrganismId id) const noexcept {
+    if (id.slot >= nw::kMaxOrganisms || id.generation == 0) {
+        return ActionExecutionDiagnostics{};
+    }
+    const ActionDiagnosticSlot& diagnostic = action_diagnostics_[id.slot];
+    if (!diagnostic.result.valid ||
+        diagnostic.organism.slot != id.slot ||
+        diagnostic.organism.generation != id.generation) {
+        return ActionExecutionDiagnostics{};
+    }
+    return diagnostic.result;
 }
 
 std::uint64_t Simulation::state_hash() const noexcept {

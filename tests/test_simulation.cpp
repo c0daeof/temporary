@@ -1033,3 +1033,127 @@ TEST(simulation_neural_controller_eat_vertical) {
     CHECK(organism->phys.energy > before);
     CHECK(simulation.item(food) == nullptr);
 }
+
+TEST(simulation_action_diagnostics_record_command_and_outcome) {
+    const nw::Config config = make_config(32, 32, 41);
+    Simulation simulation;
+    CHECK(Simulation::create(config, simulation).ok());
+    clear_world(simulation);
+    CHECK(nw::SimulationTestAccess::install_organism(
+        simulation, 0, 4, 4, make_physiology(50000, 100000),
+        nw::MoveDir::None));
+    nw::Organism* organism =
+        nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    if (organism == nullptr) {
+        return;
+    }
+    const nw::OrganismId id{0, 1};
+    CHECK(!simulation.last_action_diagnostics(id).valid);
+
+    DecisionController move_east(
+        nw::ActionCommand{nw::MoveDir::E, nw::ActionKind::Move});
+    CHECK(simulation.tick(move_east).ok());
+    nw::ActionExecutionDiagnostics d =
+        simulation.last_action_diagnostics(id);
+    CHECK(d.valid);
+    CHECK(d.command.move == nw::MoveDir::E);
+    CHECK(d.command.action == nw::ActionKind::Move);
+    CHECK(d.moved);
+    CHECK(!d.ate && !d.picked && !d.dropped && !d.rested);
+    {
+        const nw::Body* body = simulation.world().body(organism->body);
+        CHECK(body != nullptr);
+        if (body != nullptr) {
+            CHECK_EQ(body->x, 5);
+        }
+    }
+
+    CHECK(nw::WorldTestAccess::set_cell(
+        nw::SimulationTestAccess::world_mut(simulation), 4, 4,
+        nw::CellType::Soil));
+    DecisionController move_west(
+        nw::ActionCommand{nw::MoveDir::W, nw::ActionKind::Move});
+    CHECK(simulation.tick(move_west).ok());
+    d = simulation.last_action_diagnostics(id);
+    CHECK(d.valid);
+    CHECK(d.command.move == nw::MoveDir::W);
+    CHECK(!d.moved);
+
+    DecisionController eat_east(
+        nw::ActionCommand{nw::MoveDir::E, nw::ActionKind::Eat});
+    nw::ItemId food{};
+    CHECK(simulation.spawn_item(make_test_item(), 8, 5, food).ok());
+    CHECK(simulation.tick(eat_east).ok());
+    d = simulation.last_action_diagnostics(id);
+    CHECK(d.valid);
+    CHECK(d.command.move == nw::MoveDir::E);
+    CHECK(d.command.action == nw::ActionKind::Eat);
+    CHECK(!d.moved);
+    CHECK(d.ate);
+    CHECK(simulation.item(food) == nullptr);
+
+    CHECK(simulation.tick(eat_east).ok());
+    d = simulation.last_action_diagnostics(id);
+    CHECK(d.valid);
+    CHECK(d.command.action == nw::ActionKind::Eat);
+    CHECK(!d.ate);
+
+    organism = nw::SimulationTestAccess::organism_slot(simulation, 0);
+    CHECK(organism != nullptr);
+    if (organism != nullptr) {
+        organism->phys.fatigue = 1000;
+        DecisionController rest(
+            nw::ActionCommand{nw::MoveDir::None, nw::ActionKind::Rest});
+        CHECK(simulation.tick(rest).ok());
+        d = simulation.last_action_diagnostics(id);
+        CHECK(d.valid);
+        CHECK(d.command.action == nw::ActionKind::Rest);
+        CHECK(d.rested);
+
+        organism = nw::SimulationTestAccess::organism_slot(simulation, 0);
+        CHECK(organism != nullptr);
+        if (organism != nullptr) {
+            organism->phys.fatigue = 0;
+            CHECK(simulation.tick(rest).ok());
+            d = simulation.last_action_diagnostics(id);
+            CHECK(d.valid);
+            CHECK(d.command.action == nw::ActionKind::Rest);
+            CHECK(!d.rested);
+        }
+    }
+
+    nw::ItemId pickup_item{};
+    CHECK(simulation.spawn_item(make_test_item(), 8, 5, pickup_item).ok());
+    DecisionController pickup(
+        nw::ActionCommand{nw::MoveDir::E, nw::ActionKind::Pickup});
+    CHECK(simulation.tick(pickup).ok());
+    d = simulation.last_action_diagnostics(id);
+    CHECK(d.valid);
+    CHECK(d.command.action == nw::ActionKind::Pickup);
+    CHECK(d.picked);
+    CHECK(!d.moved && !d.ate && !d.dropped && !d.rested);
+    CHECK(simulation.tick(pickup).ok());
+    d = simulation.last_action_diagnostics(id);
+    CHECK(d.valid);
+    CHECK(!d.picked);
+
+    DecisionController drop(
+        nw::ActionCommand{nw::MoveDir::E, nw::ActionKind::Drop});
+    CHECK(simulation.tick(drop).ok());
+    d = simulation.last_action_diagnostics(id);
+    CHECK(d.valid);
+    CHECK(d.command.action == nw::ActionKind::Drop);
+    CHECK(d.dropped);
+    CHECK(simulation.tick(drop).ok());
+    d = simulation.last_action_diagnostics(id);
+    CHECK(d.valid);
+    CHECK(!d.dropped);
+
+    DecisionController invalid(nw::ActionCommand{
+        nw::MoveDir::None, static_cast<nw::ActionKind>(99)});
+    CHECK(!simulation.tick(invalid).ok());
+    CHECK(!simulation.last_action_diagnostics(id).valid);
+    CHECK(!simulation.last_action_diagnostics(nw::OrganismId{0, 99}).valid);
+    CHECK(!simulation.last_action_diagnostics(nw::OrganismId{32, 1}).valid);
+}

@@ -125,6 +125,40 @@ const char* move_dir_name(nw::MoveDir direction) {
     return "?";
 }
 
+const char* action_kind_name(nw::ActionKind action) {
+    switch (action) {
+    case nw::ActionKind::Move: return "Move";
+    case nw::ActionKind::Eat: return "Eat";
+    case nw::ActionKind::Pickup: return "Pickup";
+    case nw::ActionKind::Drop: return "Drop";
+    case nw::ActionKind::Rest: return "Rest";
+    }
+    return "?";
+}
+
+const char* action_result_name(
+    const nw::ActionExecutionDiagnostics& diagnostics) {
+    switch (diagnostics.command.action) {
+    case nw::ActionKind::Move:
+        if (diagnostics.command.move == nw::MoveDir::None) {
+            return "no-op (no direction)";
+        }
+        return diagnostics.moved ? "Move succeeded"
+                                 : "Move blocked / not moved";
+    case nw::ActionKind::Eat:
+        return diagnostics.ate ? "Eat succeeded"
+                               : "Eat no-op (no target or consumed)";
+    case nw::ActionKind::Pickup:
+        return diagnostics.picked ? "Pickup succeeded" : "Pickup no-op";
+    case nw::ActionKind::Drop:
+        return diagnostics.dropped ? "Drop succeeded" : "Drop no-op";
+    case nw::ActionKind::Rest:
+        return diagnostics.rested ? "Rest succeeded"
+                                  : "Rest no-op (fatigue 0)";
+    }
+    return "?";
+}
+
 const char* item_category_name(nw::ItemCategory category) {
     switch (category) {
     case nw::ItemCategory::Food: return "Food";
@@ -250,7 +284,7 @@ void draw_network_section(const nw::Network* network, bool demo_movement) {
     if (network == nullptr) {
         ImGui::TextDisabled(
             demo_movement
-                ? "Not bound: temporary Move source is active."
+                ? "Not bound: Demo Wander (test mode) is active."
                 : "Not bound yet: run one NeuralController tick.");
         return;
     }
@@ -368,6 +402,58 @@ void draw_network_section(const nw::Network* network, bool demo_movement) {
     draw_list->AddText(ImVec2(canvas_max.x - pad - 24.0F,
                               canvas_max.y - 16.0F),
                        IM_COL32(120, 165, 225, 255), "OUT");
+}
+
+void draw_action_diagnostics_section(
+    const nw::desktop::SimulationRunner& runner, nw::OrganismId selected) {
+    ImGui::TextDisabled("NEURAL / CORE ACTION DIAGNOSTICS");
+    ImGui::Text("Controller: %s",
+                runner.demo_movement_enabled()
+                    ? "Demo Wander (test mode)"
+                    : "NeuralController (production)");
+    const nw::desktop::SimulationRunner::NeuralIntentDiagnostics intent =
+        runner.neural_intent(selected);
+    if (!intent.available) {
+        ImGui::TextDisabled(
+            runner.demo_movement_enabled()
+                ? "Neural Intent: N/A (Demo Wander active)"
+                : "Neural Intent: N/A (no neural tick yet)");
+    } else {
+        ImGui::Text("Neural Intent: action=%s dir=%s",
+                    action_kind_name(intent.action),
+                    move_dir_name(intent.move));
+        ImGui::TextWrapped(
+            "Outputs: N=%d NE=%d E=%d SE=%d S=%d SW=%d W=%d NW=%d "
+            "None=%d Move=%d Eat=%d Pickup=%d Drop=%d Rest=%d",
+            static_cast<int>(intent.outputs.values[0]),
+            static_cast<int>(intent.outputs.values[1]),
+            static_cast<int>(intent.outputs.values[2]),
+            static_cast<int>(intent.outputs.values[3]),
+            static_cast<int>(intent.outputs.values[4]),
+            static_cast<int>(intent.outputs.values[5]),
+            static_cast<int>(intent.outputs.values[6]),
+            static_cast<int>(intent.outputs.values[7]),
+            static_cast<int>(intent.outputs.values[8]),
+            static_cast<int>(intent.outputs.values[9]),
+            static_cast<int>(intent.outputs.values[10]),
+            static_cast<int>(intent.outputs.values[11]),
+            static_cast<int>(intent.outputs.values[12]),
+            static_cast<int>(intent.outputs.values[13]));
+    }
+    const nw::ActionExecutionDiagnostics execution =
+        runner.action_diagnostics(selected);
+    if (!execution.valid) {
+        ImGui::TextDisabled("Core Command: N/A (no tick result)");
+        ImGui::TextDisabled("Core Result: N/A");
+        ImGui::TextDisabled("Position changed: N/A");
+        return;
+    }
+    ImGui::Text("Core Command: action=%s dir=%s",
+                action_kind_name(execution.command.action),
+                move_dir_name(execution.command.move));
+    ImGui::Text("Core Result: %s", action_result_name(execution));
+    ImGui::Text("Position changed: %s",
+                execution.moved ? "yes" : "no");
 }
 
 void draw_control_panel(nw::desktop::SimulationRunner& runner,
@@ -648,7 +734,9 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                             organism->uniform_attempt_counter);
                 ImGui::Text("Last intent: %s",
                             move_dir_name(organism->intent));
-
+                ImGui::Spacing();
+                draw_action_diagnostics_section(runner, selected);
+                ImGui::Spacing();
                 ImGui::Text("Inventory: %zu / %d",
                             organism->inventory.size(),
                             static_cast<int>(nw::kInventoryCapacity));
@@ -669,7 +757,7 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                 ImGui::TextDisabled("MANUAL TEST CONTROL");
                 if (!runner.demo_movement_enabled()) {
                     ImGui::TextDisabled(
-                        "Enable the temporary Move source to use test actions.");
+                        "Enable Demo Wander (test mode) to use test actions.");
                 } else {
                     const bool manual_locked = runner.running();
                     if (manual_locked) {
@@ -799,8 +887,11 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
                 ImGui::Text("Rest ticks to 0: %lld",
                             static_cast<long long>(rest_ticks));
                 ImGui::Spacing();
-                draw_network_section(runner.network(selected),
-                                     runner.demo_movement_enabled());
+                draw_network_section(
+                    runner.demo_movement_enabled()
+                        ? nullptr
+                        : runner.network(selected),
+                    runner.demo_movement_enabled());
                 ImGui::Spacing();
                 if (ImGui::Button("Focus Selection", ImVec2(136.0F, 0.0F))) {
                     world_view.focus_on_cell(body->x + 1, body->y + 1, 16.0);
@@ -860,18 +951,18 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
 
     ImGui::TextDisabled("MOVEMENT SOURCE");
     bool demo_movement = runner.demo_movement_enabled();
-    if (ImGui::Checkbox("Temporary deterministic Move source",
+    if (ImGui::Checkbox("Demo Wander (test-only movement source)",
                         &demo_movement)) {
         runner.set_demo_movement_enabled(demo_movement);
     }
     ImGui::TextWrapped(
-        "Desktop-only deterministic Move commands, validated by the real Core. "
-        "Not a biological behavior. Turn it off to use NeuralController "
-        "again.");
+        "Disabled by default. Production ticks use the Core NeuralController "
+        "(schema 3, 50 synapses); there is no automatic fallback to Wander on "
+        "neural errors.");
     ImGui::TextWrapped(
-        "The standard network still has no synapses, so without the temporary "
-        "source organisms emit no actions. Eating exists in Core but is not "
-        "triggered by this Move-only source.");
+        "When enabled, WanderController drives ordinary movement and manual "
+        "test actions are available. Not biological behavior; disable to "
+        "return to NeuralController.");
 
     ImGui::Spacing();
     ImGui::Separator();
@@ -1433,6 +1524,7 @@ int main(int argc, char** argv) {
                 return 1;
             }
             const std::string prefix = command_line.capture.directory + "/";
+            runner.set_demo_movement_enabled(true);
             const nw::World::CellRect cave =
                 runner.simulation().world().start_cave();
             world_view.focus_on_cell(cave.x + cave.width / 2,
@@ -1666,6 +1758,7 @@ int main(int argc, char** argv) {
             const std::string prefix = command_line.capture.directory + "/";
             const std::uint64_t initial_hash =
                 runner.simulation().state_hash();
+            runner.set_demo_movement_enabled(true);
 
             render_frame();
             render_frame();
@@ -1976,6 +2069,46 @@ int main(int argc, char** argv) {
                 return 1;
             }
 
+            // The production NeuralController may move the actor on this
+            // binding tick; re-resolve its body and choose a probe cell that is
+            // still empty before spawning the capture plant.
+            {
+                const nw::Organism* moved_organism =
+                    runner.simulation().organism(actor);
+                if (moved_organism == nullptr) {
+                    std::fprintf(stderr, "sensor capture actor disappeared\n");
+                    return 1;
+                }
+                const nw::World& probe_world = runner.simulation().world();
+                actor_body = probe_world.body(moved_organism->body);
+                bool probe_found = false;
+                if (actor_body != nullptr) {
+                    for (const ProbeDirection& direction : kProbeDirections) {
+                        const int x = actor_body->x + 1 + 2 * direction.dx;
+                        const int y = actor_body->y + 1 + 2 * direction.dy;
+                        if (!probe_world.in_bounds(x, y) ||
+                            probe_world.cell(x, y) != nw::CellType::Empty ||
+                            probe_world.body_at(x, y, nullptr) ||
+                            probe_world.item_at(x, y, nullptr) ||
+                            probe_world.flora_ref(x, y) != 0xFFFFU) {
+                            continue;
+                        }
+                        probe_x = x;
+                        probe_y = y;
+                        probe_found = true;
+                        break;
+                    }
+                }
+                if (actor_body == nullptr || !probe_found) {
+                    std::fprintf(stderr,
+                                 "sensor capture has no empty probe after "
+                                 "NeuralController tick\n");
+                    return 1;
+                }
+                world_view.focus_on_cell(actor_body->x + 1,
+                                         actor_body->y + 1, 16.0);
+            }
+
             auto log_sensors = [&](const char* label) {
                 const nw::Organism* organism =
                     runner.simulation().organism(actor);
@@ -2106,6 +2239,7 @@ int main(int argc, char** argv) {
                 return 1;
             }
             const std::string prefix = command_line.capture.directory + "/";
+            runner.set_demo_movement_enabled(true);
 
             struct ProbeDirection {
                 nw::MoveDir dir;
@@ -2518,6 +2652,7 @@ int main(int argc, char** argv) {
             const std::string prefix = command_line.capture.directory + "/";
             const std::uint64_t initial_hash =
                 runner.simulation().state_hash();
+            runner.set_demo_movement_enabled(true);
 
             if (command_line.capture.plant_scenario) {
                 auto find_anchor = [&](std::uint32_t& cell) -> bool {
@@ -2640,16 +2775,29 @@ int main(int argc, char** argv) {
                     ++changed_off;
                 }
             }
-            std::printf("movement_off changed_bodies=%zu tick=%" PRIu64 "\n",
-                        changed_off, runner.simulation().tick_count());
-            if (changed_off != 0) {
+            std::size_t bound_networks = 0;
+            for (const nw::OrganismId id : runner.organism_ids()) {
+                const nw::Organism* organism =
+                    runner.simulation().organism(id);
+                if (organism != nullptr && organism->phys.alive &&
+                    runner.network(id) != nullptr) {
+                    ++bound_networks;
+                }
+            }
+            std::printf(
+                "neural_after_demo changed_bodies=%zu bound_networks=%zu "
+                "tick=%" PRIu64 "\n",
+                changed_off, bound_networks,
+                runner.simulation().tick_count());
+            if (bound_networks == 0) {
                 std::fprintf(stderr,
-                             "bodies moved after disabling the demo source\n");
+                             "no NeuralController network bound after demo "
+                             "mode was disabled\n");
                 return 1;
             }
             has_selection = false;
             render_frame();
-            log_scene("movement_off");
+            log_scene("neural_controller");
             if (!save_screenshot(renderer, prefix + "05_movement_off.bmp",
                                  render_error)) {
                 std::fprintf(stderr, "%s\n", render_error.c_str());

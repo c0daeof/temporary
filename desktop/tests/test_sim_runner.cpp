@@ -9,6 +9,10 @@
 #include <utility>
 #include <vector>
 
+#include "neuralworld/neural_factory.h"
+#include "../../tests/neural_controller_test_access.h"
+#include "../../tests/simulation_session_test_access.h"
+
 namespace nw::desktop {
 
 struct SimulationRunnerTestAccess {
@@ -35,6 +39,10 @@ struct SimulationRunnerTestAccess {
     static void set_throw_on_spawn(SimulationRunner& runner, bool value) {
         runner.test_throw_on_spawn_ = value;
     }
+
+    static nw::SimulationSession& session(SimulationRunner& runner) {
+        return runner.session_;
+    }
 };
 
 } // namespace nw::desktop
@@ -48,6 +56,15 @@ void check(bool condition, const char* message) {
         std::fprintf(stderr, "[FAIL] %s\n", message);
         ++failures;
     }
+}
+
+nw::NetworkResult failing_neural_factory(
+    nw::Network& out, const nw::NetworkBuildContext& context) noexcept {
+    (void)context;
+    out.clear();
+    nw::NetworkResult result{};
+    result.error = nw::NetworkError::CapacityExhausted;
+    return result;
 }
 
 bool nearly_equal(double a, double b) {
@@ -283,6 +300,8 @@ void test_create_exception_is_reported_and_recoverable() {
     check(!runner.initialized(), "create exception left runner initialized");
     check(runner.has_error(), "create exception did not set error");
     check(!runner.running(), "create exception left runner running");
+    check(!runner.demo_movement_enabled(),
+          "create failure fell back to Demo Wander");
 
     nw::desktop::SimulationRunnerTestAccess::set_throw_on_create(runner, false);
     check(runner.initialize(error), "retry after create exception failed");
@@ -469,8 +488,11 @@ void test_max_ticks_per_frame_caps_execution() {
 void test_demo_movement_moves_organisms() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
+    check(!runner.demo_movement_enabled(),
+          "production default must use NeuralController, not Demo Wander");
+    runner.set_demo_movement_enabled(true);
     check(runner.demo_movement_enabled(),
-          "temporary movement source must be enabled by default");
+          "Demo Wander must be explicitly enableable");
     const std::vector<BodyPosition> before = body_positions(runner);
 
     std::string error;
@@ -496,6 +518,8 @@ void test_demo_movement_is_deterministic() {
     nw::desktop::SimulationRunner second;
     init_runner(first);
     init_runner(second);
+    first.set_demo_movement_enabled(true);
+    second.set_demo_movement_enabled(true);
 
     std::string error;
     for (int i = 0; i < 120; ++i) {
@@ -508,26 +532,40 @@ void test_demo_movement_is_deterministic() {
           "same seed and ticks produced different organism positions");
 }
 
-void test_disabling_demo_movement_stops_body_motion() {
+void test_disabling_demo_returns_to_neural_controller() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
+    const nw::OrganismId id = runner.organism_ids().front();
+    runner.set_demo_movement_enabled(true);
     std::string error;
     for (int i = 0; i < 60; ++i) {
-        check(runner.step(error), "pre-toggle step failed");
+        check(runner.step(error), "demo step failed");
     }
-    const std::vector<BodyPosition> before = body_positions(runner);
+    check(runner.network(id) == nullptr,
+          "Demo Wander unexpectedly bound NeuralController");
+    check(!runner.neural_intent(id).available,
+          "Demo Wander produced a neural intent");
 
     runner.set_demo_movement_enabled(false);
     check(!runner.demo_movement_enabled(),
-          "demo movement toggle did not turn off");
-    for (int i = 0; i < 60; ++i) {
-        check(runner.step(error), "post-toggle step failed");
-    }
-    const std::vector<BodyPosition> after = body_positions(runner);
-    check(runner.simulation().tick_count() == 120,
-          "ticks did not continue after disabling the movement source");
-    check(changed_positions(before, after) == 0,
-          "organisms kept moving through the NeuralController path");
+          "demo mode toggle did not turn off");
+    check(!runner.neural_intent(id).available,
+          "stale neural intent was shown before the next neural tick");
+    check(runner.step(error), "neural step after demo mode failed");
+    check(runner.network(id) != nullptr,
+          "disabling demo mode did not bind the production NeuralController");
+    const nw::desktop::SimulationRunner::NeuralIntentDiagnostics intent =
+        runner.neural_intent(id);
+    check(intent.available,
+          "NeuralController tick did not produce neural intent");
+    const nw::ActionExecutionDiagnostics execution =
+        runner.action_diagnostics(id);
+    check(execution.valid, "Core action diagnostics missing after neural tick");
+    check(execution.command.action == intent.action &&
+              execution.command.move == intent.move,
+          "Core command does not match NeuralController intent");
+    check(runner.simulation().tick_count() == 61,
+          "ticks did not continue across the source switch");
 }
 
 void test_selection_and_stats_are_read_only() {
@@ -575,22 +613,13 @@ void test_neural_network_data_is_read_only() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
     const nw::OrganismId id = runner.organism_ids().front();
+    check(!runner.demo_movement_enabled(),
+          "production default must use NeuralController");
     std::string error;
+    check(runner.step(error), "default neural step failed");
 
-    // The temporary Move source must not bind or mutate NeuralController.
-    check(runner.network(id) == nullptr,
-          "network was bound before a NeuralController tick");
-    for (int i = 0; i < 20; ++i) {
-        check(runner.step(error), "demo step failed");
-    }
-    check(runner.network(id) == nullptr,
-          "temporary Move source bound the NeuralController network");
-
-    // Switching back to the normal path binds the real controller network.
-    runner.set_demo_movement_enabled(false);
-    check(runner.step(error), "NeuralController step failed");
     const nw::Network* network = runner.network(id);
-    check(network != nullptr, "bound network is missing");
+    check(network != nullptr, "production default did not bind network");
     if (network == nullptr) {
         return;
     }
@@ -610,6 +639,8 @@ void test_neural_network_data_is_read_only() {
 
     const std::uint64_t hash_before = runner.simulation().state_hash();
     (void)runner.network(id);
+    (void)runner.neural_intent(id);
+    (void)runner.action_diagnostics(id);
     for (std::uint16_t slot = 0; slot < nw::kMaxNeuronsPerNetwork; ++slot) {
         (void)network->neuron_at_slot(slot);
     }
@@ -617,7 +648,21 @@ void test_neural_network_data_is_read_only() {
         (void)network->synapse_at_slot(slot);
     }
     check(runner.simulation().state_hash() == hash_before,
-          "read-only network inspection changed the state hash");
+          "read-only network/diagnostic inspection changed the state hash");
+
+    nw::desktop::SimulationRunner demo;
+    init_runner(demo);
+    const nw::OrganismId demo_id = demo.organism_ids().front();
+    demo.set_demo_movement_enabled(true);
+    for (int i = 0; i < 20; ++i) {
+        check(demo.step(error), "demo step failed");
+    }
+    check(demo.network(demo_id) == nullptr,
+          "Demo Wander bound NeuralController");
+    check(!demo.neural_intent(demo_id).available,
+          "Demo Wander produced neural intent");
+    check(demo.action_diagnostics(demo_id).valid,
+          "Demo Wander did not produce Core execution diagnostics");
 }
 
 
@@ -676,8 +721,11 @@ bool advance_until_adjacent(nw::desktop::SimulationRunner& runner,
 void test_manual_pickup_and_drop_through_core() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
+    check(!runner.demo_movement_enabled(),
+          "production default must not enable Demo Wander");
+    runner.set_demo_movement_enabled(true);
     check(runner.demo_movement_enabled(),
-          "manual test control requires the demo Move source");
+          "manual test control requires explicit Demo Wander mode");
 
     nw::OrganismId id{};
     nw::MoveDir pickup_dir = nw::MoveDir::None;
@@ -711,6 +759,15 @@ void test_manual_pickup_and_drop_through_core() {
           "manual command was not consumed");
     check(runner.simulation().state_hash() != before_hash,
           "manual pickup did not change Core state");
+    {
+        const nw::ActionExecutionDiagnostics pickup_result =
+            runner.action_diagnostics(id);
+        check(pickup_result.valid &&
+                  pickup_result.command.action == nw::ActionKind::Pickup &&
+                  pickup_result.command.move == pickup_dir &&
+                  pickup_result.picked && !pickup_result.moved,
+              "pickup diagnostics do not match the executed Core command");
+    }
 
     const nw::Organism* after = runner.simulation().organism(id);
     check(after != nullptr, "selected organism missing after pickup");
@@ -763,6 +820,15 @@ void test_manual_pickup_and_drop_through_core() {
     check(runner.queue_manual_command(id, drop),
           "manual drop command was not accepted");
     check(runner.step(error), "manual drop tick failed");
+    {
+        const nw::ActionExecutionDiagnostics drop_result =
+            runner.action_diagnostics(id);
+        check(drop_result.valid &&
+                  drop_result.command.action == nw::ActionKind::Drop &&
+                  drop_result.command.move == drop_dir &&
+                  drop_result.dropped && !drop_result.moved,
+              "drop diagnostics do not match the executed Core command");
+    }
     const nw::Organism* dropped = runner.simulation().organism(id);
     check(dropped != nullptr, "selected organism missing after drop");
     if (dropped == nullptr) {
@@ -782,6 +848,7 @@ void test_manual_pickup_and_drop_through_core() {
 void test_manual_command_rejected_while_running() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
+    runner.set_demo_movement_enabled(true);
 
     nw::OrganismId id{};
     nw::MoveDir dir = nw::MoveDir::None;
@@ -857,6 +924,7 @@ void test_manual_command_rejected_while_running() {
 void test_start_clears_pending_manual_command() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
+    runner.set_demo_movement_enabled(true);
     const nw::OrganismId id = runner.organism_ids().front();
     nw::ActionCommand command{};
     command.move = nw::MoveDir::E;
@@ -876,6 +944,8 @@ void test_start_clears_pending_manual_command() {
 void test_manual_command_requires_temporary_source() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
+    check(!runner.demo_movement_enabled(),
+          "Demo Wander must be disabled by default");
     const nw::OrganismId id = runner.organism_ids().front();
     runner.set_demo_movement_enabled(false);
     nw::ActionCommand command{};
@@ -893,11 +963,19 @@ void test_manual_command_requires_temporary_source() {
     check(runner.step(error), "manual command tick failed");
     check(!runner.manual_command_pending(),
           "manual command was not consumed by one tick");
+    const nw::ActionExecutionDiagnostics manual_result =
+        runner.action_diagnostics(id);
+    check(manual_result.valid &&
+              manual_result.command.action == nw::ActionKind::Pickup &&
+              manual_result.command.move == nw::MoveDir::E &&
+              !manual_result.moved,
+          "manual command diagnostics do not reflect the Core command");
 }
 
 void test_food_decay_over_ticks_in_demo() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
+    runner.set_demo_movement_enabled(true);
     const nw::desktop::SimulationRunner::FoodStats initial = runner.food_stats();
     check(initial.count > 0, "demo scene has no Food");
     check(initial.freshness_min == 900, "demo Food must start at freshness 900");
@@ -933,6 +1011,7 @@ void test_food_stats_and_move_cost_are_read_only() {
 void test_manual_rest_through_core() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
+    runner.set_demo_movement_enabled(true);
     std::string error;
     nw::OrganismId target{};
     const nw::Organism* organism = nullptr;
@@ -973,6 +1052,15 @@ void test_manual_rest_through_core() {
     check(runner.manual_command_pending(), "manual Rest was not pending");
     check(runner.step(error), "manual Rest step failed");
     check(!runner.manual_command_pending(), "manual Rest was not consumed");
+    {
+        const nw::ActionExecutionDiagnostics rest_result =
+            runner.action_diagnostics(target);
+        check(rest_result.valid &&
+                  rest_result.command.action == nw::ActionKind::Rest &&
+                  rest_result.command.move == nw::MoveDir::None &&
+                  rest_result.rested && !rest_result.moved,
+              "Rest diagnostics do not reflect a successful Core Rest");
+    }
 
     const nw::Organism* after = runner.simulation().organism(target);
     check(after != nullptr, "target missing after Rest");
@@ -997,6 +1085,7 @@ void test_manual_rest_through_core() {
 void test_rest_at_zero_fatigue_charges_basal_only() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
+    runner.set_demo_movement_enabled(true);
     const nw::OrganismId id = runner.organism_ids().front();
     const nw::Organism* organism = runner.simulation().organism(id);
     check(organism != nullptr, "selected organism missing");
@@ -1012,6 +1101,14 @@ void test_rest_at_zero_fatigue_charges_basal_only() {
     check(runner.queue_manual_command(id, rest), "manual Rest was rejected");
     std::string error;
     check(runner.step(error), "manual Rest step failed");
+    {
+        const nw::ActionExecutionDiagnostics rest_result =
+            runner.action_diagnostics(id);
+        check(rest_result.valid &&
+                  rest_result.command.action == nw::ActionKind::Rest &&
+                  !rest_result.rested && !rest_result.moved,
+              "zero-fatigue Rest diagnostics reported false success");
+    }
 
     const nw::Organism* after = runner.simulation().organism(id);
     check(after != nullptr, "selected organism missing after Rest");
@@ -1025,6 +1122,7 @@ void test_rest_at_zero_fatigue_charges_basal_only() {
 void test_manual_rest_rejected_while_running() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
+    runner.set_demo_movement_enabled(true);
     const nw::OrganismId id = runner.organism_ids().front();
     runner.start();
     nw::ActionCommand rest{};
@@ -1040,6 +1138,7 @@ void test_manual_rest_rejected_while_running() {
 void test_wander_does_not_eat_or_rest_autonomously() {
     nw::desktop::SimulationRunner runner;
     init_runner(runner);
+    runner.set_demo_movement_enabled(true);
     const std::size_t ground_food_before = runner.ground_food_count();
     const std::uint64_t units_before = runner.ground_food_total_quantity();
     std::string error;
@@ -1099,7 +1198,7 @@ void test_snapshot_diagnostics_are_read_only() {
           "schema 3 session must be measurable in snapshot v3");
     check(diagnostics.error == nw::SnapshotError::None,
           "snapshot v3 measure must succeed");
-    check(diagnostics.size == 165552ULL + 256ULL * 128ULL,
+    check(diagnostics.size == 165552ULL + 512ULL * 48ULL,
           "snapshot v3 measure must report the frozen size");
     check(runner.simulation().state_hash() == before,
           "snapshot diagnostics changed the state hash");
@@ -1113,10 +1212,368 @@ void test_snapshot_diagnostics_are_read_only() {
         runner.snapshot_diagnostics();
     check(populated.measure_ok &&
               populated.error == nw::SnapshotError::None &&
-              populated.size == 165552ULL + 256ULL * 128ULL,
+              populated.size == 165552ULL + 512ULL * 48ULL,
           "schema 3 session must remain measurable in snapshot v3");
     check(runner.simulation().state_hash() == after_steps,
           "populated snapshot diagnostics changed the state hash");
+}
+
+bool find_eat_noop_target(const nw::desktop::SimulationRunner& runner,
+                          nw::OrganismId& out_id, nw::MoveDir& out_dir) {
+    for (const nw::OrganismId id : runner.organism_ids()) {
+        const nw::Organism* organism = runner.simulation().organism(id);
+        if (organism == nullptr || !organism->phys.alive) {
+            continue;
+        }
+        const nw::Body* body =
+            runner.simulation().world().body(organism->body);
+        if (body == nullptr) {
+            continue;
+        }
+        const int cx = body->x + 1;
+        const int cy = body->y + 1;
+        for (std::size_t i = 0; i < kDirectionVectors.size(); ++i) {
+            const int px = cx + 2 * kDirectionVectors[i].first;
+            const int py = cy + 2 * kDirectionVectors[i].second;
+            const nw::World& world = runner.simulation().world();
+            if (!world.in_bounds(px, py) ||
+                world.item_at(px, py, nullptr)) {
+                continue;
+            }
+            const std::uint32_t cell = static_cast<std::uint32_t>(
+                world.index_of(px, py));
+            if (runner.simulation().plant_at_cell(cell) != nullptr) {
+                continue;
+            }
+            out_id = id;
+            out_dir = nw::kSensorDirections[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+bool find_adjacent_ground_food(
+    const nw::desktop::SimulationRunner& runner, nw::OrganismId& out_id,
+    nw::MoveDir& out_dir, nw::ItemId& out_item) {
+    for (const nw::OrganismId id : runner.organism_ids()) {
+        const nw::Organism* organism = runner.simulation().organism(id);
+        if (organism == nullptr || !organism->phys.alive) {
+            continue;
+        }
+        const nw::Body* body =
+            runner.simulation().world().body(organism->body);
+        if (body == nullptr) {
+            continue;
+        }
+        const int cx = body->x + 1;
+        const int cy = body->y + 1;
+        for (std::size_t i = 0; i < kDirectionVectors.size(); ++i) {
+            const int px = cx + 2 * kDirectionVectors[i].first;
+            const int py = cy + 2 * kDirectionVectors[i].second;
+            nw::ItemId item{};
+            if (!runner.simulation().world().item_at(px, py, &item)) {
+                continue;
+            }
+            const nw::Item* item_ptr = runner.simulation().item(item);
+            if (item_ptr != nullptr &&
+                item_ptr->value.category == nw::ItemCategory::Food) {
+                out_id = id;
+                out_dir = nw::kSensorDirections[i];
+                out_item = item;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool advance_until_adjacent_food(nw::desktop::SimulationRunner& runner,
+                                 nw::OrganismId& out_id,
+                                 nw::MoveDir& out_dir,
+                                 nw::ItemId& out_item) {
+    for (int i = 0; i < 4000; ++i) {
+        if (find_adjacent_ground_food(runner, out_id, out_dir, out_item)) {
+            return true;
+        }
+        std::string error;
+        if (!runner.step(error)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+bool find_blocked_move_direction(const nw::desktop::SimulationRunner& runner,
+                                 nw::OrganismId& out_id,
+                                 nw::MoveDir& out_dir) {
+    for (const nw::OrganismId id : runner.organism_ids()) {
+        const nw::Organism* organism = runner.simulation().organism(id);
+        if (organism == nullptr || !organism->phys.alive) {
+            continue;
+        }
+        const nw::World& world = runner.simulation().world();
+        const nw::Body* body = world.body(organism->body);
+        if (body == nullptr) {
+            continue;
+        }
+        for (std::size_t i = 0; i < kDirectionVectors.size(); ++i) {
+            const nw::Body candidate{
+                body->x + kDirectionVectors[i].first,
+                body->y + kDirectionVectors[i].second, 3, 3};
+            if (!world.can_place_body(candidate, organism->body)) {
+                out_id = id;
+                out_dir = nw::kSensorDirections[i];
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void test_default_runner_uses_neural_controller() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    check(!runner.demo_movement_enabled(),
+          "production default must not use Demo Wander");
+    const nw::OrganismId id = runner.organism_ids().front();
+    check(runner.network(id) == nullptr,
+          "network bound before the first NeuralController tick");
+    check(!runner.neural_intent(id).available,
+          "neural intent reported before any tick");
+    check(!runner.action_diagnostics(id).valid,
+          "Core diagnostics reported before any tick");
+
+    std::string error;
+    check(runner.step(error), "default NeuralController step failed");
+    const nw::Network* network = runner.network(id);
+    check(network != nullptr,
+          "default step did not bind the production NeuralController");
+    if (network != nullptr) {
+        check(network->input_schema_version() == 3u &&
+                  network->output_schema_version() == 3u,
+              "production binding used an unexpected schema");
+        check(network->active_neuron_count() == 94u &&
+                  network->active_synapse_count() == 50u,
+              "production binding used an unexpected network");
+    }
+    const nw::desktop::SimulationRunner::NeuralIntentDiagnostics intent =
+        runner.neural_intent(id);
+    const nw::ActionExecutionDiagnostics execution =
+        runner.action_diagnostics(id);
+    check(intent.available,
+          "production NeuralController did not expose neural intent");
+    check(execution.valid,
+          "production NeuralController did not expose Core execution result");
+    check(execution.command.action == intent.action &&
+              execution.command.move == intent.move,
+          "default Core command differs from neural intent");
+}
+
+void test_neural_binding_failure_is_diagnosed_without_wander_fallback() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::OrganismId id = runner.organism_ids().front();
+    const nw::Organism* organism_before = runner.simulation().organism(id);
+    check(organism_before != nullptr, "selected organism missing before test");
+    if (organism_before == nullptr) {
+        return;
+    }
+    const nw::Body* body_before =
+        runner.simulation().world().body(organism_before->body);
+    check(body_before != nullptr, "selected body missing before test");
+    if (body_before == nullptr) {
+        return;
+    }
+    const int before_x = body_before->x;
+    const int before_y = body_before->y;
+
+    nw::SimulationSession& session =
+        nw::desktop::SimulationRunnerTestAccess::session(runner);
+    nw::NeuralController& controller =
+        nw::SimulationSessionTestAccess::controller(session);
+    nw::NetworkFactory failing{};
+    failing.build = &failing_neural_factory;
+    nw::NeuralControllerTestAccess::set_factory(controller, failing);
+
+    std::string error;
+    check(!runner.step(error),
+          "neural binding failure was not reported as a step failure");
+    check(runner.has_error(),
+          "neural binding failure did not set runner error");
+    check(error.find("neural controller binding failed") != std::string::npos,
+          "neural binding failure diagnostic is missing");
+    check(!runner.demo_movement_enabled(),
+          "neural binding failure fell back to Demo Wander");
+    check(runner.network(id) == nullptr,
+          "failed binding unexpectedly produced a bound network");
+    check(!runner.neural_intent(id).available,
+          "failed binding produced neural intent");
+    const nw::Organism* organism_after = runner.simulation().organism(id);
+    check(organism_after != nullptr, "organism missing after failed tick");
+    if (organism_after != nullptr) {
+        const nw::Body* body_after =
+            runner.simulation().world().body(organism_after->body);
+        check(body_after != nullptr, "body missing after failed tick");
+        if (body_after != nullptr) {
+            check(body_after->x == before_x && body_after->y == before_y,
+                  "binding failure moved the organism (Wander fallback)");
+        }
+    }
+
+    check(runner.reset(error), "reset after binding failure failed");
+    check(!runner.has_error(), "reset kept binding failure error");
+    check(!runner.demo_movement_enabled(),
+          "reset changed production controller mode");
+    nw::SimulationSession& reset_session =
+        nw::desktop::SimulationRunnerTestAccess::session(runner);
+    nw::NeuralController& reset_controller =
+        nw::SimulationSessionTestAccess::controller(reset_session);
+    nw::NeuralControllerTestAccess::set_factory(reset_controller,
+                                                nw::NetworkFactory{});
+    check(runner.step(error), "neural step after reset failed");
+    check(runner.network(id) != nullptr,
+          "reset did not restore working NeuralController binding");
+}
+
+void test_diagnostics_reset_and_organism_switch_are_not_stale() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::OrganismId first = runner.organism_ids()[0];
+    const nw::OrganismId second = runner.organism_ids()[1];
+    std::string error;
+    check(runner.step(error), "default neural step failed");
+    check(runner.action_diagnostics(first).valid &&
+              runner.action_diagnostics(second).valid,
+          "per-organism Core diagnostics missing after tick");
+    check(runner.neural_intent(first).available &&
+              runner.neural_intent(second).available,
+          "per-organism neural intent missing after tick");
+
+    check(runner.reset(error), "diagnostic reset failed");
+    check(!runner.action_diagnostics(first).valid,
+          "Core diagnostics survived reset");
+    check(!runner.neural_intent(first).available,
+          "neural intent survived reset");
+    check(runner.network(first) == nullptr,
+          "bound network survived reset");
+
+    nw::desktop::SimulationRunner demo;
+    init_runner(demo);
+    demo.set_demo_movement_enabled(true);
+    const nw::OrganismId manual_id = demo.organism_ids()[0];
+    const nw::OrganismId wander_id = demo.organism_ids()[1];
+    nw::ActionCommand rest{};
+    rest.move = nw::MoveDir::None;
+    rest.action = nw::ActionKind::Rest;
+    check(demo.queue_manual_command(manual_id, rest),
+          "manual diagnostic command was not queued");
+    check(demo.step(error), "manual diagnostic step failed");
+    const nw::ActionExecutionDiagnostics manual_result =
+        demo.action_diagnostics(manual_id);
+    const nw::ActionExecutionDiagnostics wander_result =
+        demo.action_diagnostics(wander_id);
+    check(manual_result.valid &&
+              manual_result.command.action == nw::ActionKind::Rest &&
+              manual_result.command.move == nw::MoveDir::None,
+          "per-organism manual command diagnostics are stale or mixed");
+    check(wander_result.valid &&
+              wander_result.command.action == nw::ActionKind::Move,
+          "other organism did not report its own Wander command");
+    check(!demo.neural_intent(manual_id).available,
+          "demo manual tick reported stale neural intent");
+}
+
+void test_diagnostics_noop_and_success_not_mixed() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    runner.set_demo_movement_enabled(true);
+    std::string error;
+
+    nw::OrganismId noop_id{};
+    nw::MoveDir noop_dir = nw::MoveDir::None;
+    check(find_eat_noop_target(runner, noop_id, noop_dir),
+          "no empty probe direction found for Eat no-op test");
+    if (noop_id.generation != 0) {
+        nw::ActionCommand eat{};
+        eat.move = noop_dir;
+        eat.action = nw::ActionKind::Eat;
+        check(runner.queue_manual_command(noop_id, eat),
+              "manual Eat no-op command was not queued");
+        check(runner.step(error), "manual Eat no-op step failed");
+        const nw::ActionExecutionDiagnostics result =
+            runner.action_diagnostics(noop_id);
+        check(result.valid &&
+                  result.command.action == nw::ActionKind::Eat &&
+                  result.command.move == noop_dir &&
+                  !result.ate && !result.moved,
+              "Eat no-op was reported as a successful Eat");
+    }
+
+    nw::OrganismId food_actor{};
+    nw::MoveDir food_dir = nw::MoveDir::None;
+    nw::ItemId food_item{};
+    check(advance_until_adjacent_food(runner, food_actor, food_dir,
+                                       food_item),
+          "no organism became adjacent to ground Food");
+    if (food_actor.generation != 0) {
+        nw::ActionCommand eat{};
+        eat.move = food_dir;
+        eat.action = nw::ActionKind::Eat;
+        check(runner.queue_manual_command(food_actor, eat),
+              "manual Eat success command was not queued");
+        check(runner.step(error), "manual Eat success step failed");
+        const nw::ActionExecutionDiagnostics result =
+            runner.action_diagnostics(food_actor);
+        check(result.valid &&
+                  result.command.action == nw::ActionKind::Eat &&
+                  result.command.move == food_dir &&
+                  result.ate && !result.moved,
+              "successful Eat was not reported by Core diagnostics");
+    }
+
+    nw::OrganismId blocked_id{};
+    nw::MoveDir blocked_dir = nw::MoveDir::None;
+    check(find_blocked_move_direction(runner, blocked_id, blocked_dir),
+          "no blocked Move direction found in demo scene");
+    if (blocked_id.generation != 0) {
+        const nw::Organism* organism =
+            runner.simulation().organism(blocked_id);
+        check(organism != nullptr, "blocked test organism missing");
+        if (organism != nullptr) {
+            const nw::Body* body_before =
+                runner.simulation().world().body(organism->body);
+            check(body_before != nullptr, "blocked body missing");
+            const int before_x = body_before != nullptr ? body_before->x : 0;
+            const int before_y = body_before != nullptr ? body_before->y : 0;
+            nw::ActionCommand move{};
+            move.move = blocked_dir;
+            move.action = nw::ActionKind::Move;
+            check(runner.queue_manual_command(blocked_id, move),
+                  "manual blocked Move was not queued");
+            check(runner.step(error), "manual blocked Move step failed");
+            const nw::ActionExecutionDiagnostics result =
+                runner.action_diagnostics(blocked_id);
+            check(result.valid &&
+                      result.command.action == nw::ActionKind::Move &&
+                      result.command.move == blocked_dir &&
+                      !result.moved,
+                  "blocked Move was reported as a successful Move");
+            const nw::Organism* after =
+                runner.simulation().organism(blocked_id);
+            check(after != nullptr, "blocked organism missing after Move");
+            if (after != nullptr) {
+                const nw::Body* body_after =
+                    runner.simulation().world().body(after->body);
+                check(body_after != nullptr, "blocked body missing after Move");
+                if (body_after != nullptr) {
+                    check(body_after->x == before_x &&
+                              body_after->y == before_y,
+                          "blocked Move changed the organism position");
+                }
+            }
+        }
+    }
 }
 
 } // namespace
@@ -1139,7 +1596,7 @@ int main() {
     test_max_ticks_per_frame_caps_execution();
     test_demo_movement_moves_organisms();
     test_demo_movement_is_deterministic();
-    test_disabling_demo_movement_stops_body_motion();
+    test_disabling_demo_returns_to_neural_controller();
     test_selection_and_stats_are_read_only();
     test_neural_network_data_is_read_only();
     test_manual_pickup_and_drop_through_core();
@@ -1154,6 +1611,10 @@ int main() {
     test_wander_does_not_eat_or_rest_autonomously();
     test_environment_refresh_tracks_active_simulation();
     test_snapshot_diagnostics_are_read_only();
+    test_default_runner_uses_neural_controller();
+    test_neural_binding_failure_is_diagnosed_without_wander_fallback();
+    test_diagnostics_reset_and_organism_switch_are_not_stale();
+    test_diagnostics_noop_and_success_not_mixed();
     if (failures != 0) {
         std::fprintf(stderr, "%d desktop runner check(s) failed\n", failures);
         return 1;

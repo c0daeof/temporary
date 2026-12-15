@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "neuralworld/item.h"
+#include "neuralworld/neural_io.h"
 #include "neuralworld/simulation_session.h"
 #include "neuralworld/snapshot.h"
 #include "wander_controller.h"
@@ -35,21 +36,40 @@ public:
     bool step(std::string& error);
     void set_speed(double speed);
 
-    // Temporary Desktop-only movement source control. When enabled, ticks are
-    // driven by WanderController; when disabled the normal NeuralController
-    // path is used and its state is not modified by this toggle.
+    // Explicit Desktop demo/test-only movement source. Disabled by default:
+    // production ticks use the session's real NeuralController (factory ID 0).
+    // When enabled, ticks are driven by WanderController (and manual test
+    // commands are allowed); enabling never mutates the NeuralController state.
+    // There is no automatic fallback to WanderController on neural errors.
     bool demo_movement_enabled() const { return demo_movement_enabled_; }
     void set_demo_movement_enabled(bool enabled) {
         demo_movement_enabled_ = enabled;
+        last_tick_used_neural_ = false;
     }
 
     // One-shot manual test control. The command is delivered through the real
     // Controller -> Simulation tick pipeline on the next executed tick; it is
-    // not applied directly to Core. Only available while paused and while the
-    // temporary Move source is enabled (other organisms keep using
-    // WanderController). While running it is rejected and nothing is queued.
+    // not applied directly to Core. Only available while paused and while Demo
+    // Wander is enabled (other organisms keep using WanderController). While
+    // running it is rejected and nothing is queued.
     bool queue_manual_command(OrganismId target, ActionCommand command);
     bool manual_command_pending() const { return manual_pending_; }
+
+    // Read-only diagnostics derived from the last production neural tick's
+    // persistent output neurons (no network re-evaluation). Available only when
+    // the last tick used the internal NeuralController and is not stale after
+    // demo/manual ticks, reset or demo-mode changes.
+    struct NeuralIntentDiagnostics {
+        bool available = false;
+        MoveDir move = MoveDir::None;
+        ActionKind action = ActionKind::Move;
+        NeuralOutputs outputs{};
+    };
+    NeuralIntentDiagnostics neural_intent(OrganismId organism) const;
+    // Read-only Core command/execution result from the last completed tick.
+    ActionExecutionDiagnostics action_diagnostics(OrganismId organism) const {
+        return simulation().last_action_diagnostics(organism);
+    }
 
     bool initialized() const { return initialized_; }
     bool running() const { return running_; }
@@ -130,7 +150,8 @@ private:
     bool initialized_ = false;
     bool session_created_ = false;
     bool running_ = false;
-    bool demo_movement_enabled_ = true;
+    bool demo_movement_enabled_ = false;
+    bool last_tick_used_neural_ = false;
     bool manual_pending_ = false;
     OrganismId manual_target_{};
     ActionCommand manual_command_{};

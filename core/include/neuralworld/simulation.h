@@ -16,6 +16,19 @@
 
 namespace nw {
 
+// Read-only diagnostics for the last successfully completed tick of one
+// organism. Non-serialized and not part of any state hash; exists only to let
+// hosts display the processed Core command and its actual outcome.
+struct ActionExecutionDiagnostics {
+    bool valid = false;
+    ActionCommand command{};
+    bool moved = false;
+    bool ate = false;
+    bool picked = false;
+    bool dropped = false;
+    bool rested = false;
+};
+
 // Owns the physical world and a fixed-capacity biological registry. Simulation
 // is the only bridge between World and organisms; it never exposes a mutable
 // World reference. tick(Controller&) runs the full deterministic lifecycle;
@@ -48,6 +61,11 @@ public:
     }
 
     const Organism* organism(OrganismId id) const;
+    // Returns the last completed tick's processed ActionCommand and execution
+    // outcome for this exact organism id; invalid after create/reset, after a
+    // failed tick, or for an organism that did not participate in the last tick.
+    ActionExecutionDiagnostics last_action_diagnostics(
+        OrganismId id) const noexcept;
     const Plant* plant(PlantId id) const;
     bool plant_id_at_slot(std::uint32_t slot, PlantId& out) const;
     const Plant* plant_at_cell(std::uint32_t cell_index) const;
@@ -104,8 +122,15 @@ private:
         SlotState state = SlotState::Free;
     };
 
+    struct ActionDiagnosticSlot {
+        OrganismId organism{};
+        ActionExecutionDiagnostics result{};
+    };
+
     World world_{};
     std::array<OrganismSlot, nw::kMaxOrganisms> organism_slots_{};
+    std::array<ActionDiagnosticSlot, nw::kMaxOrganisms>
+        action_diagnostics_{};
     std::array<Plant, nw::kMaxPlants> plant_slots_{};
     std::uint32_t active_organisms_ = 0;
     std::uint32_t active_plants_ = 0;

@@ -83,8 +83,12 @@ private:
 
 SimulationRunner::SimulationRunner() {
     config_.seed = 123456789ULL;
-    config_.world_width = 256;
-    config_.world_height = 128;
+    // Cave is max(4, width/16) x max(3, height/16). A 32x3 cave in a
+    // 512x48 world lets the 8 production organisms spawn on the supported
+    // cave floor with open room and demo food nearby, so real NeuralController
+    // movement/Eat is visible immediately in the Viewer.
+    config_.world_width = 512;
+    config_.world_height = 48;
     tuning_ = kDefaultPhysiologyTuning;
 }
 
@@ -121,6 +125,7 @@ bool SimulationRunner::reset(std::string& error) {
     manual_pending_ = false;
     manual_target_ = OrganismId{};
     manual_command_ = ActionCommand{};
+    last_tick_used_neural_ = false;
     initialized_ = false;
     try {
         if (test_throw_on_reset_) {
@@ -139,6 +144,7 @@ bool SimulationRunner::reset(std::string& error) {
 }
 
 bool SimulationRunner::create_world(std::string& error) {
+    last_tick_used_neural_ = false;
     SimulationSessionConfig session_config{};
     session_config.config = config_;
     session_config.tuning = tuning_;
@@ -234,22 +240,28 @@ bool SimulationRunner::spawn_demo_items(std::string& error) {
     const int world_height = static_cast<int>(world.height());
     const World::CellRect cave = world.start_cave();
 
-    std::vector<std::pair<int, int>> free_cells;
-    free_cells.reserve(static_cast<std::size_t>(world_width) *
-                       static_cast<std::size_t>(world_height) / 4U);
+    std::vector<std::pair<int, int>> cave_middle_cells;
+    std::vector<std::pair<int, int>> other_free_cells;
+    other_free_cells.reserve(static_cast<std::size_t>(world_width) *
+                             static_cast<std::size_t>(world_height) / 4U);
 
-    auto collect = [&](int x, int y) {
+    auto collect_cave = [&](int x, int y) {
+        if (x >= 0 && y >= 0 && x < world_width && y < world_height &&
+            is_free_for_item(world, x, y) &&
+            cave.height > 0 && y == cave.y + cave.height / 2) {
+            cave_middle_cells.emplace_back(x, y);
+        }
+    };
+    auto collect_other = [&](int x, int y) {
         if (x >= 0 && y >= 0 && x < world_width && y < world_height &&
             is_free_for_item(world, x, y)) {
-            free_cells.emplace_back(x, y);
+            other_free_cells.emplace_back(x, y);
         }
     };
 
-    // Prefer the starting cave so the scene is legible at the default zoom,
-    // then fill from the rest of the world deterministically.
     for (int y = cave.y; y < cave.y + cave.height; ++y) {
         for (int x = cave.x; x < cave.x + cave.width; ++x) {
-            collect(x, y);
+            collect_cave(x, y);
         }
     }
     for (int y = 0; y < world_height; ++y) {
@@ -258,14 +270,15 @@ bool SimulationRunner::spawn_demo_items(std::string& error) {
                 y < cave.y + cave.height) {
                 continue;
             }
-            collect(x, y);
+            collect_other(x, y);
         }
     }
 
-    const std::size_t food_count =
-        std::min(kDemoFoodCount, free_cells.size());
+    const std::size_t total_free =
+        cave_middle_cells.size() + other_free_cells.size();
+    const std::size_t food_count = std::min(kDemoFoodCount, total_free);
     const std::size_t material_count = std::min(
-        kDemoMaterialCount, free_cells.size() - food_count);
+        kDemoMaterialCount, total_free - food_count);
     const std::size_t total = food_count + material_count;
     if (total == 0) {
         error_ = "failed to spawn demo items: no free cells";
@@ -273,16 +286,53 @@ bool SimulationRunner::spawn_demo_items(std::string& error) {
         return false;
     }
 
-    for (std::size_t index = 0; index < total; ++index) {
-        const std::size_t free_index =
-            total > 1
-                ? (index * (free_cells.size() - 1)) / (total - 1)
-                : 0;
-        const auto [x, y] = free_cells[free_index];
+    // Place a small number of Food items on the cave middle row (the only row
+    // probed horizontally by 3x3 bodies in a height-3 cave). This gives the
+    // production NeuralController visible Eat targets and open movement room
+    // instead of filling every destination cell with blocking items.
+    // Leave the first cave-middle cell empty so the rightmost organism has a
+    // free Move on tick 1 and can reach the contiguous Food cells on the next
+    // step (visible neural Move + Eat instead of an immediately blocked probe).
+    std::vector<std::pair<int, int>> cave_food_cells;
+    const std::size_t cave_food_target =
+        cave_middle_cells.size() > 1
+            ? std::min(food_count, cave_middle_cells.size() - 1)
+            : 0;
+    for (std::size_t i = 0; i < cave_food_target; ++i) {
+        cave_food_cells.push_back(cave_middle_cells[i + 1]);
+    }
+
+    const std::vector<std::pair<int, int>>& rest_cells = other_free_cells;
+
+    for (const auto& cell : cave_food_cells) {
         ItemId id{};
+        const Status status =
+            session_.spawn_item(demo_food(), cell.first, cell.second, id);
+        if (!status.ok()) {
+            error_ = "failed to spawn demo item: " + status.message;
+            error = error_;
+            return false;
+        }
+    }
+
+    const std::size_t remaining_food = food_count - cave_food_cells.size();
+    const std::size_t remaining_total = remaining_food + material_count;
+    if (remaining_total > rest_cells.size()) {
+        error_ = "failed to spawn demo items: insufficient free cells";
+        error = error_;
+        return false;
+    }
+    for (std::size_t index = 0; index < remaining_total; ++index) {
+        const std::size_t free_index =
+            remaining_total > 1
+                ? (index * (rest_cells.size() - 1)) / (remaining_total - 1)
+                : 0;
+        const auto& cell = rest_cells[free_index];
         const ItemValue value =
-            index < food_count ? demo_food() : demo_material();
-        const Status status = session_.spawn_item(value, x, y, id);
+            index < remaining_food ? demo_food() : demo_material();
+        ItemId id{};
+        const Status status =
+            session_.spawn_item(value, cell.first, cell.second, id);
         if (!status.ok()) {
             error_ = "failed to spawn demo item: " + status.message;
             error = error_;
@@ -387,14 +437,61 @@ void SimulationRunner::update(double wall_dt_seconds) {
 Status SimulationRunner::next_tick() {
     if (manual_pending_) {
         manual_pending_ = false;
+        last_tick_used_neural_ = false;
         ManualOverrideController controller(wander_controller_, manual_target_,
                                            manual_command_);
         return session_.tick(controller);
     }
     if (demo_movement_enabled_) {
+        last_tick_used_neural_ = false;
         return session_.tick(wander_controller_);
     }
-    return session_.tick();
+    const Status status = session_.tick();
+    if (!status.ok()) {
+        last_tick_used_neural_ = false;
+        return status;
+    }
+    for (const OrganismId id : organism_ids_) {
+        const Organism* organism = simulation().organism(id);
+        if (organism == nullptr || !organism->phys.alive) {
+            continue;
+        }
+        if (session_.network(id) == nullptr) {
+            last_tick_used_neural_ = false;
+            return Status::error(
+                ErrorCode::InvalidConfig,
+                "neural controller binding failed for organism " +
+                    std::to_string(id.slot) + "/" +
+                    std::to_string(id.generation));
+        }
+    }
+    last_tick_used_neural_ = true;
+    return Status::success();
+}
+
+SimulationRunner::NeuralIntentDiagnostics SimulationRunner::neural_intent(
+    OrganismId organism) const {
+    NeuralIntentDiagnostics diagnostics{};
+    if (demo_movement_enabled_ || !last_tick_used_neural_) {
+        return diagnostics;
+    }
+    const Network* network = session_.network(organism);
+    if (network == nullptr) {
+        return diagnostics;
+    }
+    for (std::uint16_t slot = 0; slot < nw::kMaxNeuronsPerNetwork; ++slot) {
+        const Neuron* neuron = network->neuron_at_slot(slot);
+        if (neuron == nullptr || neuron->kind != NeuronKind::Output ||
+            neuron->channel >= kNeuralOutputChannels) {
+            continue;
+        }
+        diagnostics.outputs.values[neuron->channel] = neuron->output_q8_8;
+    }
+    const ActionCommand command = decode_action(diagnostics.outputs);
+    diagnostics.move = command.move;
+    diagnostics.action = command.action;
+    diagnostics.available = true;
+    return diagnostics;
 }
 
 bool SimulationRunner::queue_manual_command(OrganismId target,
