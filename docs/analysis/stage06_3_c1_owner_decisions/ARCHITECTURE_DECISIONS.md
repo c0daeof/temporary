@@ -23,10 +23,10 @@ state hash was changed for this record.
 |---|---|---|---|
 | ADR-01 | Neural authority | **Accepted architectural principle** | Neural Network remains the sole source of behavioral decisions (locomotion direction, behavioral intent, Food/Plant interaction, Rest/other actions when applicable). Core provides sensors, validates physical feasibility, executes commands, runs Gravity/other physics, and reports execution results. Core never chooses an alternative direction on behalf of the network. Hidden Wander, automatic movement on `Neural Intent=None`, undocumented fallback, and hidden state machines replacing neural decisions are forbidden. Blocked direction is reported; next decision belongs to the Network. |
 | ADR-02 | Perception / Decision / Execution Feedback | **Accepted three-part contract principle**; exact fields/indices/format **open in C.2** | Perception supplies current Food/Plant, obstacles, accessible-space geometry, support/fall state, physiology and previous-action results. Decision emits locomotion intent, interaction intent, and additional behavioral signals if needed. Execution Feedback reports previous tick's requested direction, action executed, movement succeeded/blocked, Gravity fall, final position delta, interaction success/failure. `Action moved`, `Gravity fell`, and net coordinate change are separate facts and must not be merged. |
-| ADR-03 | Continuous exploration | **Accepted architectural principle** | Exploration is an autonomous behavioral process and must not depend exclusively on Food presence or `supported=1`. The organism continues exploring without probe Food, does not stop merely because Food leaves the probe, continues after landing, chooses available directions, and does not loop forever on a blocked direction. Reasonable stops are allowed for complete physical enclosure/no available motion and physiological Rest if chosen by the network. Full food search beyond the sensory area is not required by this stage. |
+| ADR-03 | Neural exploration intent | **Accepted architectural principle (intent generation)** | Neural exploration intent generation must not depend exclusively on Food presence or `supported=1`. The network must be able to continue producing exploration intent without probe Food, after Food disappears, and after landing; intent generation must not be silently disabled merely because `supported=0`. This is a principle about neural intent generation, not a decision that every requested movement must execute or that horizontal movement during falling is approved (physical execution policy is ADR-06, open in C.2). Reasonable stops are allowed for complete physical enclosure/no available motion and physiological Rest if chosen by the network. Full food search beyond the sensory area is not required by this stage. |
 | ADR-04 | Locomotion vs Interaction | **Accepted separation principle; mechanism open in C.2** | Locomotion intent and interaction intent are architecturally separated. Eat must not automatically suppress movement solely because of the current ActionCommand encoding. Exact separate output channels, decoder scheme, whether Move+Eat may occur in one tick, and simultaneous-action priority are **not decided here** and must be researched in C.2. |
 | ADR-05 | Stateful neural behavior | **Option B accepted as primary direction; mechanism open in C.2** | Internal memory is permitted and preferred for preserving exploration direction, reacting to repeated failed Moves, strategy switching, and short-term context. Recurrent state is not assumed useful merely because hidden neurons exist. Required research: initialization, initial exploration drive, activity at zero external input, stopping/switching, Move success/failure response, death/reset/new organism, Snapshot/restore, determinism. A zero recurrent state + zero bias + inactive inputs must not leave the network permanently at zero if target policy requires exploration. Exact mechanism not approved. |
-| ADR-06 | Gravity and air movement | **Gravity principle accepted; air locomotion policy open in C.2** | Gravity remains an independent physical Core phase. `supported=0` is not proof of free fall. Must distinguish actual falling, no-full-support-but-blocked, in-air, and Gravity blocked by obstacle. Whether neural-directed horizontal movement is allowed during free fall is **not decided here**; three policy variants must be compared in C.2 with tick order/energy/collision/diagnostics consequences. |
+| ADR-06 | Gravity and air movement | **Gravity principle accepted; physical airborne execution policy open in C.2** | Gravity remains an independent physical Core phase. `supported=0` is not proof of free fall. Must distinguish actual falling, no-full-support-but-blocked, in-air, and Gravity blocked by obstacle. Core may validate geometry and execute or reject a requested movement according to the approved physics contract; Core still does not choose an alternative direction or initiate exploration. Whether horizontal movement is permitted during actual falling remains **OPEN**; C.2 must compare three policy alternatives with consequences for tick order, energy/fatigue, collisions, deterministic replay, and diagnostics. |
 | ADR-07 | Deterministic locomotion support | **Boundary principle accepted; any support logic requires separate approval** | Core may use World geometry to validate movement feasibility, but must not choose an alternative direction, independently initiate exploration, replace Neural Intent, or become a hidden AI controller. Any future deterministic support logic requires separate explicit approval, narrow responsibility, and separate requested-vs-executed command diagnostics. |
 | ADR-08 | Embedded-first constraints | **Accepted constraint set** | Keep C++17, fixed-capacity, integer-only Core hot path, no heap allocation, no floating point, no RNG/wall-clock in Core, deterministic evaluation order, ESP32-C6 compatibility. Current capacities 128 neurons / 192 synapses / 32 organism-controller slots / Factory ID0 94 neurons-50 synapses are constraints, not automatic permission to consume free slots; capacity increases require separate justification. |
 
@@ -153,20 +153,29 @@ of the current tick. Exact delivery encoding and buffering are open in C.2.
 
 ---
 
-## 4. ADR-03 — Continuous exploration
+## 4. ADR-03 — Neural exploration intent (continuous exploration)
 
 ### Decision
 
-**Accepted architectural principle.** Exploration is an independent
-behavioral process and must not depend exclusively on Food presence or
+**Accepted architectural principle (intent generation).** Neural exploration
+intent generation must not depend exclusively on Food presence or
 `supported=1`.
 
-The organism must:
+**Neural exploration intent layer (ADR-03)** and **locomotion execution policy
+(ADR-06)** are separate architectural layers. ADR-03 requires that the
+network continue producing exploration intent; it neither guarantees that
+every requested movement is executed nor approves horizontal execution during
+actual falling. Physical validation/execution of a requested movement follows
+the approved Core physics contract and the C.2 airborne-policy decision in
+ADR-06.
 
-- continue exploring without Food in the probe;
-- not stop merely because the Food signal is lost;
-- continue moving after landing;
-- choose available directions;
+The network must be able to:
+
+- continue producing exploration intent without Food in the probe;
+- not have exploration intent silently disabled merely because the Food signal
+  is lost or because `supported=0`;
+- continue producing exploration intent after landing;
+- choose available directions according to the approved policy;
 - not loop forever on a blocked direction.
 
 ### Allowed / justified stops
@@ -179,21 +188,27 @@ The organism must:
 ### Scope boundary
 
 Full food search/navigation outside the sensory area is **not** required by
-this stage. The immediate objective is stable, deterministic locomotion /
-exploration plus local Food/Plant reactivity and avoidance of unconditional
-stopping/failed-action loops.
+this stage. The immediate objective is stable, deterministic neural
+exploration/locomotion plus local Food/Plant reactivity and avoidance of
+unconditional stopping/failed-action loops. This principle does not itself
+decide whether a requested horizontal Move executes during actual falling
+(see ADR-06).
 
 ### Consequences
 
-- Current dependence of exploration on `supported` and unconditional
-  stopping at `supported=0` must be replaced by an approved mechanism that
-  preserves ADR-01 (network source of decision).
-- Exploration still operates through Core's physical validation; Core does
-  not silently choose an alternative direction.
+- Current dependence of exploration intent generation on `supported` and
+  unconditional absence of intent at `supported=0` must be replaced by an
+  approved mechanism that preserves ADR-01 (network source of decision).
+  `supported=0` must not silently disable neural intent generation; Core may
+  still execute or reject a requested movement only according to the approved
+  physics contract and ADR-06 policy.
+- Exploration/intent still operates through Core's physical validation; Core
+  does not silently choose an alternative direction.
 - Continuous exploration does not imply unbounded memory growth, non-fixed
   search, or pathfinding beyond the approved scope.
-- Exact behavior for blocked/asymmetric directions, air/fall, and
-  exploration direction selection is open to C.2 and later owner approval.
+- Exact behavior for blocked/asymmetric directions, air/fall execution, and
+  exploration direction selection remains open to C.2 and later owner
+  approval.
 
 ---
 
@@ -274,7 +289,7 @@ C.2 among the alternatives in §5.1.
 
 ---
 
-## 7. ADR-06 — Gravity and movement in air
+## 7. ADR-06 — Gravity and movement in air (physical execution policy)
 
 ### Decision
 
@@ -282,6 +297,16 @@ C.2 among the alternatives in §5.1.
 
 - Gravity remains an independent physical Core phase.
 - `supported=0` is **not** proof of free fall.
+
+**Layer separation:** Neural exploration intent generation is governed by
+ADR-03 and must not depend on Food presence or `supported=1`. ADR-06 governs
+the separate physical locomotion execution policy for requested movement
+relative to Gravity and actual falling. Core may validate geometry and
+execute or reject a requested movement according to the approved physics
+contract, while Core still does not choose an alternative direction or
+initiate exploration (ADR-01/ADR-07). ADR-03 does not approve horizontal
+movement during actual falling; ADR-06 does not weaken exploration-intent
+generation to require `supported=1`.
 
 C.2/design must distinguish at least:
 
@@ -293,34 +318,40 @@ C.2/design must distinguish at least:
 
 ### Explicitly open
 
-Whether neural-directed horizontal movement is allowed during free fall is
-**not decided at C.1**. C.2 must compare at least:
+Whether horizontal movement is permitted during actual falling remains
+**OPEN for C.2**. C.2 must compare at least:
 
-- **Option G1 — locomotion allowed every tick, Gravity executes afterward:**
+- **Option G1 — locomotion every tick, followed by Gravity:**
   Network can issue directional intent every tick; Move phase validates full
   footprint; Gravity runs after; if Move succeeds/falls, both facts are
   reported separately. Consequences: possible air drift, Move+Gravity net
   cancellation, energy/fatigue costs for air moves, collision validation uses
-  current occupancy, diagnostics must preserve Move vs Gravity vs net delta.
-- **Option G2 — locomotion disallowed only during actual falling:**
+  current occupancy, deterministic replay implications for per-tick
+  Move/Gravity ordering, diagnostics must preserve Move vs Gravity vs net
+  delta.
+- **Option G2 — suppress locomotion only when an actual fall occurs:**
   Core/network feedback identifies actual fall state; behavior during fall
-  may be Gravity-only or restricted; after landing exploration resumes.
-  Consequences: need reliable fall/blocked distinction in Perception/
-  Feedback; tick order implications for when fall state is known; energy/
-  collisions/diagnostics must specify transition semantics; risk of
-  conflating `supported=0` with falling unless explicit `fell`/blocked state
-  is provided.
-- **Option G3 — separate policy for airborne movement:**
+  may be Gravity-only or restricted; after landing exploration intent
+  resumes. Consequences: need reliable fall/blocked distinction in
+  Perception/Feedback; tick order implications for when fall state is known;
+  energy/fatigue, collisions, deterministic replay/diagnostics must specify
+  transition semantics; risk of conflating `supported=0` with falling unless
+  explicit `fell`/blocked state is provided.
+- **Option G3 — explicit airborne locomotion policy:**
   Air movement has its own rules/commands or state (e.g., limited horizontal
   drift or deliberate air control), separate from ground exploration.
   Consequences: more explicit perception/decision state and diagnostics;
-  possible new intent channels/state; tick order/energy/collision rules need
-  full specification; increasing complexity/embedded and Snapshot
-  consequences.
+  possible new intent channels/state; tick order, energy/fatigue, collision
+  rules and deterministic replay need full specification; increasing
+  complexity/embedded and Snapshot consequences.
 
-All variants must keep Gravity deterministic and independent (it must not be
-disabled/bypassed by network authorization), preserve Core collision checks,
-and report Move result, Gravity result, and final coordinate delta separately.
+No wording in ADR-03 or ADR-06 selects one of G1/G2/G3 or approves horizontal
+movement during actual falling. All variants must keep Gravity deterministic
+and independent (it must not be disabled/bypassed by network authorization),
+preserve Core collision checks, and report Move result, Gravity result, and
+final coordinate delta separately. For every alternative C.2 must evaluate
+consequences for tick order, energy/fatigue, collisions, deterministic replay,
+and diagnostics.
 
 ---
 
@@ -422,10 +453,13 @@ mechanism; no unmeasured MCU performance claims.
 2. Perception / Decision / Execution Feedback three-part contract is required;
    Move result, Gravity result, and final position delta are separate facts
    (ADR-02).
-3. Exploration is an independent behavioral process, not solely dependent on
-   Food or `supported=1`; justified stops only for complete physical block/no
-   available movement or network-chosen physiological Rest; no full
-   pathfinding requirement in this stage (ADR-03).
+3. Neural exploration intent generation is an independent behavioral process,
+   not solely dependent on Food or `supported=1`; intent generation must not be
+   silently disabled at `supported=0`; this is separate from physical
+   execution policy, including the open airborne-policy question (ADR-03 /
+   ADR-06); justified stops only for complete physical block/no available
+   movement or network-chosen physiological Rest; no full pathfinding
+   requirement in this stage (ADR-03).
 4. Locomotion intent and interaction intent are architecturally separated;
    Eat must not automatically suppress movement due only to current
    ActionCommand encoding (ADR-04 principle; mechanism not fixed).
@@ -434,8 +468,11 @@ mechanism; no unmeasured MCU performance claims.
    switching, short-term context; zero-state must not trap required
    exploration (ADR-05 principle; mechanism not fixed).
 6. Gravity remains independent; `supported=0` is not proof of free fall;
-   fall/blocked/air/Gravity-obstacle cases must be distinguished (ADR-06
-   principle; air locomotion policy not fixed).
+   fall/blocked/air/Gravity-obstacle cases must be distinguished; Core may
+   validate/execute/reject a requested movement under approved physics but
+   does not choose alternatives/initiate exploration; whether horizontal
+   movement is permitted during actual falling remains open with G1/G2/G3
+   alternatives (ADR-06 principle; airborne execution policy not fixed).
 7. Core may validate geometry but must not choose alternatives/initiate
    exploration/replace intent; any deterministic support logic needs separate
    approval with requested-vs-executed diagnostics (ADR-07).
@@ -454,8 +491,9 @@ this record:
 
 1. Exact state initialization mechanism, initial exploration drive, recurrent
    topology/weighting/activation, and zero-state prevention (ADR-05 / §5.1).
-2. Air/fall locomotion policy among G1/G2/G3 and its tick-order, energy,
-   collision and diagnostics consequences (ADR-06).
+2. Air/fall locomotion execution policy among G1/G2/G3 and its tick-order,
+   energy/fatigue, collision, deterministic-replay and diagnostics
+   consequences (ADR-06).
 3. Locomotion/interaction encoding: separate output channels vs other design,
    decoder changes, possible Move+Eat in same tick, simultaneous action
    priority, Eat/approach semantics (ADR-04 / §5.3).
@@ -657,3 +695,50 @@ explicit approval/rejection of any persistent-state/Snapshot/schema/factory
 change + explicit scope for C.3 implementation. No weights/topology are
 approved by C.2 unless separately decided by owner after the design analysis.
 No production/Desktop/Viewer/test changes are authorized by this C.1 record.
+
+## 16. Git baseline audit correction (Stage 06.3-C.1.1)
+
+The earlier C.1 final report stated "22 modified tracked files". That count was
+a reporting error. Verification against the original complete
+`git status --short` output captured before C.1 edits (preserved in the C.1
+session audit output) confirms **26** modified tracked-file entries (`M`) at
+the C.1 baseline. No tracked file was added, deleted, or modified by C.1 or by
+this C.1.1 correction; the current `git status --short` still contains the
+same **26** modified tracked-file entries, matching the original baseline
+output. The count was not reconstructed from unrelated state or guessed.
+
+Disaggregated audit counts:
+
+- **Modified tracked files at C.1 baseline and after C.1/C.1.1:** **26**
+  (6 under `core/`: `simulation.h`, `simulation_session.h`,
+  `neural_factory.cpp`, `simulation.cpp`, `simulation_session.cpp`,
+  `snapshot.cpp`; 4 under `desktop/`: `desktop_main.cpp`, `sim_runner.cpp`,
+  `sim_runner.h`, `tests/test_sim_runner.cpp`; 5 under `docs/`:
+  `PROJECT_ROADMAP.md`, `architecture/SIMULATION.md`,
+  `architecture/SIMULATION_SESSION.md`, `stages/README.md`,
+  `stages/STAGE_03_DESIGN.md`; 11 under `tests/`: `test_carry.cpp`,
+  `test_decay_rest.cpp`, `test_neural_controller.cpp`,
+  `test_neural_factory.cpp`, `test_simulation.cpp`,
+  `test_simulation_session.cpp`, `test_snapshot_v3_behavioral.cpp`,
+  `test_snapshot_v3_controller.cpp`, `test_snapshot_v3_hash.cpp`,
+  `test_stage05_types.cpp`, `test_tick.cpp`).
+- **Untracked paths/directories at C.1 baseline (before C.1 document
+  creation):** **7**: `docs/analysis/stage06_1_neural_execution_audit/`,
+  `docs/analysis/stage06_2_a_network_design/`,
+  `docs/analysis/stage06_2_f_gravity_design/`,
+  `docs/analysis/stage06_3_c_neural_locomotion_design/`,
+  `docs/analysis/stage06_roadmap_revision/`,
+  `docs/stages/STAGE_06_NEURAL_BEHAVIOR.md`, and `evidence/stage-06/`.
+- **New C.1 document directory added by this phase:** exactly **1** untracked
+  directory, `docs/analysis/stage06_3_c1_owner_decisions/`, containing only
+  `ARCHITECTURE_DECISIONS.md`.
+- **Untracked paths/directories after C.1/C.1.1:** **8** total (the 7 baseline
+  entries plus the one new C.1 directory). The C.1.1 correction modifies only
+  the existing `ARCHITECTURE_DECISIONS.md` inside that directory and adds no
+  new files or directories, so the counts remain **26 modified tracked files**
+  and **8 untracked paths/directories**.
+
+Branch/HEAD remain `main` /
+`8501debd7c1ed1c3336169028b54204286178a40`; no commit, staging, push, or
+prohibited Git operations were performed. All pre-existing modified and
+untracked files were preserved.
