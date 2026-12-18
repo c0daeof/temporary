@@ -1665,7 +1665,7 @@ void test_demo_scene_2d_geometry_and_spawns() {
     };
     constexpr std::array<BodyPos, 8> expected{{
         {180, 116}, {186, 116}, {192, 116}, {198, 116},
-        {183, 111}, {189, 111}, {195, 108}, {201, 108},
+        {183, 111}, {188, 111}, {194, 111}, {199, 111},
     }};
     std::array<BodyPos, 8> actual{};
     for (std::size_t i = 0; i < expected.size(); ++i) {
@@ -1728,7 +1728,7 @@ void test_demo_scene_2d_geometry_and_spawns() {
     const std::size_t distinct_y =
         static_cast<std::size_t>(std::unique(ys.begin(), ys.end()) - ys.begin());
     check(distinct_x >= 3U, "D2 spawn X distribution needs at least 3 values");
-    check(distinct_y >= 3U, "D2 spawn Y distribution needs at least 3 values");
+    check(distinct_y >= 2U, "D2 spawn Y distribution needs at least 2 values");
 
     for (std::size_t i = 0; i < actual.size(); ++i) {
         for (std::size_t j = i + 1; j < actual.size(); ++j) {
@@ -1741,10 +1741,8 @@ void test_demo_scene_2d_geometry_and_spawns() {
         }
     }
 
-    // Expected internal Soil geometry: 4 support column groups.
-    constexpr std::array<std::pair<int, int>, 4> column_groups{{
-        {183, 5}, {189, 5}, {195, 8}, {201, 8},
-    }};
+    // Expected internal Soil geometry: full-width slab with edge buttresses.
+    constexpr std::array<int, 4> buttress_offsets{{0, 1, 22, 23}};
     std::size_t soil_in_cave = 0;
     for (int y = cave.y; y < cave.y + cave.height; ++y) {
         for (int x = cave.x; x < cave.x + cave.width; ++x) {
@@ -1752,23 +1750,25 @@ void test_demo_scene_2d_geometry_and_spawns() {
             if (soil) {
                 ++soil_in_cave;
             }
-            bool expected_soil = false;
-            for (const auto& group : column_groups) {
-                if (x >= group.first && x < group.first + 3 &&
-                    y >= cave.y + cave.height - group.second &&
-                    y < cave.y + cave.height) {
-                    expected_soil = true;
+            const int x_offset = x - cave.x;
+            const int y_offset = y - cave.y;
+            const bool slab = y_offset == 9 || y_offset == 10;
+            bool buttress = false;
+            for (const int offset : buttress_offsets) {
+                if (x_offset == offset && y_offset >= 6 && y_offset <= 8) {
+                    buttress = true;
+                    break;
                 }
             }
-            check(soil == expected_soil,
+            check(soil == (slab || buttress),
                   "D2 cave Soil geometry mismatch");
         }
     }
-    check(soil_in_cave == 78U,
-          "D2 cave must contain exactly 78 Soil cells for platforms/columns");
+    check(soil_in_cave == 60U,
+          "D2 cave must contain exactly 60 Soil cells for slab/buttresses");
 
-    // A clear 3-cell-high horizontal corridor remains across the cave.
-    for (int y = cave.y; y < cave.y + 3; ++y) {
+    // A clear 6-cell-high horizontal upper passage remains across the cave.
+    for (int y = cave.y; y < cave.y + 6; ++y) {
         for (int x = cave.x; x < cave.x + cave.width; ++x) {
             check(world.cell(x, y) == nw::CellType::Empty,
                   "D2 cave must keep a clear upper passage");
@@ -1785,13 +1785,13 @@ void test_demo_scene_2d_items_and_quadrants() {
 
     constexpr std::array<std::pair<int, int>, 12> expected_food{{
         {4, 3},  {6, 2},  {8, 4},
-        {0, 6},  {2, 8},  {6, 7},
+        {0, 5},  {2, 5},  {6, 5},
         {12, 2}, {18, 4}, {20, 4},
-        {12, 7}, {18, 6}, {20, 7},
+        {12, 5}, {18, 5}, {20, 5},
     }};
     constexpr std::array<std::pair<int, int>, 6> expected_material{{
-        {7, 9},  {8, 9},  {8, 10},
-        {13, 9}, {14, 9}, {13, 10},
+        {7, 0},  {8, 0},  {8, 1},
+        {13, 0}, {14, 0}, {13, 1},
     }};
 
     std::size_t food_count = 0;
@@ -1849,7 +1849,7 @@ void test_demo_scene_2d_items_and_quadrants() {
         check(item != nullptr &&
                   item->value.category == nw::ItemCategory::Material,
               "D2 expected Material category mismatch");
-        check(item != nullptr && item->y >= cave.y + 9,
+        check(item != nullptr && item->y < cave.y + 5,
               "D2 Material must be separated from Food clusters");
     }
 }
@@ -1884,6 +1884,227 @@ void test_demo_scene_2d_deterministic() {
             const bool has_b = b.item_at(x, y, &ib);
             check(has_a == has_b, "D2 deterministic item occupancy mismatch");
         }
+    }
+}
+
+void test_demo_scene_2d_supported_walking_paths() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::Simulation& simulation = runner.simulation();
+    const nw::World& world = simulation.world();
+    const nw::World::CellRect cave = world.start_cave();
+
+    nw::World probe = world;
+    for (const nw::OrganismId id : runner.organism_ids()) {
+        const nw::Organism* organism = simulation.organism(id);
+        check(organism != nullptr, "D2 path probe organism missing");
+        if (organism == nullptr) {
+            return;
+        }
+        check(probe.remove_body(organism->body).ok(),
+              "D2 path probe could not clear body");
+    }
+
+    auto verify_span = [&](int y_offset, int first_x_offset,
+                           int last_x_offset) {
+        for (int x_offset = first_x_offset; x_offset <= last_x_offset;
+             ++x_offset) {
+            nw::BodyId body_id{};
+            check(probe
+                      .add_body(nw::Body{cave.x + x_offset,
+                                         cave.y + y_offset, 3, 3},
+                                body_id)
+                      .ok(),
+                  "D2 continuous walking position rejected a 3x3 body");
+            nw::Organism self{};
+            self.body = body_id;
+            nw::Sensors sensors{};
+            check(nw::gather_sensors(probe, self, sensors),
+                  "D2 continuous walking position sensors unavailable");
+            check(sensors.supported == 1U,
+                  "D2 continuous walking position lost full support");
+            check(probe.remove_body(body_id).ok(),
+                  "D2 path probe could not clear temporary body");
+        }
+    };
+    verify_span(11, 0, 21);
+    verify_span(6, 2, 19);
+
+    nw::BodyId rejected{};
+    check(!probe
+               .add_body(nw::Body{cave.x + 1, cave.y + 6, 3, 3}, rejected)
+               .ok(),
+          "D2 upper walking lane must be bounded by its left buttress");
+    check(!probe
+               .add_body(nw::Body{cave.x + 20, cave.y + 6, 3, 3}, rejected)
+               .ok(),
+          "D2 upper walking lane must be bounded by its right buttress");
+    check(!probe
+               .add_body(nw::Body{cave.x - 1, cave.y + 11, 3, 3}, rejected)
+               .ok(),
+          "D2 lower walking lane must be bounded by the left wall");
+    check(!probe
+               .add_body(nw::Body{cave.x + 22, cave.y + 11, 3, 3}, rejected)
+               .ok(),
+          "D2 lower walking lane must be bounded by the right wall");
+}
+
+void test_demo_scene_2d_neural_exploration_stays_supported() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const std::vector<nw::OrganismId> ids = runner.organism_ids();
+    check(ids.size() == 8U, "D2 exploration population must remain 8");
+    std::vector<int> horizontal(ids.size(), 0);
+    std::vector<int> fell(ids.size(), 0);
+    std::vector<int> moved(ids.size(), 0);
+    std::string error;
+    for (int tick = 0; tick < 120; ++tick) {
+        check(runner.step(error), "D2 neural exploration step failed");
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            const nw::OrganismId id = ids[i];
+            const nw::Organism* organism = runner.simulation().organism(id);
+            check(organism != nullptr && organism->phys.alive,
+                  "D2 exploring organism is unexpectedly dead");
+            if (organism == nullptr || !organism->phys.alive) {
+                continue;
+            }
+            const auto support = runner.support_diagnostics(id);
+            check(support.available && support.supported == 1U,
+                  "D2 organism left fully supported terrain during exploration");
+            const nw::ActionExecutionDiagnostics action =
+                runner.action_diagnostics(id);
+            const nw::GravityExecutionDiagnostics gravity =
+                runner.gravity_diagnostics(id);
+            if (action.valid && action.moved) {
+                ++moved[i];
+                if (action.command.move == nw::MoveDir::E ||
+                    action.command.move == nw::MoveDir::W) {
+                    ++horizontal[i];
+                }
+            }
+            if (gravity.valid && gravity.fell) {
+                ++fell[i];
+            }
+        }
+    }
+    int lower_horizontal = 0;
+    int upper_horizontal = 0;
+    int total_moved_organisms = 0;
+    int total_fell = 0;
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+        if (moved[i] > 0) {
+            ++total_moved_organisms;
+        }
+        total_fell += fell[i];
+        if (i < 4U) {
+            lower_horizontal += horizontal[i];
+        } else {
+            upper_horizontal += horizontal[i];
+        }
+    }
+    check(runner.simulation().tick_count() == 120U,
+          "D2 exploration did not run 120 ticks");
+    check(total_moved_organisms >= 4,
+          "too few D2 organisms explored their supported paths");
+    check(lower_horizontal > 0 && upper_horizontal > 0,
+          "D2 tiers did not both permit horizontal neural exploration");
+    check(lower_horizontal + upper_horizontal >= 20,
+          "D2 supported paths were too short for repeated neural exploration");
+    check(total_fell > 0,
+          "D2 scene lost independent Gravity fall opportunities");
+}
+
+void test_supported_diagnostic_reports_core_value_and_partial_support() {
+    nw::desktop::SimulationRunner runner;
+    init_runner(runner);
+    const nw::Simulation& simulation = runner.simulation();
+    const std::uint64_t hash_before = simulation.state_hash();
+    const std::vector<nw::OrganismId> ids = runner.organism_ids();
+    check(ids.size() == 8U, "D2 support diagnostic population mismatch");
+    for (const nw::OrganismId id : ids) {
+        const nw::Organism* organism = simulation.organism(id);
+        check(organism != nullptr && organism->phys.alive,
+              "D2 support diagnostic organism missing");
+        if (organism == nullptr) {
+            continue;
+        }
+        nw::Sensors core_sensors{};
+        check(nw::gather_sensors(simulation, *organism, core_sensors,
+                                 simulation.physiology_tuning()),
+              "Core sensors unavailable for D2 support diagnostic");
+        const nw::desktop::SimulationRunner::SupportDiagnostics support =
+            runner.support_diagnostics(id);
+        check(support.available,
+              "D2 support diagnostic reported unavailable");
+        check(support.supported == core_sensors.supported,
+              "D2 support diagnostic diverged from Core sensor support");
+        check(support.supported == 1U,
+              "D2 initial organism must report Supported: 1");
+    }
+    check(runner.simulation().state_hash() == hash_before,
+          "read-only Supported diagnostic changed the simulation hash");
+    check(!runner
+               .support_diagnostics(nw::OrganismId{})
+               .available,
+          "invalid organism reported an available Supported diagnostic");
+
+    nw::SimulationSession& session =
+        nw::desktop::SimulationRunnerTestAccess::session(runner);
+    const nw::OrganismId target = ids.front();
+    check(session.dig_cell(180, 119).ok(),
+          "partial-support fixture could not remove one support cell");
+    const nw::World& world = session.simulation().world();
+    const nw::World::CellRect cave = world.start_cave();
+    check(world.cell(cave.x, cave.y + 14) == nw::CellType::Empty,
+          "partial-support fixture support cell was not removed");
+    check(world.cell(cave.x + 1, cave.y + 14) == nw::CellType::Soil &&
+              world.cell(cave.x + 2, cave.y + 14) == nw::CellType::Soil,
+          "partial-support fixture did not retain two solid support cells");
+    const nw::Organism* partial_organism =
+        session.simulation().organism(target);
+    check(partial_organism != nullptr,
+          "partial-support fixture organism missing");
+    if (partial_organism != nullptr) {
+        nw::Sensors core_sensors{};
+        check(nw::gather_sensors(session.simulation(), *partial_organism,
+                                 core_sensors,
+                                 session.simulation().physiology_tuning()),
+              "partial-support Core sensors unavailable");
+        check(core_sensors.supported == 0U,
+              "partial-support fixture did not produce Core supported=0");
+        const std::uint64_t partial_hash =
+            session.simulation().state_hash();
+        const nw::desktop::SimulationRunner::SupportDiagnostics support =
+            runner.support_diagnostics(target);
+        check(support.available && support.supported == 0U,
+              "Viewer support diagnostic did not report Supported: 0");
+        check(session.simulation().state_hash() == partial_hash,
+              "partial-support diagnostic changed the simulation hash");
+
+        std::string error;
+        check(runner.step(error),
+              "partial-support Gravity/support fixture tick failed");
+        const nw::Organism* after = runner.simulation().organism(target);
+        const nw::Body* after_body =
+            after == nullptr ? nullptr
+                             : runner.simulation().world().body(after->body);
+        check(after_body != nullptr && after_body->x == 180 &&
+                  after_body->y == 116,
+              "partial-support Gravity semantics changed: organism moved");
+        const nw::ActionExecutionDiagnostics action =
+            runner.action_diagnostics(target);
+        const nw::GravityExecutionDiagnostics gravity =
+            runner.gravity_diagnostics(target);
+        check(action.valid && action.command.action == nw::ActionKind::Move &&
+                  action.command.move == nw::MoveDir::None &&
+                  !action.moved,
+              "partial-support Core command changed");
+        check(gravity.valid && !gravity.fell,
+              "partial-support Gravity semantics changed: organism fell");
+        const nw::desktop::SimulationRunner::SupportDiagnostics after_support =
+            runner.support_diagnostics(target);
+        check(after_support.available && after_support.supported == 0U,
+              "partial-support post-tick Supported diagnostic mismatch");
     }
 }
 
@@ -1981,6 +2202,9 @@ int main() {
     test_demo_scene_2d_geometry_and_spawns();
     test_demo_scene_2d_items_and_quadrants();
     test_demo_scene_2d_deterministic();
+    test_demo_scene_2d_supported_walking_paths();
+    test_demo_scene_2d_neural_exploration_stays_supported();
+    test_supported_diagnostic_reports_core_value_and_partial_support();
     test_demo_scene_setup_closed_after_first_tick();
     test_demo_scene_setup_failure_is_explicit();
     test_neural_binding_failure_is_diagnosed_without_wander_fallback();

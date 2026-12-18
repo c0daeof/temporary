@@ -66,6 +66,11 @@ public:
         NeuralOutputs outputs{};
     };
     NeuralIntentDiagnostics neural_intent(OrganismId organism) const;
+    struct SupportDiagnostics {
+        bool available = false;
+        std::uint8_t supported = 0;
+    };
+    SupportDiagnostics support_diagnostics(OrganismId organism) const;
     // Read-only Core command/execution result from the last completed tick.
     ActionExecutionDiagnostics action_diagnostics(OrganismId organism) const {
         return simulation().last_action_diagnostics(organism);

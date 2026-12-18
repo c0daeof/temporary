@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "neuralworld/sensors.h"
 #include "neuralworld/world.h"
 
 namespace nw::desktop {
@@ -19,36 +20,28 @@ constexpr std::size_t kDemoFoodCount = 12;
 constexpr std::size_t kDemoMaterialCount = 6;
 constexpr std::uint32_t kDemoCaveWidth = 24;
 constexpr std::uint32_t kDemoCaveHeight = 14;
-
-struct DemoColumnSpec {
-    int x_offset;
-    int height;
-};
+constexpr int kDemoPlatformHeight = 5;
+constexpr int kDemoButtressHeight = 8;
+constexpr std::array<int, 4> kDemoButtressOffsets{{0, 1, 22, 23}};
+constexpr int kDemoLowerGalleryTopOffset = 11;
 
 // Scene layout is expressed relative to the generated cave origin. With
 // 384x224 / seed 123456789 the cave is at x=180..203, y=105..118.
-constexpr std::array<DemoColumnSpec, 12> kDemoColumns{{
-    {3, 5},  {4, 5},  {5, 5},
-    {9, 5},  {10, 5}, {11, 5},
-    {15, 8}, {16, 8}, {17, 8},
-    {21, 8}, {22, 8}, {23, 8},
-}};
-
 constexpr std::array<std::pair<int, int>, 8> kDemoOrganismOffsets{{
     {0, 11},  {6, 11},  {12, 11}, {18, 11},
-    {3, 6},   {9, 6},   {15, 3},  {21, 3},
+    {3, 6},   {8, 6},   {14, 6},  {19, 6},
 }};
 
 constexpr std::array<std::pair<int, int>, 12> kDemoFoodOffsets{{
     {4, 3},  {6, 2},  {8, 4},
-    {0, 6},  {2, 8},  {6, 7},
+    {0, 5},  {2, 5},  {6, 5},
     {12, 2}, {18, 4}, {20, 4},
-    {12, 7}, {18, 6}, {20, 7},
+    {12, 5}, {18, 5}, {20, 5},
 }};
 
 constexpr std::array<std::pair<int, int>, 6> kDemoMaterialOffsets{{
-    {7, 9},  {8, 9},  {8, 10},
-    {13, 9}, {14, 9}, {13, 10},
+    {7, 0},  {8, 0},  {8, 1},
+    {13, 0}, {14, 0}, {13, 1},
 }};
 
 Physiology demo_physiology(const PhysiologyTuning& tuning) {
@@ -263,12 +256,33 @@ bool SimulationRunner::prepare_demo_terrain(std::string& error) {
         error = error_;
         return false;
     }
-    for (const DemoColumnSpec& column : kDemoColumns) {
-        const int x = cave.x + column.x_offset;
-        for (int level = 0; level < column.height; ++level) {
+    for (int x_offset = 0; x_offset < static_cast<int>(kDemoCaveWidth);
+         ++x_offset) {
+        int height = kDemoPlatformHeight;
+        for (const int buttress : kDemoButtressOffsets) {
+            if (x_offset == buttress) {
+                height = kDemoButtressHeight;
+                break;
+            }
+        }
+        const int x = cave.x + x_offset;
+        for (int level = 0; level < height; ++level) {
             const int source_y = cave.y - 1 - level;
             const Status status = session_.move_soil(
                 x, source_y, x, source_y + 1);
+            if (!status.ok()) {
+                error_ = "failed to prepare demo terrain: " + status.message;
+                error = error_;
+                return false;
+            }
+        }
+    }
+    for (int y_offset = static_cast<int>(kDemoCaveHeight) - 1;
+         y_offset >= kDemoLowerGalleryTopOffset; --y_offset) {
+        for (int x_offset = 0; x_offset < static_cast<int>(kDemoCaveWidth);
+             ++x_offset) {
+            const Status status = session_.dig_cell(
+                cave.x + x_offset, cave.y + y_offset);
             if (!status.ok()) {
                 error_ = "failed to prepare demo terrain: " + status.message;
                 error = error_;
@@ -482,6 +496,23 @@ SimulationRunner::NeuralIntentDiagnostics SimulationRunner::neural_intent(
     const ActionCommand command = decode_action(diagnostics.outputs);
     diagnostics.move = command.move;
     diagnostics.action = command.action;
+    diagnostics.available = true;
+    return diagnostics;
+}
+
+SimulationRunner::SupportDiagnostics SimulationRunner::support_diagnostics(
+    OrganismId organism) const {
+    SupportDiagnostics diagnostics{};
+    const Organism* self = simulation().organism(organism);
+    if (self == nullptr || !self->phys.alive) {
+        return diagnostics;
+    }
+    Sensors sensors{};
+    if (!gather_sensors(simulation(), *self, sensors,
+                        simulation().physiology_tuning())) {
+        return diagnostics;
+    }
+    diagnostics.supported = sensors.supported;
     diagnostics.available = true;
     return diagnostics;
 }

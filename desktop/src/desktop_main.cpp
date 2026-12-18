@@ -731,6 +731,14 @@ void draw_control_panel(nw::desktop::SimulationRunner& runner,
             } else {
                 ImGui::Text("ID: %u / %u", selected.slot, selected.generation);
                 ImGui::Text("Position: %d, %d", body->x, body->y);
+                const nw::desktop::SimulationRunner::SupportDiagnostics support =
+                    runner.support_diagnostics(selected);
+                if (support.available) {
+                    ImGui::Text("Supported: %u",
+                                static_cast<unsigned>(support.supported));
+                } else {
+                    ImGui::TextDisabled("Supported: N/A");
+                }
                 ImGui::Text("Energy: %d / %d", organism->phys.energy,
                             organism->phys.max_energy);
                 ImGui::Text("Health: %d / %d", organism->phys.health,
