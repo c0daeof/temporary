@@ -66,64 +66,43 @@ NetworkResult add_default_schema3_synapses(Network& out) noexcept {
         std::uint16_t to;
         std::int16_t weight;
     };
-    const std::array<SynapseSpec, 50> specs{{
-        // Default exploration: supported (24) -> W(6), E(2), N(0).
-        {24, 6, 2},
-        {24, 2, 3},
-        {24, 0, 1},
-        // Item food (48..55) -> movement direction.
-        {48, 0, 152},
-        {49, 1, 144},
-        {50, 2, 160},
-        {51, 3, 148},
-        {52, 4, 140},
-        {53, 5, 136},
-        {54, 6, 156},
-        {55, 7, 132},
-        // Edible plant (72..79) -> movement direction.
-        {72, 0, 1024},
-        {73, 1, 1024},
-        {74, 2, 1024},
-        {75, 3, 1024},
-        {76, 4, 1024},
-        {77, 5, 1024},
-        {78, 6, 1024},
-        {79, 7, 1024},
-        // Blockers for preferred N(0,b=1), E(2,b=3), W(6,b=2).
-        {0, 0, -1},
-        {8, 0, -1},
-        {16, 0, -1},
-        {40, 0, -1},
-        {64, 0, -1},
-        {2, 2, -3},
-        {10, 2, -3},
-        {18, 2, -3},
-        {42, 2, -3},
-        {66, 2, -3},
-        {6, 6, -2},
-        {14, 6, -2},
-        {22, 6, -2},
-        {46, 6, -2},
-        {70, 6, -2},
-        // Item food (48..55) -> Eat action output channel 10.
-        {48, 10, 128},
-        {49, 10, 128},
-        {50, 10, 128},
-        {51, 10, 128},
-        {52, 10, 128},
-        {53, 10, 128},
-        {54, 10, 128},
-        {55, 10, 128},
-        // Edible plant (72..79) -> Eat action output channel 10.
-        {72, 10, 128},
-        {73, 10, 128},
-        {74, 10, 128},
-        {75, 10, 128},
-        {76, 10, 128},
-        {77, 10, 128},
-        {78, 10, 128},
-        {79, 10, 128},
-    }};
+    constexpr std::array<std::int16_t, 8> kExplorationWeights{{
+        6, 4, 8, 5, 3, 2, 7, 1}};
+    constexpr std::array<std::int16_t, 8> kFoodMovementWeights{{
+        152, 144, 160, 148, 140, 136, 156, 132}};
+    constexpr std::array<std::uint16_t, 5> kBlockerInputBases{{
+        0, 8, 16, 40, 64}};
+
+    std::array<SynapseSpec, 80> specs{};
+    std::size_t next = 0;
+    for (std::uint16_t direction = 0; direction < 8; ++direction) {
+        specs[next++] = SynapseSpec{
+            24, direction, kExplorationWeights[direction]};
+    }
+    for (std::uint16_t direction = 0; direction < 8; ++direction) {
+        specs[next++] = SynapseSpec{
+            static_cast<std::uint16_t>(48 + direction), direction,
+            kFoodMovementWeights[direction]};
+    }
+    for (std::uint16_t direction = 0; direction < 8; ++direction) {
+        specs[next++] = SynapseSpec{
+            static_cast<std::uint16_t>(72 + direction), direction, 1024};
+    }
+    for (std::uint16_t direction = 0; direction < 8; ++direction) {
+        for (const std::uint16_t base : kBlockerInputBases) {
+            specs[next++] = SynapseSpec{
+                static_cast<std::uint16_t>(base + direction), direction,
+                static_cast<std::int16_t>(-kExplorationWeights[direction])};
+        }
+    }
+    for (std::uint16_t direction = 0; direction < 8; ++direction) {
+        specs[next++] = SynapseSpec{
+            static_cast<std::uint16_t>(48 + direction), 10, 128};
+    }
+    for (std::uint16_t direction = 0; direction < 8; ++direction) {
+        specs[next++] = SynapseSpec{
+            static_cast<std::uint16_t>(72 + direction), 10, 128};
+    }
 
     for (const SynapseSpec& spec : specs) {
         const NetworkResult result = add(spec.from, spec.to, spec.weight);

@@ -91,11 +91,19 @@ struct SynapseSpec {
     std::int16_t weight;
 };
 
-const std::array<SynapseSpec, 50>& expected_synapses() {
-    static const std::array<SynapseSpec, 50> specs{{
-        {24, 6, 2},
-        {24, 2, 3},
-        {24, 0, 1},
+constexpr std::array<std::int16_t, 8> kExplorationWeights{{
+    6, 4, 8, 5, 3, 2, 7, 1}};
+
+const std::array<SynapseSpec, 80>& expected_synapses() {
+    static const std::array<SynapseSpec, 80> specs{{
+        {24, 0, 6},
+        {24, 1, 4},
+        {24, 2, 8},
+        {24, 3, 5},
+        {24, 4, 3},
+        {24, 5, 2},
+        {24, 6, 7},
+        {24, 7, 1},
         {48, 0, 152},
         {49, 1, 144},
         {50, 2, 160},
@@ -112,21 +120,14 @@ const std::array<SynapseSpec, 50>& expected_synapses() {
         {77, 5, 1024},
         {78, 6, 1024},
         {79, 7, 1024},
-        {0, 0, -1},
-        {8, 0, -1},
-        {16, 0, -1},
-        {40, 0, -1},
-        {64, 0, -1},
-        {2, 2, -3},
-        {10, 2, -3},
-        {18, 2, -3},
-        {42, 2, -3},
-        {66, 2, -3},
-        {6, 6, -2},
-        {14, 6, -2},
-        {22, 6, -2},
-        {46, 6, -2},
-        {70, 6, -2},
+        {0, 0, -6}, {8, 0, -6}, {16, 0, -6}, {40, 0, -6}, {64, 0, -6},
+        {1, 1, -4}, {9, 1, -4}, {17, 1, -4}, {41, 1, -4}, {65, 1, -4},
+        {2, 2, -8}, {10, 2, -8}, {18, 2, -8}, {42, 2, -8}, {66, 2, -8},
+        {3, 3, -5}, {11, 3, -5}, {19, 3, -5}, {43, 3, -5}, {67, 3, -5},
+        {4, 4, -3}, {12, 4, -3}, {20, 4, -3}, {44, 4, -3}, {68, 4, -3},
+        {5, 5, -2}, {13, 5, -2}, {21, 5, -2}, {45, 5, -2}, {69, 5, -2},
+        {6, 6, -7}, {14, 6, -7}, {22, 6, -7}, {46, 6, -7}, {70, 6, -7},
+        {7, 7, -1}, {15, 7, -1}, {23, 7, -1}, {47, 7, -1}, {71, 7, -1},
         {48, 10, 128},
         {49, 10, 128},
         {50, 10, 128},
@@ -148,7 +149,7 @@ const std::array<SynapseSpec, 50>& expected_synapses() {
 }
 
 void check_default_synapses(const Network& network) {
-    CHECK_EQ(network.active_synapse_count(), 50u);
+    CHECK_EQ(network.active_synapse_count(), 80u);
     const auto& specs = expected_synapses();
     for (std::uint16_t slot = 0; slot < specs.size(); ++slot) {
         const nw::Synapse* synapse = network.synapse_at_slot(slot);
@@ -174,7 +175,7 @@ void check_default_synapses(const Network& network) {
             CHECK_EQ(to->channel, spec.to);
         }
     }
-    for (std::uint16_t slot = 50; slot < nw::kMaxSynapsesPerNetwork; ++slot) {
+    for (std::uint16_t slot = 80; slot < nw::kMaxSynapsesPerNetwork; ++slot) {
         CHECK(network.synapse_at_slot(slot) == nullptr);
     }
 }
@@ -274,9 +275,63 @@ TEST(neural_factory_default_explores_east_without_food) {
     Network network;
     CHECK(nw::build_default_network(network, context(99, 0, 1)).ok());
     const std::array<nw::NeuralValue, 14> expected{{
-        1, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}};
+        6, 4, 8, 5, 3, 2, 7, 1, 0, 0, 0, 0, 0, 0}};
     check_decision(network, base_sensors(), expected, MoveDir::E,
                    ActionKind::Move);
+}
+
+TEST(neural_factory_default_supported_gates_exploration) {
+    Network network;
+    CHECK(nw::build_default_network(network, context()).ok());
+
+    Sensors unsupported{};
+    const std::array<nw::NeuralValue, 14> expected{{
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
+    check_decision(network, unsupported, expected, MoveDir::None,
+                   ActionKind::Move);
+
+    Sensors all_blocked = base_sensors();
+    for (std::size_t direction = 0; direction < 8; ++direction) {
+        all_blocked.terrain[direction] = 1;
+    }
+    check_decision(network, all_blocked, expected, MoveDir::None,
+                   ActionKind::Move);
+}
+
+TEST(neural_factory_default_eight_direction_priority) {
+    Network network;
+    CHECK(nw::build_default_network(network, context()).ok());
+    constexpr std::array<std::size_t, 8> priority{{
+        2, 6, 0, 3, 1, 4, 5, 7}};
+    constexpr std::array<MoveDir, 8> directions{{
+        MoveDir::N, MoveDir::NE, MoveDir::E, MoveDir::SE,
+        MoveDir::S, MoveDir::SW, MoveDir::W, MoveDir::NW}};
+
+    for (std::size_t rank = 0; rank < priority.size(); ++rank) {
+        Sensors sensors = base_sensors();
+        for (std::size_t higher = 0; higher < rank; ++higher) {
+            sensors.terrain[priority[higher]] = 1;
+        }
+        const std::size_t target = priority[rank];
+        const Outcome outcome = evaluate(network, sensors);
+        for (std::size_t direction = 0; direction < 8; ++direction) {
+            bool blocked = false;
+            for (std::size_t higher = 0; higher < rank; ++higher) {
+                if (priority[higher] == direction) {
+                    blocked = true;
+                }
+            }
+            CHECK_EQ(outcome.outputs.values[direction],
+                     blocked ? nw::NeuralValue{0}
+                             : kExplorationWeights[direction]);
+        }
+        for (std::size_t channel = 8; channel < 14; ++channel) {
+            CHECK_EQ(outcome.outputs.values[channel],
+                     nw::NeuralValue{0});
+        }
+        CHECK(outcome.command.move == directions[target]);
+        CHECK(outcome.command.action == ActionKind::Move);
+    }
 }
 
 TEST(neural_factory_default_food_scenarios) {
@@ -287,7 +342,7 @@ TEST(neural_factory_default_food_scenarios) {
         Sensors sensors = base_sensors();
         set_item_food(sensors, 0);
         const std::array<nw::NeuralValue, 14> expected{{
-            152, 0, 3, 0, 0, 0, 2, 0, 0, 0, 128, 0, 0, 0}};
+            152, 4, 8, 5, 3, 2, 7, 1, 0, 0, 128, 0, 0, 0}};
         check_decision(network, sensors, expected, MoveDir::N,
                        ActionKind::Eat);
     }
@@ -295,7 +350,7 @@ TEST(neural_factory_default_food_scenarios) {
         Sensors sensors = base_sensors();
         set_item_food(sensors, 6);
         const std::array<nw::NeuralValue, 14> expected{{
-            1, 0, 3, 0, 0, 0, 156, 0, 0, 0, 128, 0, 0, 0}};
+            6, 4, 8, 5, 3, 2, 156, 1, 0, 0, 128, 0, 0, 0}};
         check_decision(network, sensors, expected, MoveDir::W,
                        ActionKind::Eat);
     }
@@ -303,7 +358,7 @@ TEST(neural_factory_default_food_scenarios) {
         Sensors sensors = base_sensors();
         set_item_food(sensors, 2);
         const std::array<nw::NeuralValue, 14> expected{{
-            1, 0, 160, 0, 0, 0, 2, 0, 0, 0, 128, 0, 0, 0}};
+            6, 4, 160, 5, 3, 2, 7, 1, 0, 0, 128, 0, 0, 0}};
         check_decision(network, sensors, expected, MoveDir::E,
                        ActionKind::Eat);
     }
@@ -311,7 +366,7 @@ TEST(neural_factory_default_food_scenarios) {
         Sensors sensors = base_sensors();
         set_plant(sensors, 0);
         const std::array<nw::NeuralValue, 14> expected{{
-            256, 0, 3, 0, 0, 0, 2, 0, 0, 0, 128, 0, 0, 0}};
+            256, 4, 8, 5, 3, 2, 7, 1, 0, 0, 128, 0, 0, 0}};
         check_decision(network, sensors, expected, MoveDir::N,
                        ActionKind::Eat);
     }
@@ -319,7 +374,7 @@ TEST(neural_factory_default_food_scenarios) {
         Sensors sensors = base_sensors();
         set_plant(sensors, 6);
         const std::array<nw::NeuralValue, 14> expected{{
-            1, 0, 3, 0, 0, 0, 256, 0, 0, 0, 128, 0, 0, 0}};
+            6, 4, 8, 5, 3, 2, 256, 1, 0, 0, 128, 0, 0, 0}};
         check_decision(network, sensors, expected, MoveDir::W,
                        ActionKind::Eat);
     }
@@ -327,8 +382,8 @@ TEST(neural_factory_default_food_scenarios) {
         Sensors sensors = base_sensors();
         set_plant(sensors, 0, 1);
         const std::array<nw::NeuralValue, 14> expected{{
-            4, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0}};
-        check_decision(network, sensors, expected, MoveDir::N,
+            4, 4, 8, 5, 3, 2, 7, 1, 0, 0, 1, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::E,
                        ActionKind::Eat);
     }
 }
@@ -341,7 +396,7 @@ TEST(neural_factory_default_obstacle_and_eat_scenarios) {
         Sensors sensors = base_sensors();
         sensors.terrain[2] = 1;
         const std::array<nw::NeuralValue, 14> expected{{
-            1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}};
+            6, 4, 0, 5, 3, 2, 7, 1, 0, 0, 0, 0, 0, 0}};
         check_decision(network, sensors, expected, MoveDir::W,
                        ActionKind::Move);
     }
@@ -350,7 +405,7 @@ TEST(neural_factory_default_obstacle_and_eat_scenarios) {
         sensors.terrain[2] = 1;
         sensors.neighbour_body[6] = 1;
         const std::array<nw::NeuralValue, 14> expected{{
-            1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
+            6, 4, 0, 5, 3, 2, 0, 1, 0, 0, 0, 0, 0, 0}};
         check_decision(network, sensors, expected, MoveDir::N,
                        ActionKind::Move);
     }
@@ -360,8 +415,8 @@ TEST(neural_factory_default_obstacle_and_eat_scenarios) {
         sensors.neighbour_body[6] = 1;
         sensors.terrain[0] = -1;
         const std::array<nw::NeuralValue, 14> expected{{
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
-        check_decision(network, sensors, expected, MoveDir::None,
+            0, 4, 0, 5, 3, 2, 0, 1, 0, 0, 0, 0, 0, 0}};
+        check_decision(network, sensors, expected, MoveDir::SE,
                        ActionKind::Move);
     }
     {
@@ -390,7 +445,7 @@ TEST(neural_factory_default_equal_signals_and_repeatability) {
         set_item_food(sensors, 0);
         set_item_food(sensors, 6);
         const std::array<nw::NeuralValue, 14> expected{{
-            152, 0, 3, 0, 0, 0, 156, 0, 0, 0, 256, 0, 0, 0}};
+            152, 4, 8, 5, 3, 2, 156, 1, 0, 0, 256, 0, 0, 0}};
         check_decision(network, sensors, expected, MoveDir::W,
                        ActionKind::Eat);
     }
@@ -399,7 +454,7 @@ TEST(neural_factory_default_equal_signals_and_repeatability) {
         set_plant(sensors, 0);
         set_plant(sensors, 6);
         const std::array<nw::NeuralValue, 14> expected{{
-            256, 0, 3, 0, 0, 0, 256, 0, 0, 0, 256, 0, 0, 0}};
+            256, 4, 8, 5, 3, 2, 256, 1, 0, 0, 256, 0, 0, 0}};
         check_decision(network, sensors, expected, MoveDir::None,
                        ActionKind::Eat);
     }

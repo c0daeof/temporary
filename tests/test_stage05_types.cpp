@@ -101,7 +101,7 @@ TEST(neural_default_network_is_schema3) {
     CHECK_EQ(network.input_channel_count(), 80);
     CHECK_EQ(network.output_channel_count(), 14);
     CHECK_EQ(network.active_neuron_count(), 94U);
-    CHECK_EQ(network.active_synapse_count(), 50U);
+    CHECK_EQ(network.active_synapse_count(), 80U);
     CHECK_EQ(network.neuron_capacity(), 128);
     CHECK(network.validate().ok());
 }

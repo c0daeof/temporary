@@ -313,7 +313,7 @@ TEST(snapshot_v3_hash_default_network_roundtrip) {
     nw::Network network;
     nw::NetworkBuildContext context{};
     CHECK(nw::build_default_network(network, context).ok());
-    CHECK_EQ(network.active_synapse_count(), 50U);
+    CHECK_EQ(network.active_synapse_count(), 80U);
     cs::set_bound_network(
         nw::SimulationSessionTestAccess::controller(session), 0,
         nw::OrganismId{0, 1}, network);

@@ -257,7 +257,7 @@ TEST(neural_controller_default_factory_lazy_binding) {
 
     Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
     CHECK_EQ(network.active_neuron_count(), 94u);
-    CHECK_EQ(network.active_synapse_count(), 50u);
+    CHECK_EQ(network.active_synapse_count(), 80u);
     CHECK(network.validate().ok());
 }
 

@@ -207,7 +207,7 @@ TEST(snapshot_v3_controller_bound_schemas) {
         CHECK_EQ(sup::read_u32(bytes, v3c::kOrganismSlotOffset), 0U);
         CHECK_EQ(sup::read_u32(bytes, v3c::kOrganismGenerationOffset), 1U);
         CHECK_EQ(sup::read_u16(bytes, v3c::kActiveNeuronsOffset), 94U);
-        CHECK_EQ(sup::read_u16(bytes, v3c::kActiveSynapsesOffset), 50U);
+        CHECK_EQ(sup::read_u16(bytes, v3c::kActiveSynapsesOffset), 80U);
         CHECK_EQ(sup::read_u32(bytes, v3c::kInputSchemaOffset), 3U);
         CHECK_EQ(sup::read_u32(bytes, v3c::kOutputSchemaOffset), 3U);
         const std::size_t n0 = v3c::neuron_offset(0, 0);
@@ -284,10 +284,10 @@ TEST(snapshot_v3_controller_unused_generation_history) {
         nw::NeuralControllerTestAccess::network(controller, 0);
     CHECK_EQ(nw::NetworkTestAccess::neuron(network, 94).id.slot,
              nw::kInvalidNetworkSlot);
-    CHECK_EQ(nw::NetworkTestAccess::synapse(network, 50).id.slot,
+    CHECK_EQ(nw::NetworkTestAccess::synapse(network, 80).id.slot,
              nw::kInvalidNetworkSlot);
     nw::NetworkTestAccess::neuron(network, 94).id.generation = 5;
-    nw::NetworkTestAccess::synapse(network, 50).id.generation = 7;
+    nw::NetworkTestAccess::synapse(network, 80).id.generation = 7;
     nw::SnapshotError error = nw::SnapshotError::InvalidNetwork;
     const std::vector<std::uint8_t> bytes =
         cs::write_controller(controller, error);
@@ -301,7 +301,7 @@ TEST(snapshot_v3_controller_unused_generation_history) {
                  .id.generation,
              5U);
     CHECK_EQ(nw::NetworkTestAccess::synapse(
-                 nw::NeuralControllerTestAccess::network(parsed, 0), 50)
+                 nw::NeuralControllerTestAccess::network(parsed, 0), 80)
                  .id.generation,
              7U);
 

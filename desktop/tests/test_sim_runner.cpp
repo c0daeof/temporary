@@ -697,7 +697,7 @@ void test_neural_network_data_is_read_only() {
     check(network->active_neuron_count() ==
               nw::kNeuralInputChannels + nw::kNeuralOutputChannels,
           "unexpected active neuron count");
-    check(network->active_synapse_count() == 50,
+    check(network->active_synapse_count() == 80,
           "default network synapse count changed");
     check(network->input_channel_count() == nw::kNeuralInputChannels,
           "unexpected input channel count");
@@ -1421,7 +1421,7 @@ void test_default_runner_uses_neural_controller() {
                   network->output_schema_version() == 3u,
               "production binding used an unexpected schema");
         check(network->active_neuron_count() == 94u &&
-                  network->active_synapse_count() == 50u,
+                  network->active_synapse_count() == 80u,
               "production binding used an unexpected network");
     }
     const nw::desktop::SimulationRunner::NeuralIntentDiagnostics intent =

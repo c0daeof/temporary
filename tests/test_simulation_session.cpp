@@ -749,7 +749,7 @@ TEST(simulation_session_normal_tick_still_uses_neural_controller) {
     CHECK(network != nullptr);
     if (network != nullptr) {
         CHECK_EQ(network->active_neuron_count(), 94u);
-        CHECK_EQ(network->active_synapse_count(), 50u);
+        CHECK_EQ(network->active_synapse_count(), 80u);
     }
 }
 
@@ -798,7 +798,7 @@ TEST(simulation_session_network_exposes_real_structure) {
     CHECK_EQ(network->output_schema_version(), 3u);
     CHECK_EQ(network->active_neuron_count(), nw::kNeuralInputChannels +
                                                 nw::kNeuralOutputChannels);
-    CHECK_EQ(network->active_synapse_count(), 50u);
+    CHECK_EQ(network->active_synapse_count(), 80u);
     CHECK_EQ(network->input_channel_count(), nw::kNeuralInputChannels);
     CHECK_EQ(network->output_channel_count(), nw::kNeuralOutputChannels);
     CHECK_EQ(network->neuron_capacity(), nw::kMaxNeuronsPerNetwork);
@@ -833,7 +833,7 @@ TEST(simulation_session_network_exposes_real_structure) {
         }
     }
     CHECK_EQ(active_synapses, network->active_synapse_count());
-    CHECK_EQ(active_synapses, 50u);
+    CHECK_EQ(active_synapses, 80u);
 
     const std::uint64_t hash_before = session.state_hash();
     (void)session.network(id);
@@ -983,11 +983,11 @@ TEST(simulation_session_production_network_moves_east) {
     CHECK(network != nullptr);
     if (network != nullptr) {
         CHECK_EQ(network->active_neuron_count(), 94u);
-        CHECK_EQ(network->active_synapse_count(), 50u);
+        CHECK_EQ(network->active_synapse_count(), 80u);
         const nw::Synapse* supported_e = find_synapse(*network, 24, 82);
         CHECK(supported_e != nullptr);
         if (supported_e != nullptr) {
-            CHECK_EQ(supported_e->weight_q8_8, 3);
+            CHECK_EQ(supported_e->weight_q8_8, 8);
         }
     }
 }
@@ -1030,7 +1030,7 @@ TEST(simulation_session_production_network_eats_north) {
     const nw::Network* network = session.network(id);
     CHECK(network != nullptr);
     if (network != nullptr) {
-        CHECK_EQ(network->active_synapse_count(), 50u);
+        CHECK_EQ(network->active_synapse_count(), 80u);
         const nw::Neuron* north_output = network->neuron_at_slot(80);
         const nw::Neuron* eat_output = network->neuron_at_slot(90);
         CHECK(north_output != nullptr);
@@ -1092,15 +1092,15 @@ TEST(simulation_session_production_network_causal_ab_trajectories) {
     CHECK(first_network != nullptr);
     CHECK(second_network != nullptr);
     if (first_network != nullptr && second_network != nullptr) {
-        CHECK_EQ(first_network->active_synapse_count(), 50u);
-        CHECK_EQ(second_network->active_synapse_count(), 50u);
+        CHECK_EQ(first_network->active_synapse_count(), 80u);
+        CHECK_EQ(second_network->active_synapse_count(), 80u);
         const nw::Synapse* first_weight = find_synapse(*first_network, 24, 82);
         const nw::Synapse* second_weight =
             find_synapse(*second_network, 24, 82);
         CHECK(first_weight != nullptr);
         CHECK(second_weight != nullptr);
         if (first_weight != nullptr && second_weight != nullptr) {
-            CHECK_EQ(first_weight->weight_q8_8, 3);
+            CHECK_EQ(first_weight->weight_q8_8, 8);
             CHECK_EQ(second_weight->weight_q8_8, 1);
         }
     }
@@ -1710,25 +1710,25 @@ namespace {
 using B1Outputs = std::array<nw::NeuralValue, nw::kNeuralOutputChannels>;
 
 constexpr B1Outputs kExploreEastOutputs{{
-    1, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}};
+    6, 4, 8, 0, 0, 0, 7, 1, 0, 0, 0, 0, 0, 0}};
 constexpr B1Outputs kExploreWestOutputs{{
-    1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}};
+    6, 4, 0, 0, 0, 0, 7, 1, 0, 0, 0, 0, 0, 0}};
 constexpr B1Outputs kExploreNorthOutputs{{
-    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
+    6, 4, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0}};
 constexpr B1Outputs kAllZeroOutputs{{
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
 constexpr B1Outputs kFoodNorthOutputs{{
-    152, 0, 3, 0, 0, 0, 2, 0, 0, 0, 128, 0, 0, 0}};
+    152, 4, 8, 0, 0, 0, 7, 1, 0, 0, 128, 0, 0, 0}};
 constexpr B1Outputs kFoodEastOutputs{{
-    1, 0, 160, 0, 0, 0, 2, 0, 0, 0, 128, 0, 0, 0}};
+    6, 4, 160, 0, 0, 0, 7, 1, 0, 0, 128, 0, 0, 0}};
 constexpr B1Outputs kFoodSouthNoSupportOutputs{{
-    0, 0, 0, 0, 140, 0, 0, 0, 0, 0, 128, 0, 0, 0}};
+    0, 0, 0, 0, 137, 0, 0, 0, 0, 0, 128, 0, 0, 0}};
 constexpr B1Outputs kPlantNeFullOutputs{{
-    1, 256, 3, 0, 0, 0, 2, 0, 0, 0, 128, 0, 0, 0}};
+    6, 256, 8, 0, 0, 0, 7, 1, 0, 0, 128, 0, 0, 0}};
 constexpr B1Outputs kPlantNeSecondBiteOutputs{{
-    1, 256, 3, 0, 0, 0, 2, 0, 0, 0, 123, 0, 0, 0}};
+    6, 256, 8, 0, 0, 0, 7, 1, 0, 0, 123, 0, 0, 0}};
 constexpr B1Outputs kRootOnlyNorthOutputs{{
-    0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}};
+    0, 4, 8, 0, 0, 0, 7, 1, 0, 0, 0, 0, 0, 0}};
 
 bool b1_create_session(nw::SimulationSession& session, std::uint64_t seed) {
     return nw::SimulationSession::create(make_setup_config(32, 16, seed),
@@ -2015,6 +2015,8 @@ TEST(b1_exploration_all_preferred_blocked_is_move_none) {
     b1_set_soil(session, 7, 9);
     b1_set_soil(session, 7, 10);
     b1_set_soil(session, 9, 7);
+    b1_set_soil(session, 11, 7);
+    b1_set_soil(session, 7, 7);
     const nw::OrganismId id = b1_spawn_organism(session);
     CHECK(b1_supported(session, id));
 
@@ -2393,7 +2395,8 @@ TEST(b1_gravity_horizontal_move_loses_support_and_partial_soil_blocks_fall) {
     CHECK(b1_supported(session, id));
 
     CHECK(session.tick().ok());
-    b1_expect_outputs(session, id, kExploreEastOutputs);
+    const B1Outputs platform_east{{6, 4, 8, 5, 0, 2, 7, 1, 0, 0, 0, 0, 0, 0}};
+    b1_expect_outputs(session, id, platform_east);
     b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::E, true,
                      false);
     b1_expect_gravity(session, id, false);
@@ -2406,7 +2409,9 @@ TEST(b1_gravity_horizontal_move_loses_support_and_partial_soil_blocks_fall) {
     // emits no exploration action and stays at the overhang.
     for (int tick = 2; tick <= 3; ++tick) {
         CHECK(session.tick().ok());
-        b1_expect_outputs(session, id, kAllZeroOutputs);
+        const B1Outputs blocked_below{{0, 0, 0, 0, -3, -2, 0, 0, 0, 0, 0, 0,
+                                       0, 0}};
+        b1_expect_outputs(session, id, blocked_below);
         b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::None,
                          false, false);
         b1_expect_gravity(session, id, false);
@@ -2606,7 +2611,7 @@ TEST(b1_snapshot_v3_restore_continues_production_food_exploration_behavior) {
     CHECK(restored_network != nullptr);
     if (restored_network != nullptr) {
         CHECK_EQ(restored_network->active_neuron_count(), 94u);
-        CHECK_EQ(restored_network->active_synapse_count(), 50u);
+        CHECK_EQ(restored_network->active_synapse_count(), 80u);
     }
     b1_check_same_observable_state(source, restored, id, false);
 
@@ -2963,7 +2968,7 @@ TEST(b2_2_1_food_and_weak_plant_selects_food_then_plant) {
         session, 6, 8, 7, 9, 6, 9, 100, 100);
 
     CHECK(session.tick().ok());
-    const B1Outputs tick1_outputs{{1, 0, 160, 0, 0, 0, 16, 0, 0, 0, 130, 0, 0, 0}};
+    const B1Outputs tick1_outputs{{6, 4, 160, 0, 0, 0, 16, 1, 0, 0, 130, 0, 0, 0}};
     b2_expect_output_array(session, id, tick1_outputs);
     b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::E, false,
                      true);
@@ -2983,7 +2988,7 @@ TEST(b2_2_1_food_and_weak_plant_selects_food_then_plant) {
     }
 
     CHECK(session.tick().ok());
-    const B1Outputs tick2_outputs{{1, 0, 3, 0, 0, 0, 16, 0, 0, 0, 2, 0, 0, 0}};
+    const B1Outputs tick2_outputs{{6, 4, 8, 0, 0, 0, 16, 1, 0, 0, 2, 0, 0, 0}};
     b2_expect_output_array(session, id, tick2_outputs);
     b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::W, false,
                      true);
@@ -3018,7 +3023,7 @@ TEST(b2_2_1_food_and_full_plant_full_plant_selected_first) {
         b2_spawn_plant_fixture(session, 6, 8, 7, 9, 6, 9);
 
     CHECK(session.tick().ok());
-    const B1Outputs expected{{1, 0, 160, 0, 0, 0, 256, 0, 0, 0, 256, 0, 0, 0}};
+    const B1Outputs expected{{6, 4, 160, 0, 0, 0, 256, 1, 0, 0, 256, 0, 0, 0}};
     b2_expect_output_array(session, id, expected);
     b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::W, false,
                      true);
@@ -3059,7 +3064,7 @@ TEST(b2_2_2_multiple_food_nutrition_does_not_change_network_choice) {
         CHECK(session.spawn_item(b1_food(1, 1000, 1000), 7, 9, west).ok());
 
         CHECK(session.tick().ok());
-        const B1Outputs expected{{1, 0, 160, 0, 0, 0, 156, 0, 0, 0, 256, 0, 0, 0}};
+        const B1Outputs expected{{6, 4, 160, 0, 0, 0, 156, 1, 0, 0, 256, 0, 0, 0}};
         b2_expect_output_array(session, id, expected);
         b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::E,
                          false, true);
@@ -3077,7 +3082,7 @@ TEST(b2_2_2_multiple_food_nutrition_does_not_change_network_choice) {
         CHECK_EQ(session.simulation().world().item_count(), std::size_t{1});
 
         CHECK(session.tick().ok());
-        const B1Outputs tick2{{1, 0, 3, 0, 0, 0, 156, 0, 0, 0, 128, 0, 0, 0}};
+        const B1Outputs tick2{{6, 4, 8, 0, 0, 0, 156, 1, 0, 0, 128, 0, 0, 0}};
         b2_expect_output_array(session, id, tick2);
         b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::W,
                          false, true);
@@ -3097,7 +3102,7 @@ TEST(b2_2_2_multiple_food_nutrition_does_not_change_network_choice) {
         CHECK(session.spawn_item(b1_food(3, 4000, 1000), 7, 9, west).ok());
 
         CHECK(session.tick().ok());
-        const B1Outputs expected{{1, 0, 160, 0, 0, 0, 156, 0, 0, 0, 256, 0, 0, 0}};
+        const B1Outputs expected{{6, 4, 160, 0, 0, 0, 156, 1, 0, 0, 256, 0, 0, 0}};
         b2_expect_output_array(session, id, expected);
         b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::E,
                          false, true);
@@ -3115,7 +3120,7 @@ TEST(b2_2_2_multiple_food_nutrition_does_not_change_network_choice) {
         CHECK_EQ(session.simulation().world().item_count(), std::size_t{1});
 
         CHECK(session.tick().ok());
-        const B1Outputs tick2{{1, 0, 3, 0, 0, 0, 156, 0, 0, 0, 128, 0, 0, 0}};
+        const B1Outputs tick2{{6, 4, 8, 0, 0, 0, 156, 1, 0, 0, 128, 0, 0, 0}};
         b2_expect_output_array(session, id, tick2);
         b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::W,
                          false, true);
@@ -3185,16 +3190,12 @@ TEST(b2_2_2_multiple_food_all_direction_pairs_follow_priority) {
                       .ok());
 
             CHECK(session.tick().ok());
-            auto food_output = [&weights](int direction) {
-                nw::NeuralValue value = weights[static_cast<std::size_t>(direction)];
-                if (direction == 0) {
-                    value = static_cast<nw::NeuralValue>(value - 1);
-                } else if (direction == 2) {
-                    value = static_cast<nw::NeuralValue>(value - 3);
-                } else if (direction == 6) {
-                    value = static_cast<nw::NeuralValue>(value - 2);
-                }
-                return value;
+            constexpr std::array<nw::NeuralValue, 8> exploration_weights{{
+                6, 4, 8, 5, 3, 2, 7, 1}};
+            auto food_output = [&weights, &exploration_weights](int direction) {
+                return static_cast<nw::NeuralValue>(
+                    weights[static_cast<std::size_t>(direction)] -
+                    exploration_weights[static_cast<std::size_t>(direction)]);
             };
             B1Outputs expected{};
             expected[static_cast<std::size_t>(winner)] = food_output(winner);
@@ -3240,7 +3241,7 @@ TEST(b2_2_3_multiple_plants_equal_signals_tie_moves_none_and_eats_nothing) {
 
     for (int tick = 0; tick < 2; ++tick) {
         CHECK(session.tick().ok());
-        const B1Outputs expected{{1, 0, 256, 0, 0, 0, 256, 0, 0, 0, 256, 0, 0, 0}};
+        const B1Outputs expected{{6, 4, 256, 0, 0, 0, 256, 1, 0, 0, 256, 0, 0, 0}};
         b2_expect_output_array(session, id, expected);
         b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::None,
                          false, false);
@@ -3281,7 +3282,7 @@ TEST(b2_2_3_multiple_plants_unequal_signals_selects_stronger_west_plant) {
         b2_spawn_plant_fixture(session, 6, 8, 7, 9, 6, 9, 6000, 6000);
 
     CHECK(session.tick().ok());
-    const B1Outputs expected{{1, 0, 104, 0, 0, 0, 256, 0, 0, 0, 141, 0, 0, 0}};
+    const B1Outputs expected{{6, 4, 104, 0, 0, 0, 256, 1, 0, 0, 141, 0, 0, 0}};
     b2_expect_output_array(session, id, expected);
     b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::W, false,
                      true);
@@ -3385,7 +3386,7 @@ TEST(b2_3_carried_food_repeated_eat_via_plant_tie_then_after_disappearance) {
         b2_spawn_plant_fixture(session, 6, 8, 7, 9, 6, 9);
     nw::ItemId carried{};
     b2_add_carried_food(session, id, b1_food(2, 1000, 1000), carried);
-    const B1Outputs tie_outputs{{1, 0, 256, 0, 0, 0, 256, 0, 0, 0, 256, 0, 0, 0}};
+    const B1Outputs tie_outputs{{6, 4, 256, 0, 0, 0, 256, 1, 0, 0, 256, 0, 0, 0}};
 
     CHECK(session.tick().ok());
     b2_expect_output_array(session, id, tie_outputs);
@@ -3455,7 +3456,7 @@ TEST(b2_3_carried_food_zero_nutrition_boundary) {
     b2_add_carried_food(session, id, b1_food(1, 1000, 0), carried);
 
     CHECK(session.tick().ok());
-    const B1Outputs tie_outputs{{1, 0, 256, 0, 0, 0, 256, 0, 0, 0, 256, 0, 0, 0}};
+    const B1Outputs tie_outputs{{6, 4, 256, 0, 0, 0, 256, 1, 0, 0, 256, 0, 0, 0}};
     b2_expect_output_array(session, id, tie_outputs);
     b1_expect_action(session, id, nw::ActionKind::Eat, nw::MoveDir::None, false,
                      true);
@@ -3500,9 +3501,13 @@ TEST(b2_4_additional_directions_food_eat_and_gravity) {
         CHECK(!b1_supported(session, id));
 
         CHECK(session.tick().ok());
+        constexpr std::array<nw::NeuralValue, 8> exploration_weights{{
+            6, 4, 8, 5, 3, 2, 7, 1}};
         B1Outputs expected{};
         expected[static_cast<std::size_t>(direction)] =
-            weights[static_cast<std::size_t>(direction)];
+            static_cast<nw::NeuralValue>(
+                weights[static_cast<std::size_t>(direction)] -
+                exploration_weights[static_cast<std::size_t>(direction)]);
         expected[10] = 128;
         b2_expect_output_array(session, id, expected);
         b1_expect_action(session, id, nw::ActionKind::Eat,
@@ -3593,8 +3598,14 @@ TEST(b2_4_additional_directions_no_false_eat_with_material) {
         nw::ItemId material{};
         CHECK(session.spawn_item(b2_material(), px, py, material).ok());
 
+        constexpr std::array<nw::NeuralValue, 8> exploration_weights{{
+            6, 4, 8, 5, 3, 2, 7, 1}};
         CHECK(session.tick().ok());
-        b2_expect_output_array(session, id, kAllZeroOutputs);
+        B1Outputs expected{};
+        expected[static_cast<std::size_t>(direction)] =
+            static_cast<nw::NeuralValue>(
+                -exploration_weights[static_cast<std::size_t>(direction)]);
+        b2_expect_output_array(session, id, expected);
         b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::None,
                          false, false);
         const bool fell = direction != 4; // S probe Material sits in Gravity footprint
@@ -3620,7 +3631,8 @@ TEST(b2_4_blocker_sensors_full_path) {
         }
         const nw::OrganismId id = b1_spawn_organism(session, 13, 8);
         CHECK(session.tick().ok());
-        b2_expect_output_array(session, id, kExploreWestOutputs);
+        const B1Outputs oob_west{{6, 0, 0, 0, 0, 0, 7, 1, 0, 0, 0, 0, 0, 0}};
+        b2_expect_output_array(session, id, oob_west);
         b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::W,
                          true, false);
         b1_expect_gravity(session, id, false);
@@ -3839,7 +3851,7 @@ TEST(b2_6_factory_id0_and_id1_topology_production_behavior) {
         CHECK_EQ(id0_network->input_schema_version(), 3U);
         CHECK_EQ(id0_network->output_schema_version(), 3U);
         CHECK_EQ(id0_network->active_neuron_count(), 94u);
-        CHECK_EQ(id0_network->active_synapse_count(), 50u);
+        CHECK_EQ(id0_network->active_synapse_count(), 80u);
         CHECK_EQ(id0_network->input_channel_count(), 80u);
         CHECK_EQ(id0_network->output_channel_count(), 14u);
     }
@@ -4002,7 +4014,7 @@ TEST(b2_7_snapshot_continuation_north_gravity_loop) {
     CHECK(restored_network != nullptr);
     if (restored_network != nullptr) {
         CHECK_EQ(restored_network->active_neuron_count(), 94u);
-        CHECK_EQ(restored_network->active_synapse_count(), 50u);
+        CHECK_EQ(restored_network->active_synapse_count(), 80u);
     }
 
     const std::array<nw::Milli, 3> post_energy{{79910, 79880, 79850}};
@@ -4066,7 +4078,7 @@ TEST(b2_7_snapshot_continuation_plant_eat) {
     CHECK(restored_network != nullptr);
     if (restored_network != nullptr) {
         CHECK_EQ(restored_network->active_neuron_count(), 94u);
-        CHECK_EQ(restored_network->active_synapse_count(), 50u);
+        CHECK_EQ(restored_network->active_synapse_count(), 80u);
     }
 
     for (int tick = 0; tick < 2; ++tick) {
@@ -4116,7 +4128,7 @@ TEST(b2_7_snapshot_continuation_plant_depletion) {
     const nw::PlantId plant_id =
         b2_spawn_plant_fixture(source, 12, 8, 11, 7, 10, 6);
     const B1Outputs depletion_tick_outputs{{
-        1, 44, 3, 0, 0, 0, 2, 0, 0, 0, 6, 0, 0, 0}};
+        6, 44, 8, 0, 0, 0, 7, 1, 0, 0, 6, 0, 0, 0}};
 
     for (int tick = 0; tick < 46; ++tick) {
         CHECK(source.tick().ok());
@@ -4152,7 +4164,7 @@ TEST(b2_7_snapshot_continuation_plant_depletion) {
     CHECK(restored_network != nullptr);
     if (restored_network != nullptr) {
         CHECK_EQ(restored_network->active_neuron_count(), 94u);
-        CHECK_EQ(restored_network->active_synapse_count(), 50u);
+        CHECK_EQ(restored_network->active_synapse_count(), 80u);
     }
 
     // Tick 47 depletes the Stem and kills/clears the Plant in Flora Update.
@@ -4191,5 +4203,155 @@ TEST(b2_7_snapshot_continuation_plant_depletion) {
         b1_expect_phys(*session, id, 99960, 100, 100000, 48, 47,
                        nw::MoveDir::E);
         CHECK(session->simulation().plant(plant_id) == nullptr);
+    }
+}
+
+TEST(stage064a_supported_exploration_16_ticks_is_continuous_and_deterministic) {
+    nw::SimulationSession first;
+    nw::SimulationSession second;
+    b1_prepare_floor_scene(first, 501);
+    b1_prepare_floor_scene(second, 501);
+    const nw::OrganismId first_id = b1_spawn_organism(first);
+    const nw::OrganismId second_id = b1_spawn_organism(second);
+    CHECK(first_id.slot == second_id.slot);
+    CHECK(first_id.generation == second_id.generation);
+
+    for (int tick = 0; tick < 16; ++tick) {
+        CHECK(first.tick().ok());
+        CHECK(second.tick().ok());
+        b1_check_same_observable_state(first, second, first_id);
+        b1_expect_outputs(first, first_id, kExploreEastOutputs);
+        b1_expect_outputs(second, second_id, kExploreEastOutputs);
+        b1_expect_action(first, first_id, nw::ActionKind::Move,
+                         nw::MoveDir::E, true, false);
+        b1_expect_action(second, second_id, nw::ActionKind::Move,
+                         nw::MoveDir::E, true, false);
+        b1_expect_gravity(first, first_id, false);
+        b1_expect_body(first, first_id, 9 + tick, 8);
+        b1_expect_body(second, second_id, 9 + tick, 8);
+        CHECK(b1_supported(first, first_id));
+    }
+    CHECK_EQ(first.simulation().tick_count(), std::uint64_t{16});
+    CHECK_EQ(first.state_hash(), second.state_hash());
+}
+
+TEST(stage064a_unsupported_has_no_tonic_horizontal_exploration) {
+    nw::SimulationSession session;
+    CHECK(b1_create_session(session, 502));
+    clear_setup_world(session);
+    const nw::OrganismId id = b1_spawn_organism(session, 8, 4);
+    CHECK(!b1_supported(session, id));
+
+    for (int tick = 0; tick < 4; ++tick) {
+        CHECK(session.tick().ok());
+        b1_expect_outputs(session, id, kAllZeroOutputs);
+        b1_expect_action(session, id, nw::ActionKind::Move,
+                         nw::MoveDir::None, false, false);
+        b1_expect_gravity(session, id, true);
+        b1_expect_body(session, id, 8, 5 + tick);
+        b1_expect_phys(session, id,
+                       static_cast<nw::Milli>(79990 - 10 * tick), 0, 100000,
+                       static_cast<std::uint64_t>(tick) + 1, 0,
+                       nw::MoveDir::None);
+        CHECK(!b1_supported(session, id));
+    }
+}
+
+TEST(stage064a_probe_visible_blockers_select_next_priority_or_none) {
+    {
+        nw::SimulationSession session;
+        b1_prepare_floor_scene(session, 503);
+        const nw::OrganismId id = b1_spawn_organism(session);
+        b1_set_soil(session, 11, 9);
+        CHECK(session.tick().ok());
+        b1_expect_outputs(session, id, kExploreWestOutputs);
+        b1_expect_action(session, id, nw::ActionKind::Move, nw::MoveDir::W,
+                         true, false);
+        b1_expect_gravity(session, id, false);
+        b1_expect_body(session, id, 7, 8);
+        b1_expect_phys(session, id, 79970, 100, 100000, 1, 0,
+                       nw::MoveDir::W);
+    }
+    {
+        nw::SimulationSession session;
+        b1_prepare_floor_scene(session, 504);
+        const nw::OrganismId id = b1_spawn_organism(session);
+        b1_set_soil(session, 11, 9);
+        b1_set_soil(session, 7, 9);
+        b1_set_soil(session, 9, 7);
+        b1_set_soil(session, 11, 7);
+        b1_set_soil(session, 7, 7);
+        CHECK(session.tick().ok());
+        b1_expect_outputs(session, id, kAllZeroOutputs);
+        b1_expect_action(session, id, nw::ActionKind::Move,
+                         nw::MoveDir::None, false, false);
+        b1_expect_gravity(session, id, false);
+        b1_expect_body(session, id, 8, 8);
+        b1_expect_phys(session, id, 79990, 0, 100000, 1, 0,
+                       nw::MoveDir::None);
+        CHECK(b1_supported(session, id));
+    }
+}
+
+TEST(stage064a_snapshot_restores_saved_controller_parameters) {
+    namespace cs = nw::test::snapshot_v3_controller_support;
+    nw::SimulationSession source;
+    b1_prepare_floor_scene(source, 507);
+    const nw::OrganismId id = b1_spawn_organism(source);
+    CHECK(source.tick().ok());
+
+    nw::NeuralController& controller =
+        nw::SimulationSessionTestAccess::controller(source);
+    nw::Network& network = nw::NeuralControllerTestAccess::network(controller, 0);
+    std::uint16_t supported_e_slot = 0;
+    bool found = false;
+    for (std::uint16_t slot = 0; slot < network.active_synapse_count();
+         ++slot) {
+        nw::Synapse& synapse = nw::NetworkTestAccess::synapse(network, slot);
+        if (synapse.id.slot == slot && synapse.from.slot == 24 &&
+            synapse.to.slot ==
+                static_cast<std::uint16_t>(nw::kNeuralInputChannels + 2)) {
+            supported_e_slot = slot;
+            found = true;
+            break;
+        }
+    }
+    CHECK(found);
+    CHECK_EQ(nw::NetworkTestAccess::synapse(network, supported_e_slot)
+                 .weight_q8_8,
+             8);
+    nw::NetworkTestAccess::synapse(network, supported_e_slot)
+        .weight_q8_8 = 3;
+    const std::uint64_t saved_hash = source.state_hash();
+
+    std::vector<std::uint8_t> bytes;
+    CHECK(cs::write_full(source, bytes) == nw::SnapshotError::None);
+    nw::SimulationSession restored;
+    CHECK(cs::parse_full(bytes, restored) == nw::SnapshotError::None);
+    CHECK_EQ(restored.state_hash(), saved_hash);
+    const nw::Network* restored_network = restored.network(id);
+    CHECK(restored_network != nullptr);
+    if (restored_network != nullptr) {
+        CHECK_EQ(restored_network->active_synapse_count(), 80u);
+        const nw::Synapse* restored_e =
+            restored_network->synapse_at_slot(supported_e_slot);
+        CHECK(restored_e != nullptr);
+        if (restored_e != nullptr) {
+            CHECK_EQ(restored_e->weight_q8_8, 3);
+        }
+    }
+
+    nw::SimulationSession fresh;
+    b1_prepare_floor_scene(fresh, 508);
+    const nw::OrganismId fresh_id = b1_spawn_organism(fresh);
+    CHECK(fresh.tick().ok());
+    const nw::Network* fresh_network = fresh.network(fresh_id);
+    CHECK(fresh_network != nullptr);
+    if (fresh_network != nullptr) {
+        const nw::Synapse* fresh_e = find_synapse(*fresh_network, 24, 82);
+        CHECK(fresh_e != nullptr);
+        if (fresh_e != nullptr) {
+            CHECK_EQ(fresh_e->weight_q8_8, 8);
+        }
     }
 }
