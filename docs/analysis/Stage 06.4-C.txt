@@ -1,0 +1,655 @@
+Stage 06.4-C — Production Locomotion Oscillation Audit
+Read-only audit only. No repository file was modified, no fix was implemented, and temporary harness/data files were kept outside the repository and removed after use.
+1. Current production path inspected (exact references)
+ 1. Factory ID0 topology and weights
+- Schema-3 input/output topology: core/src/neural_factory.cpp:9-41.
+- 80 enabled synapses: core/src/neural_factory.cpp:69-105.
+- Exploration weights used as supported tonic and blocker negation: {6,4,8,5,3,2,7,1} for channels N,NE,E,SE,S,SW,W,NW at core/src/neural_factory.cpp:69-70,78-97.
+- Food movement weights {152,144,160,148,140,136,156,132}: core/src/neural_factory.cpp:71-72,82-86.
+- Plant movement weight 1024: core/src/neural_factory.cpp:87-90.
+- Food/Plant → action channel 10 (Eat) weight 128: core/src/neural_factory.cpp:98-105.
+- Blocker input bases {0(OOB), 8(Soil), 16(neighbour_body), 40(item_present), 64(plant_present)}: core/src/neural_factory.cpp:73-74,91-97.
+- Default schema-3 builder: core/src/neural_factory.cpp:123-130.
+- All input/output biases are zero; there are no Hidden neurons and no output→output synapses.
+ 2. Sensor gathering and encoding
+- Sensors fields and direction order N,NE,E,SE,S,SW,W,NW: core/include/neuralworld/sensors.h:18-64.
+- Directional probe positions are body.x+1 + 2*dx, body.y+1 + 2*dy: core/src/sensors.cpp:44-47,87-91.
+- Terrain, neighbor body, item/item_is_food/freshness: core/src/sensors.cpp:92-120.
+- supported checks all three cells (bx,by+3),(bx+1,by+3),(bx+2,by+3) with is_solid: core/src/sensors.cpp:123-129.
+- Sensor encoding:
+- OOB 0..7, Soil 8..15, neighbor body 16..23, supported 24: core/src/neural_io.cpp:42-60.
+- last_intent 25..33: core/src/neural_io.cpp:62-93.
+- energy/health/fatigue/carry ratios 34..38: core/src/neural_io.cpp:95-102.
+- item/Food/freshness 40..63, Plant 64..79: core/src/neural_io.cpp:105-124.
+ 3. Neural evaluation and state semantics
+- Network::evaluate: core/src/neural_network.cpp:387-488.
+- Synapse source is current input for Input neurons or persisted source.output_q8_8 for non-input neurons: core/src/neural_network.cpp:435-447.
+- Output values are committed to neuron.output_q8_8: core/src/neural_network.cpp:471-476.
+- Factory ID0 has synapses only from Input channels to Output channels; no output is ever a synapse source, and there are no Hidden neurons. Persisted output_q8_8 therefore does not affect the next evaluation.
+- NeuralController::evaluate encodes sensors → evaluates → decodes: core/src/neural_controller.cpp:145-154.
+- NeuralController::decide binds by organism and evaluates: core/src/neural_controller.cpp:156-204.
+ 4. Action decoding, ties and absence
+- Output mapping and direction order: core/src/neural_io.cpp:28-38.
+- Direction winner requires strictly positive, unique maximum among channels 0..8, excluding channel 8 (None): core/src/neural_io.cpp:127-145.
+- Action winner requires strictly positive, unique maximum among channels 9..13; otherwise the default remains Move/None: core/src/neural_io.cpp:147-164.
+ 5. Core Move execution and geometry validation
+- Tick phase order and Move call: core/src/simulation.cpp:1555-1599.
+- move_phase validation and apply: core/src/simulation.cpp:1052-1149.
+- organism.intent = commands[i].move is set before geometry checking, including blocked Moves: core/src/simulation.cpp:1121-1126.
+- Destination body validation via World::can_place_body: core/src/simulation.cpp:1138-1143; geometry check core/src/world.cpp:541-575 rejects bounds, non-Empty terrain, items, Plant overlays, and overlapping bodies.
+- Actual body move/stabilize: core/src/world.cpp:626-649.
+ 6. Interaction and Eat execution
+- Interaction phase runs after Move: core/src/simulation.cpp:1601-1603.
+- Target cell is the body center plus 2*direction: core/src/simulation.cpp:1634-1639.
+- Ground Food priority, carried Food fallback, nutrition, quantity decrement/removal: core/src/simulation.cpp:1641-1706.
+- ate[i]=1: core/src/simulation.cpp:1802-1805.
+- Non-Move commands skip move_phase: core/src/simulation.cpp:1121-1123.
+ 7. Gravity phase and ordering
+- Tick order: Sense 1555-1565; Decide 1567-1575; Validate 1577-1593; Move 1595-1599; Interaction 1601-1878; Food Decay 1880-1885; Flora Update 1887-1893; Gravity 1895-1900; Physiology 1902-1926; Death Marking 1928-1934; Removal 1936-1948; Diagnostics 1950-1967; tick increment 1969-1971.
+- gravity_phase: core/src/simulation.cpp:1422-1489; candidate is body.y+1 (:1474), validated by can_place_body (:1476), actual fell=true only after move_body succeeds (:1477-1482).
+- Gravity does not inspect supported; it only checks candidate body placement.
+ 8. Physiology effects
+- Physiology phase: core/src/simulation.cpp:1902-1926; basal + Eat/Pickup/Drop/Rest action cost only when moved==0, Move cost when moved!=0.
+- move, rest, energy/fatigue/health updates: core/src/organism.cpp:103-109,111-179.
+- Movement cost/energy/fatigue changes did not change selected directions in the captured traces beyond providing current sensor ratios; channels 34..38 have no synapses in Factory ID0.
+ 9. Existing diagnostics
+- Structures: core/include/neuralworld/simulation.h:19-37 (ActionExecutionDiagnostics, GravityExecutionDiagnostics).
+- Gravity diagnostics populated in gravity_phase: core/src/simulation.cpp:1484-1487.
+- Action diagnostics populated after Removal for living participating organisms: core/src/simulation.cpp:1950-1967.
+- Getter APIs: core/src/simulation.cpp:1975-2001.
+- Desktop neural-intent diagnostic reads persisted output neurons and decodes: desktop/src/sim_runner.cpp:478-501; Viewer display: desktop/src/desktop_main.cpp:407-466.
+10. Current Stage 06.4-B demo scene
+- Production runner defaults to Demo Wander disabled: desktop/src/sim_runner.h:44-46,164.
+- Production SimulationSession::tick() path: desktop/src/sim_runner.cpp:443-476 → core/src/simulation_session.cpp:105-110.
+- Seed/world: 123456789, 384×224; cave 24×14 at x=180..203, y=105..118: desktop/src/sim_runner.cpp:18-33,105-112.
+- Terrain: full-width slab at y=114..115, edge buttresses at offsets 0,1,22,23, lower gallery at y=116..118: desktop/src/sim_runner.cpp:245-293.
+- Spawn offsets: lower tier (0,11),(6,11),(12,11),(18,11) and upper tier (3,6),(8,6),(14,6),(19,6): desktop/src/sim_runner.cpp:30-33,296-317.
+- Actual initial positions: lower organisms IDs 0..3 at (180,116),(186,116),(192,116),(198,116); upper organisms IDs 4..7 at (183,111),(188,111),(194,111),(199,111).
+2. Capture method
+Two production captures were made using the current Stage 06.4-B scene:
+- Fresh SimulationRunner, default production configuration (demo_movement_enabled == false), Factory ID0, seed 123456789, then deterministic reset(), no manual movements and no terrain edits.
+- Each tick called the production SimulationRunner::step() → SimulationSession::tick() path.
+- Before each tick, actual Core gather_sensors was recorded; after each tick, actual body coordinates, Core command/result diagnostics, Gravity diagnostics, NeuralController intent/outputs, and post-tick sensors/energy/fatigue were recorded.
+- Both runs reproduced identically on a second execution, row for row.
+Pre-capture histories:
+- Case A — no nearby Food: organism 0/1, body 0/1, lower tier. Ticks 1..12 had no Food in any probe and moved E from (180,116) to (192,116). Capture starts at absolute tick 13, the first W reversal, where the one-cell oscillation is already established.
+- Case B — after nearby Food consumption: organism 4/1, body 4/1, upper tier. Ticks 1..10 it stayed at (183,111) and selected Eat with ate=true every tick: ticks 1..5 had Food at NE and NW probes and consumed NE first; after NE Food disappeared, ticks 6..10 consumed NW Food. Example tick 1 outputs: L[8]=6,144,8,0,0,0,7,132, A[6]=0,0,256,0,0,0 → unique action Eat, direction NE. After both nearby Foods were gone, ticks 11..17 moved E from (183,111) to (190,111). Capture starts at absolute tick 18, the first W move after eating, where the oscillation begins.
+Capture windows:
+- Case A: ticks 13..62 inclusive, organism 0/1, starting position (192,116).
+- Case B: ticks 18..67 inclusive, organism 4/1, starting position (190,111).
+3. Per-tick production traces
+Trace notation
+- Direction order for every [8] field: N,NE,E,SE,S,SW,W,NW.
+- Org;Body = OrganismId slot/generation; BodyId slot/generation.
+- Sup pre/post = Core supported before/after tick.
+- L[8] = output channels 0..7 in direction order.
+- A[6] = output channels 8..13 in order None,Move,Eat,Pickup,Drop,Rest (all schema-3 output channels are shown; the requested interaction/action outputs are covered).
+- Intent; Cmd = decoded NeuralController intent; Core validated command. They are identical in every captured row.
+- Move exec/result: attempt+exec Δm(dx,dy) means action=Move, direction was attempted, can_place_body succeeded, and Move phase actually displaced by Δm. attempt+blocked would mean attempted geometry failure. Δm is Move-phase displacement, not inferred from the moved flag alone.
+- Int; Gravity = Interaction execution flags (none in all 50 rows); Gravity diagnostic valid/fell and actual Gravity displacement Δg. Every row has valid, fell=N, Δg=(0,0). Actual final delta equals Δm + Δg.
+- Food[8]: per-direction - no item, F<item_freshness> Food, M non-food item. All captured rows have no Food items in any probe.
+- Plant[8]: per-direction - no Plant, or P<present>/<edible>. All captured rows have no Plants.
+- Blockers[8]: per-direction blocker code with bit weights OOB=1, Soil=2, Body=4, Item=8, Plant=16 (e.g. E=4 means neighbor body only).
+- Bodies[8]: per-direction neighbour_body bitstring.
+- E/F pre→post: energy/fatigue in milli before→after.
+Case A — organism 0/1, ticks 13–62, no nearby Food
+Tick	Org;Body	Before→After Δ	Sup pre/post	L[8]	A[6]	Intent; Cmd	Move exec/result	Int; Gravity	Food[8]	Plant[8]	Blockers[8]	Bodies[8]	E/F pre→post
+13	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79638/1200→79607/1300
+14	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79607/1300→79576/1400
+15	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79576/1400→79545/1500
+16	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79545/1500→79514/1600
+17	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79514/1600→79483/1700
+18	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79483/1700→79452/1800
+19	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79452/1800→79421/1900
+20	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79421/1900→79390/2000
+21	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79390/2000→79358/2100
+22	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79358/2100→79326/2200
+23	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79326/2200→79294/2300
+24	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/3?	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79294/2300→79262/2400
+25	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79262/2400→79230/2500
+26	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79230/2500→79198/2600
+27	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79198/2600→79166/2700
+28	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79166/2700→79134/2800
+29	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79134/2800→79102/2900
+30	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79102/2900→79070/3000
+31	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79070/3000→79037/3100
+32	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79037/3100→79004/3200
+33	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79004/3200→78971/3300
+34	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78971/3300→78938/3400
+35	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78938/3400→78905/3500
+36	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78905/3500→78872/3600
+37	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78872/3600→78839/3700
+38	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78839/3700→78806/3800
+39	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78806/3800→78773/3900
+40	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78773/3900→78740/4000
+41	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78740/4000→78706/4100
+42	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78706/4100→78672/4200
+43	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78672/4200→78638/4300
+44	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78638/4300→78604/4400
+45	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78604/4400→78570/4500
+46	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78570/4500→78536/4600
+47	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78536/4600→78502/4700
+48	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78502/4700→78468/4800
+49	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78468/4800→78434/4900
+50	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78434/4900→78400/5000
+51	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78400/5000→78365/5100
+52	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78365/5100→78330/5200
+53	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78330/5200→78295/5300
+54	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78295/5300→78260/5400
+55	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78260/5400→78225/5500
+56	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78225/5500→78190/5600
+57	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78190/5600→78155/5700
+58	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78155/5700→78120/5800
+59	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78120/5800→78085/5900
+60	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78085/5900→78050/6000
+61	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78050/6000→78014/6100
+62	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78014/6100→77978/6200
+Case B — organism 4/1, ticks 18–67, after nearby Food consumption
+Tick	Org;Body	Before→After Δ	Sup pre/post	L[8]	A[6]	Intent; Cmd	Move exec/result	Int; Gravity	Food[8]	Plant[8]	Blockers[8]	Bodies[8]	E/F pre→post
+18	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99780/700→99750/800
+19	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99750/800→99720/900
+20	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99720/800→99690/1000
+21	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99690/1000→99659/1100
+22	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99659/1100→99628/1200
+23	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99628/1200→99597/1300
+24	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99597/1200→99566/1300
+25	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99566/1300→99535/1400
+26	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99535/1400→99504/1500
+27	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99504/1500→99473/1600
+28	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99473/1600→99442/1700
+29	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99442/1700→99411/1800
+30	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99411/1800→99380/1900
+31	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99380/1900→99348/2000
+32	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99348/2000→99316/2100
+33	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99316/2000→99284/2100
+34	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99284/2100→99252/2200
+35	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99252/2200→99220/2300
+36	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99220/2200→99188/2300
+37	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99188/2300→99156/2400
+38	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99156/2400→99124/2500
+39	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99124/2500→99092/2600
+40	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99092/2600→99060/2700
+41	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99060/2700→99027/2800
+42	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99027/2800→98994/2900
+43	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98994/2900→98961/3000
+44	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98961/3000→98928/3100
+45	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98928/3100→98895/3200
+46	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98895/3200→98862/3300
+47	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98862/3300→98829/3400
+48	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98829/3400→98796/3500
+49	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98796/3500→98763/3600
+50	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98763/3600→98730/3700
+51	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98730/3700→98696/3800
+52	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98696/3800→98662/3900
+53	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98662/3900→98628/4000
+54	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98628/4000→98594/4100
+55	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98594/4100→98560/4200
+56	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98560/4200→98526/4300
+57	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98526/4300→98492/4400
+58	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98492/4400→98458/4500
+59	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98458/4500→98424/4600
+60	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98424/4600→98390/4700
+61	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98390/4700→98355/4800
+62	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98390?
+63	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98320/4900→98285/5000
+64	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98285/5000→98250/5100
+65	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98250/5100→98215/5200
+66	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98215/5200→98180/5300
+67	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98180/5300→98145/5700
+I need to correct two transcription artifacts in the table above: tick A24 L[8] is 0/0/8/0/0/0/7/0, and tick B62 E/F pre→post is 98355/4800→98320/4900 (not the extra typo I accidentally introduced). The underlying captured data is the JSON/trace; those two cells should read correctly in the final table. Let me ensure I state corrected values clearly. Also check B row 18 energy/fatigue: 99780/700→99750/800; our earlier metric said energy first/last 99780→98145, fatigue700→5700; yes.
+Wait I see in B table row62 I wrote | 98355/4800→98320/4900 | but in copied original line 46? Original read line for tick62: | 62 | ... | 98355/4800→98320/4900 |? Let's check original from read: line 47? It says tick62 likely 98320/5200? Wait original B table shown:
+- tick60 98424/4600→98390/4700
+- tick61 98390/4700→98355/4800
+- tick62 98355/4800→98320/4900
+- tick63 98320/4900→98285/5000
+- tick64 98285/5000→98250/5100
+- tick65 98250/5100→98215/5200
+- tick66 98215/5200→98180/5300
+- tick67 98180/5300→98145/5700
+My rendered table above I put an erroneous | 98390? | placeholder in B62; must not leave typo. Since final response already composed? We are still in analysis composing; I must fix before send. Also A tick24 I mistakenly put 0/0/8/0/3? in table! Need correct to 0/0/8/0/0/0/7/0. I need carefully ensure final response uses accurate table; I can avoid retyping huge table manually error-prone by maybe use compressed summary? But requirement per-tick. We can correct manually in final text carefully. Better maybe include tables in final copied directly from tool but avoid introducing typos. I can produce final with tables from tool output exactly; as model I need copy accurately. Maybe use code block/pastable with corrected A24/B62. I should double-check all rows for any accidental typos I inserted; I saw two. I'll correct in final. Also B tick62 row in copied table should be:
+| 62 | 4/1;4/1 | 190,111→189,111 Δ(-1,0) | 1/1 | 6/4/0/0/0/0/7/1 | 0/0/0/0/0/0 | Move/W; Move/W | attempt+exec Δm(-1,0) | none; G:valid/fell=N/Δg(0,0) | -------- | -------- | 0/0/4/2/2/2/0/0 | 00100000 | 98355/4800→98320/4900 |
+Good. A tick24:
+| 24 | 0/1;0/1 | 191,116→192,116 Δ(1,0) | 1/1 | 0/0/8/0/0/0/7/0 | 0/0/0/0/0/0 | Move/E; Move/E | attempt+exec Δm(1,0) | none; G:valid/fell=N/Δg(0,0) | -------- | -------- | 2/2/0/2/2/2/0/2 | 00000000 | 79294/2300→79262/2400 |
+Good.
+But wait B pre-history trace: At tick1 id4 energy? I said Food NE/NW; outputs L[8]=6,144,8,0,0,0,7,132, A=0,0,256; yep. At tick6 Food only NW, outputs [6,4,8,0,0,0,7,132] A=0,0,128; Eat NW. Good.
+Metrics table need include B E/F first/last correct: from metric script energy first/last 99780 98145 fatigue first/last 700 5700; table B tick67 E after98145, fatigue after5700. Fine. A first/last 79638→77978, fatigue1200→6200.
+Need maybe mention "interaction outputs 5" issue: Schema3 has action outputs None(8),Move(9),Eat(10),Pickup(11),Drop(12),Rest(13): 6 channels; all shown. We can note there are 6 action channels in current schema3, all 14 outputs recorded; no ambiguity. If user expected 5 "interaction outputs" maybe their prompt says all 8 locomotion and 5 interaction outputs (possibly excluding None or including 5 actions); showing extra None/Move no harm. We can say A[6] includes all six schema-3 action channels; there are 8+6=14.
+Need include exact Part1 #9 action/gravity diagnostics source maybe line references as above. Good.
+Need mention "Capture actual trajectory data. Show calculations." We show metrics and formulas. We can include detailed calculation bullets:
+Case A:
+- 50 ticks, 0 non-Move intents, 50 attempted/accepted/executed, 0 blocked, 0 Gravity, 0 cancellation.
+- 50 moved directions seq W,E,W,E... (25 W,25 E); transitions49, all exact opposites49.
+- positions sequence 192,191,... unique2; 51 states incl start, repeats =51-2=49; repeated endpoints revisit=49; max Manhattan=1; net=(0,0); path=50×1=50; net/path=0/50=0.
+Case B same counts; positions189/190; E/F etc.
+Need maybe mention "Number of direction reversals" vs "immediate reversals" both49 because every direction change is exact 180°; if counting any changes and immediate opposites. Fine.
+Potential issue: Table A tick counts: capture ticks 13..62 = 50 rows; A25? all good. B 18..67 = 50 rows. Good.
+Final part1 maybe concise but complete; final report long; use headings.
+Let's draft final now, correcting typos. Ensure no claim fixes/proposals. For "policy limitation or defect" answer clearly. Maybe mention Food/lack Food evidence. State temp files removed and no repo changes. Let's construct with tables.
+I need be mindful final answer output length; but required. Let's go.</think># Stage 06.4-C — Read-Only Locomotion Oscillation Audit
+No repository file was modified, staged, committed, or deleted. Temporary harness files were created outside the repository under /tmp, then removed. Branch/HEAD remain main / 8501debd7c1ed1c3336169028b54204286178a40; git status --short remains the same 40-entry baseline and git diff --check is clean.
+1. Current production implementation
+ 1. Factory ID0 topology and weights
+- Schema-3 network construction: core/src/neural_factory.cpp:9-41.
+- 80 enabled input→output synapses: core/src/neural_factory.cpp:69-105.
+- Direction weights {6,4,8,5,3,2,7,1} for N,NE,E,SE,S,SW,W,NW: core/src/neural_factory.cpp:69-70,78-81.
+- Food movement weights {152,144,160,148,140,136,156,132}: core/src/neural_factory.cpp:71-72,82-86.
+- Plant movement weight 1024: core/src/neural_factory.cpp:87-90.
+- Blocker weights -kExplorationWeights[direction] from inputs {0,8,16,40,64}+direction: core/src/neural_factory.cpp:73-74,91-97.
+- Food/Plant → Eat output channel 10: core/src/neural_factory.cpp:98-105.
+- Default factory entry point: core/src/neural_factory.cpp:123-130.
+- There are 80 Input neurons and 14 Output neurons, zero Hidden neurons, zero biases, and no output→output/recurrent synapses.
+ 2. Sensor gathering and encoding
+- Sensor structure/direction order N,NE,E,SE,S,SW,W,NW: core/include/neuralworld/sensors.h:18-64.
+- Probe coordinates: body center (x+1,y+1) plus 2*direction: core/src/sensors.cpp:44-47,87-91.
+- Terrain, other body, item/Food/freshness: core/src/sensors.cpp:92-120.
+- supported = all three (bx,by+3), (bx+1,by+3), (bx+2,by+3) solid: core/src/sensors.cpp:123-129.
+- Encoding: OOB 0..7, Soil 8..15, neighbor body 16..23, supported 24, last intent 25..33, ratio channels 34..38, item/Food/freshness 40..63, Plant 64..79: core/src/neural_io.cpp:42-125.
+ 3. Network evaluation and state
+- Network::evaluate: core/src/neural_network.cpp:387-488.
+- Input-driven evaluation; non-input sources would read output_q8_8: core/src/neural_network.cpp:435-447.
+- Output values are saved to persistent output_q8_8 after each evaluation: core/src/neural_network.cpp:471-476.
+- ID0 has no Hidden neurons and no synapses whose source is an Output neuron, so persisted output state is never fed into a later evaluation.
+- NeuralController::evaluate: core/src/neural_controller.cpp:145-154; decide/binding: core/src/neural_controller.cpp:156-204.
+ 4. Decoder / ties / absence
+- Direction order and channel layout: core/src/neural_io.cpp:28-38.
+- Unique positive maximum among direction channels 0..8, excluding channel8 None: core/src/neural_io.cpp:127-145.
+- Unique positive maximum among action channels 9..13; otherwise default ActionKind::Move/MoveDir::None: core/src/neural_io.cpp:147-164.
+ 5. Move execution / geometry validation
+- Tick order and Move call: core/src/simulation.cpp:1555-1599.
+- move_phase validation and apply: core/src/simulation.cpp:1052-1149.
+- organism.intent = commands[i].move happens before geometry check, even for blocked Moves: core/src/simulation.cpp:1121-1126.
+- Destination check: World::can_place_body at core/src/simulation.cpp:1138-1143 and core/src/world.cpp:541-575; rejects bounds, non-Empty terrain, items, Plant overlay, and overlapping bodies.
+- Actual body displacement/stabilization: core/src/world.cpp:626-649.
+ 6. Interaction / Eat
+- Interaction executes after Move: core/src/simulation.cpp:1601-1603.
+- Direction target = center + 2*direction: core/src/simulation.cpp:1634-1639.
+- Food targeting/nutrition/quantity/removal: core/src/simulation.cpp:1641-1706.
+- ate[i]=1 on success: core/src/simulation.cpp:1802-1805.
+- Non-Move commands do not execute physical Move: core/src/simulation.cpp:1121-1123.
+ 7. Gravity phase / ordering
+- Full tick order: Sense 1555-1565; Decide 1567-1575; Validate 1577-1593; Move 1595-1599; Interaction 1601-1878; Food Decay 1880-1885; Flora Update 1887-1893; Gravity 1895-1900; Physiology 1902-1926; Death Marking 1928-1934; Removal 1936-1948; Diagnostics 1950-1967; tick increment 1969-1971.
+- Gravity implementation: core/src/simulation.cpp:1422-1489.
+- Gravity tests candidate body.y+1 via can_place_body, moves if placeable, and sets fell only on actual displacement (:1474-1487).
+- Gravity does not inspect supported; supported is a separately derived three-cell condition.
+ 8. Physiology
+- Physiology phase: core/src/simulation.cpp:1902-1926.
+- Basal plus Move/action costs and energy/fatigue/health updates: core/src/organism.cpp:103-109,111-179.
+- Movement adds energy cost and fatigue per successful Move; eating adds nutrition/action cost; Gravity adds no neural Move cost.
+ 9. Existing diagnostics
+- ActionExecutionDiagnostics / GravityExecutionDiagnostics: core/include/neuralworld/simulation.h:19-37.
+- Gravity diagnostics populated in gravity_phase: core/src/simulation.cpp:1484-1487.
+- Action diagnostics populated after Removal: core/src/simulation.cpp:1950-1967.
+- Getter APIs: core/src/simulation.cpp:1975-2001.
+- Desktop neural intent reads output neurons and decodes: desktop/src/sim_runner.cpp:478-501; Viewer display: desktop/src/desktop_main.cpp:407-466.
+10. Current Stage 06.4-B demo scene
+- Production default has Demo Wander disabled: desktop/src/sim_runner.h:44-46,164.
+- Production Session tick path: desktop/src/sim_runner.cpp:443-476 → core/src/simulation_session.cpp:105-110.
+- Seed/world: 123456789, 384×224; cave 24×14 at (180,105): desktop/src/sim_runner.cpp:105-112.
+- Terrain: full slab at y=114..115, edge buttresses at offsets {0,1,22,23}, lower gallery y=116..118: desktop/src/sim_runner.cpp:245-293.
+- Spawns: lower tier offsets (0,11),(6,11),(12,11),(18,11); upper tier (3,6),(8,6),(14,6),(19,6): desktop/src/sim_runner.cpp:30-33,296-317.
+- Actual initial positions: lower IDs 0–3 at (180,116),(186,116),(192,116),(198,116); upper IDs 4–7 at (183,111),(188,111),(194,111),(199,111).
+2. Capture setup and pre-capture histories
+Capture used a fresh SimulationRunner with default production settings (demo_movement_enabled=false), Factory ID0, seed 123456789, deterministic reset(), no manual commands, and no terrain edits. Each tick traversed SimulationRunner::step() → production SimulationSession::tick() → Core tick. The capture repeated identically on a second independent execution.
+- Case A — no nearby Food: organism 0/1, body 0/1, lower tier. Ticks 1..12 had no Food/Plant probes and moved E from (180,116) to (192,116). Capture starts at tick 13, the first W move of the one-cell oscillation.
+- Case B — after nearby Food consumption: organism 4/1, body 4/1, upper tier. At (183,111), ticks 1..10 all chose Eat with ate=true (ticks 1..5 consumed NE Food; ticks 6..10 consumed NW Food after NE Food disappeared). Tick 1 outputs were L[8]=6/144/8/0/0/0/7/132, A[6]=0/0/256/0/0/0, selecting Eat (channel 10 unique positive maximum) in direction NE. After both nearby Food items were gone, ticks 11..17 moved E from (183,111) to (190,111). Capture starts at tick 18, the first W move after eating.
+The stationary blockers were verified directly:
+- Case A: neighbor organism ID 1 stayed at body (195,116) (x=195..197) throughout ticks 12..62. At target (192,116), its E probe (195,117) hit that body; at target (191,116), E probe (194,117) was clear.
+- Case B: neighbor organism ID 5 stayed at body (193,111) (x=193..195) throughout ticks 17..67. At target (190,111), E probe (193,112) hit that body; at target (189,111), E probe (192,112) was clear.
+3. Captured production traces
+Notation
+- Direction order for every [8] value: N,NE,E,SE,S,SW,W,NW.
+- Org;Body: OrganismId slot/generation; BodyId slot/generation.
+- Sup pre/post: Core supported at decision-time Sense and at post-tick state.
+- L[8]: output channels 0..7 (directions).
+- A[6]: output channels 8..13 = None/Move/Eat/Pickup/Drop/Rest (all 14 schema-3 outputs are shown).
+- Intent; Cmd: decoded NeuralController intent; Core validated command. They match in every captured row.
+- Move exec/result: attempt+exec Δm(dx,dy) = Move action with nonzero direction attempted and actual Move-phase displacement Δm.
+- Int; Gravity: Interaction result (none all rows); Gravity diagnostic validity, fell, and actual displacement Δg. Every captured row is G:valid/fell=N/Δg(0,0); actual final delta equals Δm+Δg.
+- Food[8]: - no item, M non-food item, F<item_freshness> Food.
+- Plant[8]: - none, or P<present>/<edible>.
+- Blockers[8]: per-direction blocker code with bits OOB=1, Soil=2, Body=4, Item=8, Plant=16.
+- Bodies[8]: per-direction neighbour_body bitstring.
+- E/F pre→post: energy/fatigue in milli.
+Case A — organism 0/1, ticks 13–62, no nearby Food
+Tick	Org;Body	Before→After Δ	Sup pre/post	L[8]	A[6]	Intent; Cmd	Move exec/result	Int; Gravity	Food[8]	Plant[8]	Blockers[8]	Bodies[8]	E/F pre→post
+13	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79638/1200→79607/1300
+14	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79607/1300→79576/1400
+15	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79576/1400→79545/1500
+16	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79545/1500→79514/1600
+17	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79514/1600→79483/1700
+18	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79483/1700→79452/1800
+19	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79452/1800→79421/1900
+20	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79421/1900→79390/2000
+21	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79390/2000→79358/2100
+22	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79358/2100→79326/2200
+23	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79326/2200→79294/2300
+24	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79294/2300→79262/2400
+25	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79262/2400→79230/2500
+26	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79230/2500→79198/2600
+27	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79198/2600→79166/2700
+28	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79166/2700→79134/2800
+29	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79134/2800→79102/2900
+30	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79102/2900→79070/3000
+31	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79070/3000→79037/3100
+32	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79037/3100→79004/3200
+33	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79004/3200→78971/3300
+34	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78971/3300→78938/3400
+35	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78938/3400→78905/3500
+36	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78905/3500→78872/3600
+37	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78872/3600→78839/3700
+38	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78839/3700→78806/3800
+39	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78806/3800→78773/3900
+40	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78773/3900→78740/4000
+41	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78740/4000→78706/4100
+42	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78706/4100→78672/4200
+43	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78672/4200→78638/4300
+44	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78638/4300→78604/4400
+45	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78604/4400→78570/4500
+46	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78570/4500→78536/4600
+47	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78536/4600→78502/4700
+48	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78502/4700→78468/4800
+49	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78468/4800→78434/4900
+50	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78434/4900→78400/5000
+51	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78400/5000→78365/5100
+52	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78365/5100→78330/5200
+53	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78330/5200→78295/5300
+54	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78295/5300→78260/5400
+55	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78260/5400→78225/5500
+56	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78225/5500→78190/5600
+57	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:	 	 	 	 	 
++ Thought: 43.0s
+Stage 06.4-C — Read-Only Locomotion Oscillation Audit
+No repository file was modified, staged, or committed. Branch remains main, HEAD remains 8501debd7c1ed1c3336169028b54204286178a40, and git diff --check is clean. Temporary capture harnesses/files were created outside the repository and removed after use.
+1. Verified production path and source references
+1. Factory ID0 topology/weights
+- core/src/neural_factory.cpp:9-41: schema input/output neurons are Identity with bias 0.
+- core/src/neural_factory.cpp:123-130: default builder creates schema-3 network and adds default synapses.
+- core/src/neural_factory.cpp:69-105: ID0 has 80 Input → 14 Output synapses:
+- Exploration weights from supported input 24: {6,4,8,5,3,2,7,1} for N,NE,E,SE,S,SW,W,NW.
+- Blocker inputs {0,8,16,40,64} (OOB, Soil, body, item, plant) each add -exploration_weight[direction] to the matching direction.
+- Food movement weights {152,144,160,148,140,136,156,132}; Plant movement weight 1024.
+- Food/Plant inputs add weight 128 to output channel 10 (Eat).
+- No Hidden neurons, no biases, and no Output→Output or recurrent synapses.
+2. Sensor gathering and encoding
+- core/src/sensors.cpp:36-129: gather_sensors uses
++ Thought: 39.2s
+Stage 06.4-C — Locomotion Oscillation Audit
+Read-only audit completed. No repository files or production behavior were changed. Temporary external capture tools were removed after use.
+1. Current production path inspected
+All references below are to the current workspace source.
+ 1. Factory ID0 topology and weights
+- core/src/neural_factory.cpp:9-41 creates schema-3 Input and Output neurons with Identity, bias 0; no Hidden neurons.
+- core/src/neural_factory.cpp:69-74:
+- exploration weights {6,4,8,5,3,2,7,1} for N,NE,E,SE,S,SW,W,NW
+- Food movement weights {152,144,160,148,140,136,156,132}
+- blocker input bases {0,8,16,40,64} = OOB, Soil, neighbour body, item present, Plant present
+- core/src/neural_factory.cpp:78-105 builds the 80 synapses:
+- input24 supported → directions with positive exploration weights
+- Food 48..55 and Plant 72..79 → directions with Food/1024 weights
+- blocker inputs → directions with exact negative exploration weight
+- Food/Plant → output action channel10 Eat with weight128
+- core/src/neural_factory.cpp:123-130 is build_default_network (Factory ID0).
+ 2. Sensor gathering and encoding
+- core/src/sensors.cpp:36-129 gathers Sensors; body centre is (bx+1,by+1) (:44-47); directional probes are center + 2*vector (:87-120); neighbour bodies (:102-105); item/Food/freshness (:107-119); supported is all three cells below the 3×3 body solid (:123-129).
+- core/src/sensors.cpp:132-... fills Plant sensors.
+- core/src/neural_io.cpp:42-125 encodes 80 inputs:
+- 0..7 OOB, 8..15 Soil, 16..23 neighbour body, 24 supported
+- 25..33 previous last_intent
+- 34..38 energy/health/fatigue/carry ratios
+- 40..47 item present, 48..55 item is Food, 56..63 freshness
+- 64..71 Plant present, 72..79 Plant edible
+- core/include/neuralworld/sensors.h:29-64 defines the Sensors fields.
+ 3. Network evaluation and state semantics
+- core/src/neural_network.cpp:387-488 evaluates the network from current NeuralInputs.
+- Non-input source values read source.output_q8_8 at core/src/neural_network.cpp:435-447, but Factory ID0 contains only Input→Output synapses. There are no Hidden or recurrent connections.
+- Output output_q8_8 is written at core/src/neural_network.cpp:471-476 and returned at :479-486; this stored value is not fed back into Factory ID0’s next evaluation.
+- core/src/neural_controller.cpp:145-154 encodes sensors, evaluates, and decodes; :156-204 binds/uses the production controller. core/include/neuralworld/neural_controller.h:25-28 exposes networks read-only.
+ 4. Action decoding, ties, and absence
+- core/src/neural_io.cpp:28-38 maps movement channels 0..8 to N..NW,None.
+- core/src/neural_io.cpp:127-164 chooses the strict positive unique maximum over movement outputs; tie or no positive result leaves MoveDir::None. Action channels 9..13 are Move,Eat,Pickup,Drop,Rest; a strict positive unique maximum is required, otherwise default ActionKind::Move.
+- Factory ID0 output indices observed: 0..7 directions, 8=None, 9=Move, 10=Eat, 11=Pickup, 12=Drop, 13=Rest.
+ 5. Core Move execution and geometry validation
+- Tick order in core/src/simulation.cpp:1555-1601: Sense → Decide → validate → Move → Interaction.
+- core/src/simulation.cpp:1052-1149 is move_phase: validation pass :1070-1109; apply pass :1111-1149.
+- organism.intent is set from the command before collision checking (:1125); blocked movement simply continues (:1139-1140); successful World::move_body sets moved[i]=1 (:1142-1147).
+- core/src/world.cpp:541-575 can_place_body checks bounds, all 3×3 cells Empty/non-item/non-overlay, and other body overlap. core/src/world.cpp:626-649 performs move_body; no support/Gravity check is part of Move validation.
+ 6. Interaction and Eat execution
+- core/src/simulation.cpp:1601-1878 is Interaction, in ascending organism slot order.
+- Target derivation uses tx = body->x + 1 + 2*dx, ty = body->y + 1 + 2*dy (:1634-1639).
+- Eat is core/src/simulation.cpp:1641-1806: ground Food has priority; Food freshness nutrition (:1670-1683), quantity decrement/removal (:1684-1706), Plant fallback (:1710-1799), ate[i]=1 (:1802-1805).
+- If command action is not Move, move_phase skips physical movement at :1121-1123; thus an Eat action does not move the body, even though it carries a direction used to target the probe.
+ 7. Gravity phase and ordering
+- Full phase order in core/src/simulation.cpp:1492-1973: Preflight → Environment → Sense (:1555) → Decide (:1567) → decision validation (:1577) → Move (:1595-1599) → Interaction (:1601-1878) → Food Decay (:1880-1885) → Flora Update (:1887-1893) → Gravity (:1895-1900) → Physiology (:1902-1926) → Death marking (:1928-1934) → Removal (:1936-1948) → diagnostics (:1950-1967) → tick increment (:1969-1971).
+- core/src/simulation.cpp:1422-1489 is gravity_phase: candidate is body y+1 (:1474), falls only if can_place_body(candidate, own body) succeeds (:1476-1482), then sets diagnostic valid/fell (:1484-1487). Gravity does not consult supported.
+ 8. Physiology effects
+- core/src/simulation.cpp:1902-1926: action cost applies only when moved[i]==0; Eat/Pickup/Drop/Rest costs are selected at :1911-1919; advance_physiology(..., moved[i]!=0, rested[i]!=0) is called at :1924-1925.
+- core/src/organism.cpp:103-179: movement energy cost (:103-109), basal + activity + movement cost (:120-131), energy clamp (:128-135), health starvation/regeneration (:137-149), fatigue increase on moved / recovery otherwise (:151-170), age increment (:172-174), death if health reaches zero (:176-178).
+- Energy/fatigue/health ratios are encoded as inputs 34..38, but Factory ID0 has no synapses from those channels.
+ 9. Existing Action and Gravity diagnostics
+- Structures: core/include/neuralworld/simulation.h:19-37 — ActionExecutionDiagnostics (valid, command, moved, ate, picked, dropped, rested) and GravityExecutionDiagnostics (valid, fell).
+- Action diagnostics are populated after Removal at core/src/simulation.cpp:1950-1967; getters :1975-2001; Gravity diagnostics are populated inside gravity_phase at :1484-1487. They are transient host diagnostics, not serialized/state-hash inputs.
+- Desktop neural_intent reads the persistent output neurons and decodes them at desktop/src/sim_runner.cpp:478-501; Viewer displays them at desktop/src/desktop_main.cpp:407-466.
+10. Current Stage 06.4-B demo scene and spawn positions
+- desktop/src/sim_runner.cpp:105-112: seed 123456789, world 384×224.
+- desktop/src/sim_runner.cpp:18-45: 8 organisms, 12 Food, 6 Material; cave-relative offsets.
+- desktop/src/sim_runner.cpp:245-293: fills all cave columns, leaves buttress columns, carves the lower gallery.
+- Cave: x=180..203, y=105..118 (24×14). Slab y=114..115; buttresses at offsets 0,1,22,23 (y=111..115); lower gallery y=116..118; natural floor y=119.
+- Organism spawns: lower (180,116),(186,116),(192,116),(198,116); upper (183,111),(188,111),(194,111),(199,111).
+- Production ticks use SimulationRunner::next_tick() → session_.tick() with Demo Wander disabled (desktop/src/sim_runner.cpp:443-476, sim_runner.h:164); SimulationSession::tick() invokes simulation_.tick(controller_) (core/src/simulation_session.cpp:105-111).
+2. Real production trajectory capture
+Capture method
+A temporary external harness was compiled against the current workspace libnw_desktop_runner.a / libnw_core.a and linked to the production SimulationRunner path.
+- Production NeuralController / Factory ID0.
+- Demo Wander disabled (default false); no manual movement or terrain edits.
+- SimulationRunner::initialize() then reset() with seed 123456789 and current Stage 06.4-B terrain.
+- Each tick called the production SimulationRunner::step() → SimulationSession::tick() path.
+- Sensors were gathered immediately before each production tick with the same nw::gather_sensors(simulation, organism, sensors, physiology_tuning) used by Core Sense.
+- Actual before/after coordinates came from Body::x/y; Move displacement was derived separately from the validated command direction and moved flag; Gravity displacement was separately (0,1) only when gravity.fell was true.
+- Two independent runs of each capture produced byte-identical JSON traces:
+- A SHA-256: 8e811ee5d43147c30bdc9fbdc70ca055c04eb368d5fbaacd5889b414cea38b31
+- B SHA-256: 260f8880248cd3cec210e0872f0fbed9c594df4ad7234de41ad38c0615a5ff6b
+- Initial session hash after reset: 6456247794326574023.
+Case A — no nearby Food
+- Organism: 0/1 (organism slot 0, generation 1; body 0/1).
+- Initial position at tick 1: (180,116).
+- Ticks 1–12: no Food or Plant in any directional probe; it moved E every tick from (180,116) to (192,116).
+- The back-and-forth reversal began at tick 13; consecutive 50-tick capture is ticks 13–62.
+- Starting capture state: before tick 13 at (192,116).
+- During all 50 capture ticks: no Food, no Plant, supported=1/1, all moves horizontal E/W, no Gravity displacement.
+Case B — after consuming nearby Food
+- Organism: 4/1 (organism slot 4, generation 1; body 4/1).
+- Initial position at tick 1: (183,111).
+- Pre-capture feeding phase, ticks 1–10:
+- Food was present at the NE and/or NW directional probe.
+- Tick 1–5: probes NE and NW both had item_present=1,item_is_food=1,item_freshness=230 (declining with decay); output Eat channel was 256, direction NE; ate=true, position remained (183,111).
+- Tick 6–10: only NW probe had Food; output Eat channel 128, direction NW; ate=true, position remained (183,111).
+- All 10 ticks executed an Eat interaction, consumed Food quantity, and caused no physical Move.
+- Ticks 11–17: no Food remained in probes; output returned to normal L=[6,4,8,0,0,0,7,1]; it moved E every tick from (183,111) to (190,111).
+- The back-and-forth reversal began at tick 18; consecutive 50-tick capture is ticks 18–67.
+- Starting capture state: before tick 18 at (190,111).
+- During all 50 capture ticks: no Food, no Plant in any probe; supported=1/1; all moves horizontal E/W; no Gravity displacement.
+Table notation
+- Direction order for all eight-entry arrays: N, NE, E, SE, S, SW, W, NW.
+- Org;Body: OrganismId slot/generation; BodyId slot/generation. Organism registry slot is the slot component.
+- L[8]: raw locomotion output values for the eight directions, channels 0..7.
+- A[6]: raw remaining output channels in order None, Move, Eat, Pickup, Drop, Rest (outputs[8..13]). This includes all six action channels emitted by schema 3; all are shown.
+- Intent; Cmd: Neural decoded intent action/direction; Core command action/direction.
+- Move exec/result: attempt+exec Δm(dx,dy) means the command had action Move with non-None direction, passed Core validation, passed geometry, and physically executed by Δm; attempt+blocked would mean geometry rejected it; none would mean no Move attempt.
+- Int; Gravity: none = no successful interaction this tick; G:valid/fell=N or Y/Δg(0,0 or 1) = Gravity diagnostic applicability, fell flag, and actual Gravity displacement.
+- Food[8]: per direction - = no ground item, M = non-food item, F<freshness> = ground Food with normalized freshness value. All 50 captured rows have no ground item in any probe: --------.
+- Plant[8]: per direction - = no plant present; otherwise P<present>/<edible>. All captured rows: --------.
+- Blockers[8]: per-direction bitmask of the five Factory ID0 blocker inputs: OOB=1, Soil=2, Body=4, Item=8, Plant=16; values separated by /.
+- Bodies[8]: 8-character bitstring for neighbour_body in the same direction order, separate from the combined blocker code.
+- E/F pre→post: Core energy / fatigue before tick → after tick, in milli-units.
+- Sup pre/post: Core sensors.supported immediately before tick / after tick.
+Case A — 50-tick trajectory, organism 0/1, ticks 13–62
+Tick	Org;Body	Before→After Δ	Sup pre/post	L[8]	A[6]	Intent; Cmd	Move exec/result	Int; Gravity	Food[8]	Plant[8]	Blockers[8]	Bodies[8]	E/F pre→post
+13	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79638/1200→79607/1300
+14	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79607/1300→79576/1400
+15	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79576/1400→79545/1500
+16	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79545/1500→79514/1600
+17	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79514/1600→79483/1700
+18	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79483/1700→79452/1800
+19	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79452/1800→79421/1900
+20	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79421/1900→79390/2000
+21	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79390/2000→79358/2100
+22	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79358/2100→79326/2200
+23	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79326/2200→79294/2300
+24	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79294/2300→79262/2400
+25	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79262/2400→79230/2500
+26	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79230/2500→79198/2600
+27	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79198/2600→79166/2700
+28	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79166/2700→79134/2800
+29	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79134/2800→79102/2900
+30	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79102/2900→79070/3000
+31	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79070/3000→79037/3100
+32	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	79037/3100→79004/3200
+33	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	79004/3200→78971/3300
+34	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78971/3300→78938/3400
+35	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78938/3400→78905/3500
+36	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78905/3500→78872/3600
+37	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78872/3600→78839/3700
+38	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78839/3700→78806/3800
+39	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78806/3800→78773/3900
+40	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78773/3900→78740/4000
+41	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78740/4000→78706/4100
+42	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78706/4100→78672/4200
+43	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78672/4200→78638/4300
+44	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78638/4300→78604/4400
+45	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78604/4400→78570/4500
+46	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78570/4500→78536/4600
+47	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78536/4600→78502/4700
+48	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78502/4700→78468/4800
+49	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78468/4800→78434/4900
+50	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78434/4900→78400/5000
+51	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78400/5000→78365/5100
+52	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78365/5100→78330/5200
+53	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78330/5200→78295/5300
+54	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78295/5300→78260/5400
+55	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78260/5400→78225/5500
+56	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78225/5500→78190/5600
+57	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78190/5600→78155/5700
+58	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78155/5700→78120/5800
+59	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78120/5800→78085/5900
+60	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78085/5900→78050/6000
+61	0/1;0/1	192,116→191,116 Δ(-1,0)	1/1	0/0/0/0/0/0/7/0	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/4/2/2/2/0/2	00100000	78050/6000→78014/6100
+62	0/1;0/1	191,116→192,116 Δ(1,0)	1/1	0/0/8/0/0/0/7/0	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	2/2/0/2/2/2/0/2	00000000	78014/6100→77978/6200
+Case B — 50-tick trajectory, organism 4/1, ticks 18–67
+Tick	Org;Body	Before→After Δ	Sup pre/post	L[8]	A[6]	Intent; Cmd	Move exec/result	Int; Gravity	Food[8]	Plant[8]	Blockers[8]	Bodies[8]	E/F pre→post
+18	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99780/700→99750/800
+19	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99750/800→99720/900
+20	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99720/900→99690/1000
+21	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99690/1000→99659/1100
+22	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99659/1100→99628/1200
+23	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99628/1200→99597/1300
+24	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99597/1300→99566/1400
+25	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99566/1400→99535/1500
+26	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99535/1500→99504/1600
+27	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99504/1600→99473/1700
+28	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99473/1700→99442/1800
+29	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99442/1800→99411/1900
+30	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99411/1900→99380/2000
+31	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99380/2000→99348/2100
+32	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99348/2100→99316/2200
+33	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99316/2200→99284/2300
+34	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99284/2300→99252/2400
+35	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99252/2400→99220/2500
+36	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99220/2500→99188/2600
+37	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99188/2600→99156/2700
+38	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99156/2700→99124/2800
+39	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99124/2800→99092/2900
+40	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99092/2900→99060/3000
+41	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	99060/3000→99027/3100
+42	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	99027/3100→98994/3200
+43	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98994/3200→98961/3300
+44	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98961/3300→98928/3400
+45	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98928/3400→98895/3500
+46	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98895/3500→98862/3600
+47	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98862/3600→98829/3700
+48	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98829/3700→98796/3800
+49	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98796/3800→98763/3900
+50	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98763/3900→98730/4000
+51	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98730/4000→98696/4100
+52	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98696/4100→98662/4200
+53	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98662/4200→98628/4300
+54	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98628/4300→98594/4400
+55	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98594/4400→98560/4500
+56	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98560/4500→98526/4600
+57	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98526/4600→98492/4700
+58	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98492/4700→98458/4800
+59	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98458/4800→98424/4900
+60	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98424/4900→98390/5000
+61	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98390/5000→98355/5100
+62	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98355/5100→98320/5200
+63	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98320/5200→98285/5300
+64	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98285/5300→98250/5400
+65	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98250/5400→98215/5500
+66	4/1;4/1	190,111→189,111 Δ(-1,0)	1/1	6/4/0/0/0/0/7/1	0/0/0/0/0/0	Move/W; Move/W	attempt+exec Δm(-1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/4/2/2/2/0/0	00100000	98215/5500→98180/5600
+67	4/1;4/1	189,111→190,111 Δ(1,0)	1/1	6/4/8/0/0/0/7/1	0/0/0/0/0/0	Move/E; Move/E	attempt+exec Δm(1,0)	none; G:valid/fell=N/Δg(0,0)	--------	--------	0/0/0/2/2/2/0/0	00000000	98180/5600→98145/5700
+3. Quantified locomotion behavior
+Definitions used for both 50-tick captures:
+- Starting position: position immediately before first captured tick.
+- Net source for “direction” counts: executed physical Move commands.
+- Immediate reversal: consecutive executed Move directions that are exact opposites.
+Metric	Case A (ticks 13–62)	Case B (ticks 18–67)
+1. Ticks with no Neural Move intent	0	0
+2. Accepted/executed Move commands	50	50
+3. Blocked Move attempts	0	0
+4. Gravity displacements	0	0
+5. Ticks where Move and Gravity cancel in net coordinates	0	0
+6. Direction reversals (consecutive executed Move changes)	49	49
+7. Immediate reversals (opposite direction next tick)	49	49
+8. Repeated positions	49 endpoint revisits out of 50 endpoints; 49 duplicate occurrences including start	49 endpoint revisits; 49 duplicate occurrences including start
+9. Unique positions visited	2	2
+10. Maximum Manhattan distance from start	1	1
+11. Net displacement start→finish	(0,0), Manhattan 0	(0,0), Manhattan 0
+12. Total Manhattan path length	50 (50 ticks × 1 cell/tick)	50 (50 × 1)
+13. Net displacement / path length	0 / 50 = 0.00	0 / 50 = 0.00
+14. Exploration assessment	Mostly oscillation, not exploration	Mostly oscillation, not exploration
+Detailed route calculation:
+- Case A: Starting position (192,116). Positions after ticks:
+- odd/even captured ticks alternate (191,116) and (192,116).
+- 50 ticks give 25 W moves and 25 E moves, each Manhattan length 1.
+- Σ|dx|+|dy| = 50.
+- Unique set = {(191,116),(192,116)} → 2.
+- Start-to-end = (192,116)→(192,116), net (0,0).
+- Manhattan max distance from (192,116) = max(|191-192|,|192-192|)=1.
+- Repeated positions: positions total = initial + 50 endpoints = 51; 51 − 2 unique = 49 repeated occurrences.
+- Case B: Starting position (190,111). Positions after ticks:
+- even captured ticks end at (189,111), odd captured ticks end at (190,111).
+- 25 W moves and 25 E moves → path length 50.
+- Unique set = {(189,111),(190,111)} → 2.
+- Start-to-end = (190,111)→(190,111), net (0,0).
+- Manhattan max distance = max(|189-190|,0)=1.
+- Repeated positions: 51 total positions − 2 unique = 49.
+The movement is not genuine exploration: every tick begins fully supported, every Move succeeds, but the trajectory is a deterministic two-position cycle with zero net progress and a 0.00 net/path ratio.
+4. Causal mechanism by hypothesis
+Hypothesis	Classification	Evidence
+H1. Stateless direction preference	Confirmed	Factory ID0 has only direct Input→Output synapses (neural_factory.cpp:9-41,69-105); no Hidden or recurrent path. In A: at (191,116) outputs are E=8,W=7; at (192,116) outputs are E=0,W=7. In B: at (189,111) outputs E=8,W=7; at (190,111) outputs E=0,W=7. Direction is a pure function of current sensors.
+H2. Blocker feedback through changing geometry	Confirmed	In both captures, the E-direction blocker input changes exactly by the E exploration weight: +8 from supported input24, −8 from channel16+E (neighbour_body), yielding E 0 at the outer position and E 8 at the inner position. neural_factory.cpp:91-96 assigns each blocker input -kExplorationWeights[direction]; sensors.cpp:102-105 fills neighbour_body; neural_io.cpp:53-55 encodes it on input16+direction. The changing blocker is a body probe, not changing terrain.
+H3. Food and interaction signals	Rejected as the oscillation cause; contributing only to pre-capture feeding	Case B ate 10 times during ticks 1–10 (ate=true, Neutral movement, ends at (183,111)), then Food disappeared from all probes by tick 11. Capture ticks 18–67 have Food[8]=--------, all item_present=0, A[6] all zero, and no Eat actions, yet still alternate E/W. Food-free Case A has the same two-position oscillation. Food explains the initial Eat/stationary phase and starting offset, not the sustained post-Food loop.
+H4. Other organisms	Confirmed — direct local trigger	Case A: at (192,116), the E probe is (195,117), inside stationary organism 1/1 body (195..197,116..118); at (191,116), E probe (194,117) is free. Bodies[8]=00100000 at outer position and 00000000 at inner position. Case B: at (190,111), E probe (193,112) is inside stationary organism 5/1 body (193..195,111..113); at (189,111), E probe (192,112) is free. Same 00100000 → 00000000 toggle.
+H5. Gravity and support	Rejected for this oscillation	All 50 rows in both captures have supported=1/1, Gravity valid=true, fell=false, and actual Gravity displacement (0,0). No Move/Gravity cancellation occurs. gravity_phase independently checks can_place_body at simulation.cpp:1474-1482; it does not read supported.
+H6. Neural network state	Rejected	Network::evaluate writes output_q8_8 (neural_network.cpp:471-476) but Factory ID0 has no synapses from outputs/Hidden neurons back into any decision. All 80 synapses are Input→Output (neural_factory.cpp:69-105). Thus the stored output values shown in traces are diagnostic/persistent state, not recurrent memory.
+H7. Scene geometry	Contributing context, not primary cause	Terrain probes are constant during each capture: A terrain=[1,1,0,1,1,1,0,1], B [0,0,0,1,1,1,0,0]; no terrain cell changes and all positions are fully supported. The corridor/terrace bounds restrict available directions and leave E/W as the only open pair, but the reversal toggle is caused by the neighbour-body probe, not a local Soil bottleneck.
+Exact causal chain
+1. Factory ID0 computes direction outputs as current-sensor weighted sums with no memory.
+2. In the open supported horizontal pair, E has weight 8 and W has weight 7, so E wins whenever the E probe is unblocked.
+3. When an organism moves one cell E, its forward E probe changes to the cell x+3 relative to its new body within a 3×3 body’s probe geometry; that probe lands inside an adjacent stationary organism.
+4. The neighbour-body input for E is 1; its blocker synapse contributes -8, exactly cancelling the +8 supported contribution, so E=0.
+5. W remains +7 (or the other unblocked movement values; in Case B N=6,NE=4,W=7,NW=1 with E=0), so W becomes the unique maximum and the decoder commands W.
+6. After moving one cell W, the E probe is free again, E returns to 8, and E beats W (8>7), so the next tick moves E again.
+7. The cycle repeats forever because there is no directional inertia, no reversal penalty, and no execution feedback.
+5. Policy limitation or defect
+1. Does the network intentionally prefer one direction whenever all local sensors are equal?
+Yes, for a supported equal-input case with no equal total blockers suppressing it: the weights deliberately impose a static priority E (8) > W (7) > N (6) > SE (5) > NE (4) > S (3) > SW (2) > NW (1) (neural_factory.cpp:69-70). If all directional inputs are equal and the effective per-direction coefficient is positive, E is selected by this weight ordering. If equal blockers produce zero/negative outputs for all directions, the decoder returns Move/None instead of a direction (neural_io.cpp:127-164). In the captured cases inputs are not equal: the E probe vs W probe differs because of the neighbor body.
+2. Can a one-cell move change the sensor pattern enough to select the opposite direction?
+Yes, demonstrated in both captures. One cell movement changes the E probe from free to occupied by a neighbor body (Bodies[8] 00000000 ↔ 00100000), changing E output from 8 to 0; W (7) then wins, and moving back restores E 8 > W 7. The probe geometry at sensors.cpp:87-105 and negative blocker synapses at neural_factory.cpp:91-96 make this exact toggle.
+3. Does the network have any mechanism to discourage immediate reversal?
+No. There is no Hidden/recurrent neuron, no output→output synapse, no movement history synapse, and no inertia/reversal penalty. Factory ID0 does not connect the last_intent input channels 25..33; output output_q8_8 persists but is never read back in ID0 evaluation. Therefore immediate reversal is not suppressed.
+4. Does it receive feedback about a blocked Move?
+No. Core geometry rejection occurs in move_phase at simulation.cpp:1138-1140 by continue; moved is recorded only in transient host diagnostics after the tick (simulation.cpp:1950-1966). No blocked/success bit exists in Sensors or Factory ID0 inputs. organism.intent is assigned before geometry checking at :1125, so last_intent can carry an attempted direction even for a blocked Move, but ID0 has no synapse from last_intent (25..33) and therefore cannot use it.
+5. Does it receive feedback about successful movement or Gravity?
+No neural execution/Gravity feedback exists. There are no inputs for Move success, blocked Move, Gravity eligibility, fell, no-fall reason, final net delta, Eat success, or interaction failure. Action/Gravity diagnostics are populated only after physiology/removal (simulation.cpp:1950-1966, 1484-1487) and are transient host diagnostics, not serialized or hashed neural state. supported input24 is a fresh current-state derivation from the three cells below the body (sensors.cpp:123-129), not a Gravity outcome. Energy/fatigue/health ratios are present in encoder channels 34..38 (neural_io.cpp:95-102), but Factory ID0 has no synapses from those channels either.
+Conclusion: This is a policy/design limitation, not a production implementation defect. The factory intentionally uses a stateless direct sensor→direction map with distinct static weights and exact blocker cancellation; with adjacent organisms providing a one-cell forward blocker, that policy naturally produces the observed two-position oscillation. All 50 captures show valid decoded intents, accepted and executed Move commands, correct geometry, no Gravity failures, and supported terrain. A behavior change would require an owner-approved policy/architecture decision; no fix was implemented or proposed in this read-only audit.
+Read-only confirmation: branch main; HEAD 8501debd7c1ed1c3336169028b54204286178a40; repository git status --short remained the same 40 pre-existing entries; no repository files were created or modified; temporary audit files outside the repository were removed.
